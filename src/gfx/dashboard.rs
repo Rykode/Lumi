@@ -63,11 +63,8 @@ impl Gfx {
         let near = |index: f32| (page - index).abs() < 0.999;
         let dash = |c: &Card| if near(0.0) { visible(c) } else { 0.0 };
         let sliding = (page - page.round()).abs() > 0.001;
-        if sliding {
-            // Keep the sliding pages inside the body, clear of the top strip and the rounded corners.
-            let clip = D2D_RECT_F { left: (mid - half + 6.0) * scale, top: (top + layout::BAR) * scale, right: (mid + half - 6.0) * scale, bottom: (top + height - 12.0) * scale };
-            unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
-        }
+        // Keep the sliding pages inside the body's own shape (its rounded bottom corners too), clear of the top strip.
+        let masked = sliding && self.push_body_mask(mid, half, top, height, scale);
         // `bubble` is the pointer's swell or squash on top of the pop-in.
         let pop = |spring: f32, bubble: f32| Pose { scale: ((0.85 + 0.15 * spring) * bubble).max(0.2), dy: (1.0 - spring) * -8.0 * scale };
         let bubble = |t: layout::Target| scene.motion.bubbles.scale(t);
@@ -92,9 +89,39 @@ impl Gfx {
         self.files_page(scene, files, if near(4.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
         let calendar = Origin { mid: mid + (3.0 - page) * layout::SLIDE, ..home };
         self.calendar_page(scene, calendar, if near(3.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
-        if sliding {
-            unsafe { self.ctx.PopAxisAlignedClip() };
+        if masked {
+            unsafe { self.ctx.PopLayer() };
         }
+    }
+
+    /// Limits drawing to the open body, inset a little: flat along the top strip, rounded at the bottom
+    /// like the body itself. Returns whether a mask was pushed (pop it with `PopLayer`).
+    fn push_body_mask(&self, mid: f32, half: f32, top: f32, height: f32, scale: f32) -> bool {
+        let inset = 6.0;
+        let radius = ((26.0 * self.look.corner - inset).max(0.0)) * scale;
+        let rect = D2D_RECT_F {
+            left: (mid - half + inset) * scale,
+            top: (top - 40.0) * scale,
+            right: (mid + half - inset) * scale,
+            bottom: (top + height - inset) * scale,
+        };
+        let Ok(geometry) = (unsafe { self.factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius }) }) else {
+            return false;
+        };
+        let everything = D2D_RECT_F { left: f32::MIN, top: f32::MIN, right: f32::MAX, bottom: f32::MAX };
+        let params = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: everything,
+            geometricMask: std::mem::ManuallyDrop::new(geometry.cast::<ID2D1Geometry>().ok()),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: 0.0, m32: 0.0 },
+            opacity: 1.0,
+            opacityBrush: std::mem::ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        unsafe { self.ctx.PushLayer(&params, None::<&ID2D1Layer>) };
+        // The mask was handed over as a borrowed reference; take it back so it is released.
+        let _ = std::mem::ManuallyDrop::into_inner(params.geometricMask);
+        true
     }
 
     pub(super) fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {

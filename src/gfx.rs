@@ -1103,6 +1103,28 @@ mod preview {
         shoot(scale, &scene)
     }
 
+    /// Halfway between the dashboard and the clipboard page while the body dips under its resting height.
+    pub fn render_slide_dip(scale: f32, dip: f32, corner: f32) -> (u32, u32, Vec<u8>) {
+        let look = crate::island::Appearance { corner, ..Default::default() };
+        let mut island = crate::island::Island::with_look(Style::Notch, look);
+        island.hovered = true;
+        island.page = crate::dashboard::Page::Clipboard;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        island.h.value -= dip;
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(true, "12:44");
+        motion.set_page(crate::dashboard::Page::Clipboard);
+        motion.page.value = 0.93;
+        let list = sample_clips(5);
+        let (w, h) = size(scale);
+        let mut gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.set_look(Look { corner, ..Look::default() });
+        gfx.render(&Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 }, scale).expect("render");
+        (w, h, gfx.snapshot(w, h).expect("snapshot"))
+    }
+
     /// The notch with a chosen look: closed or open, at `scale`.
     pub fn render_look(open: bool, scale: f32, appearance: crate::island::Appearance) -> (u32, u32, Vec<u8>) {
         let mut island = Island::with_look(Style::Notch, appearance);
@@ -1426,6 +1448,8 @@ mod preview {
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
+        shots.push(("slide_dip", render_slide_dip(2.0, 6.0, 1.0)));
+        shots.push(("slide_dip_round", render_slide_dip(2.0, 6.0, 1.5)));
         shots.push(("agents", render_agents(2.0, false, 0.0)));
         shots.push(("agents_second", render_agents(2.0, false, 1.0)));
         shots.push(("agents_slide", render_agents(2.0, false, 0.4)));
