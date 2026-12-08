@@ -2,6 +2,7 @@ use super::*;
 mod docks;
 
 use crate::dashboard::{self as layout, Card};
+use crate::media::Art;
 
 const CARD: (f32, f32, f32) = (0.075, 0.085, 0.105);
 const TRACK: (f32, f32, f32) = (0.16, 0.18, 0.23);
@@ -48,7 +49,7 @@ impl Gfx {
         self.dock_panel(scene, o, visible(&dock.card()), pop(motion.open_date.value));
     }
 
-    fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
+    pub(super) fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
         self.color(rgb, alpha);
         let rect = D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h };
         unsafe {
@@ -113,6 +114,27 @@ impl Gfx {
         self.fill_round(o.at(at - 2.0, cy - 8.0), thumb, 2.0 * s, accent, a);
     }
 
+    /// Cover art in a rounded square at `(x, y)` pixels, or a note on a tile when there is none.
+    pub(super) fn draw_art(&self, art: Option<&Art>, (x, y): (f32, f32), size: f32, radius: f32, alpha: f32, note: &Font) {
+        let corners = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F { left: x, top: y, right: x + size, bottom: y + size },
+            radiusX: radius,
+            radiusY: radius,
+        };
+        let brush = art.and_then(|picture| {
+            let fit = size / picture.size as f32;
+            let place = Matrix3x2 { m11: fit, m12: 0.0, m21: 0.0, m22: fit, m31: x, m32: y };
+            self.art_brush(picture, place, alpha)
+        });
+        match brush {
+            Some(brush) => unsafe { self.ctx.FillRoundedRectangle(&corners, &brush) },
+            None => {
+                self.fill_round((x, y), (size, size), radius, TRACK, alpha);
+                self.text_at(&utf16("\u{266a}"), note, self.look.suffix, alpha, (x + size / 2.0, y + size * 0.78), Align::Center);
+            }
+        }
+    }
+
     fn media_panel(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
         if a <= 0.0 {
             return;
@@ -125,25 +147,7 @@ impl Gfx {
         let left = c.x + 72.0;
 
         // Cover art, or a placeholder when nothing is playing or the app sends none.
-        let (art_x, art_y) = o.at(c.x + 10.0, c.y + 8.0);
-        let art = 50.0 * s;
-        let corners = D2D1_ROUNDED_RECT {
-            rect: D2D_RECT_F { left: art_x, top: art_y, right: art_x + art, bottom: art_y + art },
-            radiusX: 8.0 * s,
-            radiusY: 8.0 * s,
-        };
-        let brush = media.art.as_deref().and_then(|picture| {
-            let fit = art / picture.size as f32;
-            let place = Matrix3x2 { m11: fit, m12: 0.0, m21: 0.0, m22: fit, m31: art_x, m32: art_y };
-            self.art_brush(picture, place, a)
-        });
-        match brush {
-            Some(brush) => unsafe { self.ctx.FillRoundedRectangle(&corners, &brush) },
-            None => {
-                self.fill_round((art_x, art_y), (art, art), 8.0 * s, TRACK, a);
-                self.text_at(&utf16("\u{266a}"), &fonts.track, muted, a, o.at(c.x + 35.0, c.y + 40.0), Align::Center);
-            }
-        }
+        self.draw_art(media.art.as_deref(), o.at(c.x + 10.0, c.y + 8.0), 50.0 * s, 8.0 * s, a, &fonts.track);
 
         let (title, artist) = match (media.active, media.title.as_str(), media.artist.as_str()) {
             (false, _, _) => ("Nothing playing", "Start music in any app"),

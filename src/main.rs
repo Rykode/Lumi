@@ -148,13 +148,15 @@ fn main() -> Result<()> {
             }
             // The wave moves only while it is on screen and music is playing.
             let playing = media.active && media.playing;
+            motion.set_music(playing);
             if stats_on {
                 motion.set_playing(playing);
             } else {
                 motion.park_wave();
             }
-            if (stats_on && playing) != wave_on {
-                wave_on = stats_on && playing;
+            // Something moves while music plays: the wave when open, the bars when collapsed.
+            if playing != wave_on {
+                wave_on = playing;
                 set_wave_timer(hwnd, wave_on);
             }
             if WAVE_TICK.replace(false) && wave_on {

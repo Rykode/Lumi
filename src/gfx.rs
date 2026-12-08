@@ -341,6 +341,33 @@ impl Gfx {
         }
     }
 
+    /// The collapsed notch while music plays: the cover on the left, moving bars on the right.
+    #[allow(clippy::too_many_arguments)]
+    fn now_playing(&self, media: &Media, style: Style, time: f32, alpha: f32, (mid, cy): (f32, f32), half: f32, scale: f32, pose: Pose) {
+        let px = |v: f32| v * scale;
+        let offset = if style == Style::Notch { 58.0 } else { 46.0 };
+        let fit = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
+
+        let cover = 18.0;
+        let a = alpha.min(fit(-offset, cover));
+        let at = (px(mid - offset - cover / 2.0), px(cy - cover / 2.0));
+        self.set_pose_at((px(mid - offset), px(cy)), pose);
+        self.draw_art(media.art.as_deref(), at, px(cover), px(5.0), a, &self.fonts.side_text);
+
+        // Four bars; each moves a whole number of times per cycle so the loop has no seam.
+        let (width, gap) = (2.6, 2.2);
+        let total = 4.0 * width + 3.0 * gap;
+        let a = alpha.min(fit(offset, total));
+        self.set_pose_at((px(mid + offset), px(cy)), pose);
+        for (i, (cycles, phase)) in [(1.0, 0.0), (2.0, 1.2), (3.0, 2.4), (2.0, 3.6)].into_iter().enumerate() {
+            let level = 0.2 + 0.8 * (std::f32::consts::TAU * cycles * time / crate::dashboard::WAVE_PERIOD + phase).sin().abs();
+            let height = 3.0 + 10.0 * level;
+            let x = mid + offset - total / 2.0 + i as f32 * (width + gap);
+            self.fill_round((px(x), px(cy - height / 2.0)), (px(width), px(height)), px(width / 2.0), self.look.accent, a);
+        }
+        self.clear_pose();
+    }
+
     fn set_matrix(&self, m: Matrix3x2) {
         unsafe { self.ctx.SetTransform(&m) };
     }
@@ -442,7 +469,7 @@ impl Gfx {
     }
 
     pub fn render(&self, scene: &Scene, scale: f32) -> Result<()> {
-        let Scene { island, clock, report, motion, .. } = *scene;
+        let Scene { island, clock, report, motion, media, time, .. } = *scene;
         unsafe {
             let (l, t, r, b) = island.rect();
 
@@ -468,12 +495,16 @@ impl Gfx {
             let idle_base = top + island.collapsed_height() / 2.0 + 5.3;
             let idle_alpha = 1.0 - p * 3.0;
             self.time(&clock.time, &self.fonts.idle, idle_alpha, (px(mid), px(idle_base)), idle_pose, &hops);
+            // Fully bright at rest, fading only if the body is narrower than that.
+            let fade_side = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
+            let music = motion.music.value.clamp(0.0, 1.0);
+            if music > 0.01 {
+                self.now_playing(media, island.style, time, music * idle_alpha, (mid, top + island.collapsed_height() / 2.0), half, scale, idle_pose);
+            }
             // Only the notch is wide enough; the pill keeps just the time.
-            if let (true, Style::Notch, Report::Ready(w)) = (self.look.flanks, island.style, report) {
-                // Fully bright at rest, fading only if the body is narrower than that.
-                let fade_side = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
+            if let (true, true, Style::Notch, Report::Ready(w)) = (self.look.flanks, music < 0.99, island.style, report) {
                 let (base, offset) = (idle_base - 0.3, 58.0);
-                let dim = idle_alpha * 0.9;
+                let dim = idle_alpha * 0.9 * (1.0 - music);
                 let day_w = wide(&clock.day, &self.fonts.side_text);
                 let a = dim.min(fade_side(-offset, day_w));
                 self.text_line(&clock.day, &self.fonts.side_text, self.look.suffix, a, (px(mid - offset), px(base)), idle_pose);
@@ -835,6 +866,18 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, time: 0.4 })
     }
 
+    /// The collapsed notch while music plays.
+    pub fn render_music(style: Style, scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
+        let island = island(style, false);
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(false, "12:44");
+        motion.set_music(true);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, time: 0.3 })
+    }
+
     /// A digit part-way through its hop in the open notch.
     pub fn render_hop(scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
         let island = island(Style::Notch, true);
@@ -879,6 +922,29 @@ mod preview {
         println!("open frame: {:.2} ms each", started.elapsed().as_secs_f64() * 1000.0 / 200.0);
     }
 
+    /// What one collapsed frame costs while music plays (bars moving at 30 fps):
+    /// `cargo test collapsed_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn collapsed_cost() {
+        let scale = 1.0;
+        let (w, h) = size(scale);
+        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        let (island, clock) = (island(Style::Notch, false), Clock::fixed("12:44"));
+        let mut motion = settled(false, "12:44");
+        motion.set_music(true);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        let (report, media, stats) = (weather(), media(true), stats());
+        let started = std::time::Instant::now();
+        for i in 0..200 {
+            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: i as f32 / 30.0 % 1.6 };
+            gfx.render(&scene, scale).unwrap();
+        }
+        println!("collapsed frame: {:.2} ms each", started.elapsed().as_secs_f64() * 1000.0 / 200.0);
+    }
+
     /// `LUMI_PREVIEW_DIR=<dir> cargo test preview -- --ignored` writes raw BGRA files to look at.
     #[test]
     #[ignore]
@@ -906,6 +972,9 @@ mod preview {
             ("pill_open", render_state(Style::Pill, true, 2.0, "12:44", &ready)),
         ];
         shots.push(("hop", render_hop(3.0, &ready)));
+        shots.push(("idle_music", render_music(Style::Notch, 3.0, &ready)));
+        shots.push(("idle_music_1x", render_music(Style::Notch, 1.0, &ready)));
+        shots.push(("pill_music", render_music(Style::Pill, 3.0, &ready)));
         for (name, (w, h, pixels)) in shots {
             std::fs::write(dir.join(format!("{name}_{w}x{h}.bgra")), pixels).unwrap();
         }

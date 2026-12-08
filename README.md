@@ -17,6 +17,7 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 
 ## Controls
 
+- Music playing: the collapsed notch shows the cover and moving bars beside the time
 - Hover: expand into the dashboard (clock and week, weather, CPU and memory, music)
 - Music: previous, play/pause, next, click or drag the wave to seek; click the player row for a volume slider (another dock)
 - Left click: pin open or closed
