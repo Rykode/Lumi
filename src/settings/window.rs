@@ -233,6 +233,10 @@ fn activate(hwnd: HWND, control: Control) {
         Control::Flanks => super::update(|s| s.flanks = !s.flanks),
         Control::Music => super::update(|s| s.music = !s.music),
         Control::Clipboard => super::update(|s| s.clipboard = !s.clipboard),
+        Control::PopVolume => super::update(|s| s.pop_volume = !s.pop_volume),
+        Control::PopCopy => super::update(|s| s.pop_copy = !s.pop_copy),
+        Control::PopCaps => super::update(|s| s.pop_caps = !s.pop_caps),
+        Control::PopPrivacy => super::update(|s| s.pop_privacy = !s.pop_privacy),
         Control::ClearHistory => {
             crate::clipboard::clear();
             crate::window::CLIP_TICK.set(true);

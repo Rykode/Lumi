@@ -23,6 +23,19 @@ fn mix(a: (f32, f32, f32), b: (f32, f32, f32), t: f32) -> (f32, f32, f32) {
 }
 
 impl Gfx {
+    /// A switch in `wr`: the track takes the accent as it turns on and the knob slides across.
+    fn switch(&self, wr: &Rect, control: Control, scene: &SettingsScene, scale: f32) {
+        let motion = scene.motion;
+        let accent = self.look.accent;
+        let p = |v: f32| v * scale;
+        let (cx, cy) = wr.centre();
+        self.set_matrix(pose_matrix((p(cx), p(cy)), Pose { scale: motion.scale(control).max(0.2), dy: 0.0 }));
+        let t = motion.toggle(control);
+        self.fill_round((p(wr.x), p(wr.y)), (p(wr.w), p(wr.h)), p(wr.h / 2.0), mix(SWITCH_OFF, accent, t), 1.0);
+        self.disc((p(wr.x + 12.0 + t * 20.0), p(wr.y + wr.h / 2.0)), p(9.0), mix((0.75, 0.78, 0.85), (1.0, 1.0, 1.0), t), 1.0);
+        self.clear_pose();
+    }
+
     /// The city row while it is typed into: a field with a caret, an accept and a cancel button.
     fn city_editor(&self, scene: &SettingsScene, scale: f32) {
         let SettingsScene { layout, view, motion } = *scene;
@@ -139,16 +152,22 @@ impl Gfx {
                     self.city_editor(scene, scale);
                     continue;
                 }
-                self.text_at(&utf16(row.label), &fonts.date, white, 1.0, at(r.x + 16.0, r.y + r.h / 2.0 + 4.5), Align::Left);
+                if !row.label.is_empty() {
+                    self.text_at(&utf16(row.label), &fonts.date, white, 1.0, at(r.x + 16.0, r.y + r.h / 2.0 + 4.5), Align::Left);
+                }
                 let wr = row.widget_rect;
                 match row.widget {
                     Widget::Toggle(control) => {
-                        pose(&wr, control);
-                        let t = motion.toggle(control);
-                        self.fill_round(at(wr.x, wr.y), size(&wr), p(wr.h / 2.0), mix(SWITCH_OFF, accent, t), 1.0);
-                        let knob = at(wr.x + 12.0 + t * 20.0, wr.y + wr.h / 2.0);
-                        self.disc(knob, p(9.0), mix((0.75, 0.78, 0.85), (1.0, 1.0, 1.0), t), 1.0);
-                        self.clear_pose();
+                        self.switch(&wr, control, scene, scale);
+                    }
+                    Widget::Pair(first, first_text, second, second_text) => {
+                        let (a, b) = row.pair_switches();
+                        let half = r.w / 2.0;
+                        let baseline = r.y + r.h / 2.0 + 4.5;
+                        self.text_at(&utf16(first_text), &fonts.date, white, 1.0, at(r.x + 16.0, baseline), Align::Left);
+                        self.text_at(&utf16(second_text), &fonts.date, white, 1.0, at(r.x + half + 8.0, baseline), Align::Left);
+                        self.switch(&a, first, scene, scale);
+                        self.switch(&b, second, scene, scale);
                     }
                     Widget::Segmented(left, left_text, _, right_text) => {
                         let t = if left == Control::Notch { motion.style.value } else { motion.unit.value }.clamp(0.0, 1.0);

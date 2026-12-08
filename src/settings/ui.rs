@@ -43,6 +43,10 @@ pub enum Control {
     Flanks,
     Music,
     Clipboard,
+    PopVolume,
+    PopCopy,
+    PopCaps,
+    PopPrivacy,
     ClearHistory,
     City,
     /// Accept and cancel the city being typed.
@@ -55,7 +59,7 @@ pub enum Control {
 }
 
 impl Control {
-    pub const ALL: [Control; 15] = [
+    pub const ALL: [Control; 19] = [
         Control::Notch,
         Control::Pill,
         Control::Celsius,
@@ -63,6 +67,10 @@ impl Control {
         Control::Flanks,
         Control::Music,
         Control::Clipboard,
+        Control::PopVolume,
+        Control::PopCopy,
+        Control::PopCaps,
+        Control::PopPrivacy,
         Control::ClearHistory,
         Control::City,
         Control::CitySave,
@@ -81,7 +89,14 @@ impl Control {
     fn swell(self) -> (f32, f32) {
         match self {
             Control::Minimize | Control::Close | Control::CitySave | Control::CityCancel => (0.08, -0.1),
-            Control::Flanks | Control::Music | Control::Clipboard | Control::Startup => (0.06, -0.1),
+            Control::Flanks
+            | Control::Music
+            | Control::Clipboard
+            | Control::Startup
+            | Control::PopVolume
+            | Control::PopCopy
+            | Control::PopCaps
+            | Control::PopPrivacy => (0.06, -0.1),
             Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
             _ => (0.04, -0.07),
         }
@@ -91,6 +106,8 @@ impl Control {
 #[derive(Clone, Copy, Debug)]
 pub enum Widget {
     Toggle(Control),
+    /// Two labelled switches side by side in one row.
+    Pair(Control, &'static str, Control, &'static str),
     Segmented(Control, &'static str, Control, &'static str),
     Button(Control, &'static str),
 }
@@ -141,8 +158,24 @@ const GROUPS: &[(&str, &[RowSpec])] = &[
         "Clipboard",
         &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear"))],
     ),
+    (
+        "Pop-ups",
+        &[
+            ("", Widget::Pair(Control::PopVolume, "Volume", Control::PopCopy, "Copied")),
+            ("", Widget::Pair(Control::PopCaps, "Caps Lock", Control::PopPrivacy, "Mic & camera")),
+        ],
+    ),
     ("General", &[("Start with Windows", Widget::Toggle(Control::Startup))]),
 ];
+
+impl Row {
+    /// The two switches of a `Pair` row: the right end of each half of the row.
+    pub fn pair_switches(&self) -> (Rect, Rect) {
+        let half = self.rect.w / 2.0;
+        let switch = |right: f32| Rect { x: right - 14.0 - 44.0, ..self.widget_rect };
+        (switch(self.rect.x + half), switch(self.rect.x + self.rect.w))
+    }
+}
 
 impl Layout {
     pub fn new() -> Self {
@@ -158,7 +191,7 @@ impl Layout {
                 .map(|(i, &(label, widget))| {
                     let rect = Rect { x: card.x, y: card.y + PAD + i as f32 * ROW_H, w: card.w, h: ROW_H };
                     let (w, h) = match widget {
-                        Widget::Toggle(_) => (44.0, 24.0),
+                        Widget::Toggle(_) | Widget::Pair(..) => (44.0, 24.0),
                         Widget::Segmented(..) => (144.0, 28.0),
                         Widget::Button(..) => (96.0, 28.0),
                     };
@@ -215,6 +248,9 @@ impl Layout {
             match row.widget {
                 // The whole row is the switch.
                 Widget::Toggle(control) if row.rect.contains(x, y) => return Some(control),
+                Widget::Pair(left, _, right, _) if row.rect.contains(x, y) => {
+                    return Some(if x < row.rect.x + row.rect.w / 2.0 { left } else { right });
+                }
                 Widget::Segmented(left, _, right, _) if row.widget_rect.contains(x, y) => {
                     return Some(if x < row.widget_rect.x + row.widget_rect.w / 2.0 { left } else { right });
                 }
@@ -242,6 +278,10 @@ impl Layout {
         }
         self.groups.iter().flat_map(|g| &g.rows).find_map(|row| match row.widget {
             Widget::Toggle(c) | Widget::Button(c, _) if c == control => Some(row.widget_rect),
+            Widget::Pair(l, _, r, _) if l == control || r == control => {
+                let (first, second) = row.pair_switches();
+                Some(if l == control { first } else { second })
+            }
             Widget::Segmented(l, _, r, _) if l == control || r == control => {
                 let half = row.widget_rect.w / 2.0;
                 let x = row.widget_rect.x + if l == control { 0.0 } else { half };
@@ -278,6 +318,10 @@ impl View {
             Control::Music => s.music,
             Control::Clipboard => s.clipboard,
             Control::Startup => self.startup,
+            Control::PopVolume => s.pop_volume,
+            Control::PopCopy => s.pop_copy,
+            Control::PopCaps => s.pop_caps,
+            Control::PopPrivacy => s.pop_privacy,
             _ => false,
         }
     }
@@ -286,13 +330,22 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 4],
+    toggles: [Spring; 8],
     pub style: Spring,
     pub unit: Spring,
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 4] = [Control::Flanks, Control::Music, Control::Clipboard, Control::Startup];
+const TOGGLES: [Control; 8] = [
+    Control::Flanks,
+    Control::Music,
+    Control::Clipboard,
+    Control::Startup,
+    Control::PopVolume,
+    Control::PopCopy,
+    Control::PopCaps,
+    Control::PopPrivacy,
+];
 
 fn spring(value: f32, stiffness: f32, damping: f32) -> Spring {
     Spring::new(value, stiffness, damping).with_epsilon(0.002, 0.05)
@@ -396,7 +449,9 @@ mod tests {
         for group in &layout.groups {
             assert!(group.card.y + group.card.h <= layout.quit.y);
             for row in &group.rows {
-                assert!(row.widget_rect.x > row.rect.x + 150.0, "{} leaves room for its label", row.label);
+                if !row.label.is_empty() {
+                    assert!(row.widget_rect.x > row.rect.x + 150.0, "{} leaves room for its label", row.label);
+                }
             }
         }
     }

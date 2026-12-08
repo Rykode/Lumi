@@ -24,11 +24,16 @@ pub struct Settings {
     pub music: bool,
     /// Whether copies are added to the clipboard history.
     pub clipboard: bool,
+    /// Which live activities the closed notch may show.
+    pub pop_volume: bool,
+    pub pop_copy: bool,
+    pub pop_caps: bool,
+    pub pop_privacy: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { style: Style::Notch, fahrenheit: false, flanks: true, music: true, clipboard: true }
+        Self { style: Style::Notch, fahrenheit: false, flanks: true, music: true, clipboard: true, pop_volume: true, pop_copy: true, pop_caps: true, pop_privacy: true }
     }
 }
 
@@ -50,6 +55,10 @@ impl Settings {
                 "flanks" => s.flanks = on(value),
                 "music" => s.music = on(value),
                 "clipboard" => s.clipboard = on(value),
+                "pop_volume" => s.pop_volume = on(value),
+                "pop_copy" => s.pop_copy = on(value),
+                "pop_caps" => s.pop_caps = on(value),
+                "pop_privacy" => s.pop_privacy = on(value),
                 _ => {}
             }
         }
@@ -59,8 +68,8 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\n",
-            self.fahrenheit, self.flanks, self.music, self.clipboard
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\n",
+            self.fahrenheit, self.flanks, self.music, self.clipboard, self.pop_volume, self.pop_copy, self.pop_caps, self.pop_privacy
         )
     }
 }
@@ -150,7 +159,7 @@ mod tests {
 
     #[test]
     fn settings_round_trip_through_text() {
-        let s = Settings { style: Style::Pill, fahrenheit: true, flanks: false, music: false, clipboard: false };
+        let s = Settings { style: Style::Pill, fahrenheit: true, flanks: false, music: false, clipboard: false, pop_volume: false, pop_copy: false, pop_caps: true, pop_privacy: false };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(&Settings::default().to_text()), Settings::default());
     }
