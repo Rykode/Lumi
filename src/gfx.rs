@@ -715,20 +715,23 @@ impl Gfx {
                 // The content waits until the body is nearly as wide as it needs.
                 let room = ((2.0 * half - size.0 + 30.0) / 30.0).clamp(0.0, 1.0);
                 let a = live_a * room * (1.0 - (p - 0.05).max(0.0) * 3.0).clamp(0.0, 1.0);
-                // With several activities going on the content keeps clear of the arrows at both ends.
-                let multi = island.live_count > 1;
-                let inner = if multi { (size.0 - crate::live::MULTI_EXTRA, size.1) } else { size };
-                self.live_activity(kind, a, (mid, top), inner, scale, time);
-                if multi {
-                    let cy = top + size.1 / 2.0;
-                    for (side, icon) in [(-1i8, icons_data::CARET_LEFT), (1, icons_data::CARET_RIGHT)] {
+                self.live_activity(kind, a, (mid, top), size, scale, time);
+                // With several activities going on, round arrow buttons sit outside the notch like the settings button.
+                if let Some((spots, r)) = island.live_arrow_spots() {
+                    for (side, icon, (dx, dy)) in [(-1i8, icons_data::CARET_LEFT, spots[0]), (1, icons_data::CARET_RIGHT, spots[1])] {
                         let hot = island.arrow_hot == side;
-                        let x = mid + f32::from(side) * (size.0 / 2.0 - 17.0);
-                        if hot {
-                            self.fill_round(((x - 11.0) * scale, (cy - 11.0) * scale), (22.0 * scale, 22.0 * scale), 11.0 * scale, self.look.track, a * 0.9);
-                        }
-                        self.glyph(icon, (x * scale, cy * scale), 13.0 * scale, Ink::new(if hot { self.look.hour } else { self.look.suffix }, a * if hot { 1.0 } else { 0.8 }));
+                        let (centre, radius) = (((mid + dx) * scale, (top + dy) * scale), r * scale);
+                        self.set_matrix(pose_matrix(centre, Pose { scale: ((0.6 + 0.4 * a) * if hot { 1.12 } else { 1.0 }).max(0.2), dy: 0.0 }));
+                        let body = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius, radiusY: radius };
+                        self.color((0.0, 0.0, 0.0), a);
+                        self.ctx.FillEllipse(&body, &self.brush);
+                        // A faint rim keeps the black disc visible on a dark wallpaper, as on the settings button.
+                        self.color(self.look.track, a * 0.7);
+                        let rim = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
+                        self.ctx.DrawEllipse(&rim, &self.brush, scale, None::<&ID2D1StrokeStyle>);
+                        self.glyph(icon, (centre.0 + f32::from(side) * -0.5 * scale, centre.1), 17.0 * scale, Ink::new(if hot { self.look.hour } else { self.look.suffix }, a));
                     }
+                    self.clear_pose();
                 }
             }
 
@@ -1451,7 +1454,7 @@ mod preview {
     pub fn render_live_multi(scale: f32, kind: &crate::live::Kind, count: usize, hot: i8) -> (u32, u32, Vec<u8>) {
         let mut island = island(Style::Notch, false);
         let (w, h) = kind.size(island.closed_size());
-        island.live = Some((w + crate::live::MULTI_EXTRA, h));
+        island.live = Some((w, h));
         island.live_count = count;
         island.arrow_hot = hot;
         island.retarget();

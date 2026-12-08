@@ -372,7 +372,7 @@ fn main() -> Result<()> {
             let animating = with_island(|i| {
                 i.sensors = sensors.len();
                 i.player = media.active;
-                i.live = if showing { live.size(i.closed_size(), now) } else { None };
+                i.live = if showing { live.size(i.closed_size()) } else { None };
                 i.live_count = if showing { live.count(now) } else { 0 };
                 i.live_index = live.index(now);
                 if i.live_count < 2 {
@@ -484,6 +484,7 @@ fn update_region(hwnd: HWND, scale: f32) {
         // A little extra room under the body so its rippling bottom edge is not cut off.
         let mut shapes = vec![i.outline(scale, 2.0 + island::WAVE_ROOM * i.look.wave.max(1.0) * scale)];
         shapes.extend(i.hot_zone(scale));
+        shapes.extend(i.live_arrow_region(scale, 2.0));
         if i.floating() > 0.0 {
             shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0));
         }

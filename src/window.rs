@@ -1083,7 +1083,7 @@ mod tests {
         set_scale(1.0);
         with_island(|i| {
             *i = Island::new(Style::Notch);
-            i.live = Some((286.0, 34.0));
+            i.live = Some((250.0, 34.0));
             i.live_count = 2;
             i.retarget();
             i.w.snap();
@@ -1093,13 +1093,16 @@ mod tests {
             let (x, y) = (((CANVAS_W / 2.0 + dx) * SCALE.get()) as i32, (dy * SCALE.get()) as i32);
             LPARAM((x as isize & 0xffff) | ((y as isize & 0xffff) << 16))
         };
+        // The arrows are round buttons outside the notch, beside its ears.
+        let ((left, y), _) = with_island(|i| i.live_arrow_spots().map(|(s, r)| (s[0], r))).unwrap();
+        let right = -left;
         unsafe {
-            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(130.0, 16.0)));
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(right, y)));
         }
         assert_eq!(with_island(|i| (i.arrow_hot, i.hovered)), (1, false), "on the right arrow: lit, and the island stays shut");
-        click(hwnd, -130.0, 16.0);
+        click(hwnd, left, y);
         assert_eq!(LIVE_NAV.take(), -1, "the left arrow asks for the previous one");
-        click(hwnd, 130.0, 16.0);
+        click(hwnd, right, y);
         assert_eq!(LIVE_NAV.take(), 1);
         assert!(LIVE_HOLD.replace(false));
         // The middle of the chip is not an arrow: the island opens as ever. One activity has no arrows at all.
@@ -1111,7 +1114,7 @@ mod tests {
             i.hovered = false;
             i.live_count = 1;
         });
-        click(hwnd, 130.0, 16.0);
+        click(hwnd, right, y);
         assert_eq!(LIVE_NAV.take(), 0);
         unsafe {
             let _ = DestroyWindow(hwnd);

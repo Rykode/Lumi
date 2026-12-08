@@ -70,9 +70,6 @@ impl Kind {
     }
 }
 
-/// How much wider the notch is while several activities are going on and arrows show at its ends.
-pub const MULTI_EXTRA: f32 = 36.0;
-
 struct Slot {
     kind: Kind,
     until: Instant,
@@ -161,10 +158,9 @@ impl Live {
         self.slots.iter().filter_map(|s| s.until.checked_duration_since(now)).filter(|d| !d.is_zero()).min()
     }
 
-    /// The size the closed notch takes for what is on show: wider with arrows when several are going on.
-    pub fn size(&self, closed: (f32, f32), now: Instant) -> Option<(f32, f32)> {
-        let (w, h) = self.kind()?.size(closed);
-        Some((if self.count(now) > 1 { w + MULTI_EXTRA } else { w }, h))
+    /// The size the closed notch takes for what is on show.
+    pub fn size(&self, closed: (f32, f32)) -> Option<(f32, f32)> {
+        Some(self.kind()?.size(closed))
     }
 }
 
@@ -358,7 +354,6 @@ mod tests {
         live.prune(later);
         assert_eq!(live.count(later), 1);
         assert!(matches!(live.kind(), Some(Kind::Volume { .. })));
-        assert_eq!(live.size((180.0, 30.0), later).unwrap().0, Kind::Volume { level: 0.0, muted: false }.size((180.0, 30.0)).0, "one thing needs no arrows");
         live.prune(t0 + Duration::from_secs(10));
         assert!(!live.active(t0 + Duration::from_secs(10)));
         assert!(live.kind().is_some(), "the last one is kept to fade out");
@@ -366,15 +361,13 @@ mod tests {
     }
 
     #[test]
-    fn the_notch_is_wider_with_arrows_and_holding_keeps_things_going() {
+    fn the_notch_takes_the_size_of_what_is_on_show_and_holding_keeps_things_going() {
         let t0 = Instant::now();
         let mut live = Live::default();
         live.show(Kind::Caps(true), t0);
-        let one = live.size((180.0, 30.0), t0).unwrap();
+        assert_eq!(live.size((180.0, 30.0)), Some(Kind::Caps(true).size((180.0, 30.0))));
         live.show(Kind::Insert(true), t0);
-        let two = live.size((180.0, 30.0), t0).unwrap();
-        assert_eq!(two.0, Kind::Insert(true).size((180.0, 30.0)).0 + MULTI_EXTRA);
-        assert!(two.0 > one.0 - 1.0);
+        assert_eq!(live.size((180.0, 30.0)), Some(Kind::Insert(true).size((180.0, 30.0))), "the arrows are outside, so it does not grow");
         // Resting a pointer on the arrows keeps both from ending.
         let near_end = t0 + Duration::from_millis(1_300);
         live.hold(near_end, Duration::from_secs(2));

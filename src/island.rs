@@ -224,20 +224,46 @@ impl Island {
         self.style.top_margin(&self.look)
     }
 
+    /// Where the two arrows of the live chip sit, outside the notch like the settings button: the centres
+    /// (DIPs from the notch's middle and top, left then right) and their radius. Only while several
+    /// activities are going on and the notch is closed.
+    pub fn live_arrow_spots(&self) -> Option<([(f32, f32); 2], f32)> {
+        let (w, h) = self.live?;
+        if self.expanded() || self.live_count < 2 {
+            return None;
+        }
+        let r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
+        // Past the ear of the notch, with a small gap.
+        let x = w / 2.0 + 8.0 + 6.0 + r;
+        Some(([(-x, h / 2.0), (x, h / 2.0)], r))
+    }
+
+    /// Outlines of the arrows' buttons in pixels, for the window region, grown by `grow` and made roomy
+    /// enough for the swell when the pointer is on them.
+    pub fn live_arrow_region(&self, scale: f32, grow: f32) -> Vec<Vec<(f32, f32)>> {
+        let Some((spots, r)) = self.live_arrow_spots() else {
+            return Vec::new();
+        };
+        let mid = CANVAS_W / 2.0;
+        spots
+            .iter()
+            .map(|&(dx, dy)| {
+                (0..24)
+                    .map(|i| {
+                        let a = i as f32 / 24.0 * std::f32::consts::TAU;
+                        let reach = r * 1.25 + grow / scale;
+                        ((mid + dx + reach * a.cos()) * scale, ((dy + reach * a.sin()) * scale).max(0.0))
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// Which arrow of the live chip is at the point `(dx, dy)` (DIPs from the notch's middle and top):
     /// -1 on the left, 1 on the right. Only while several activities are going on and the notch is closed.
     pub fn live_arrow_at(&self, dx: f32, dy: f32) -> Option<i8> {
-        let (w, h) = self.live?;
-        if self.expanded() || self.live_count < 2 || !(0.0..=h + 4.0).contains(&dy) {
-            return None;
-        }
-        if (-w / 2.0..=-w / 2.0 + 40.0).contains(&dx) {
-            Some(-1)
-        } else if (w / 2.0 - 40.0..=w / 2.0).contains(&dx) {
-            Some(1)
-        } else {
-            None
-        }
+        let (spots, r) = self.live_arrow_spots()?;
+        [(-1i8, spots[0]), (1, spots[1])].into_iter().find(|(_, (cx, cy))| (dx - cx).powi(2) + (dy - cy).powi(2) <= (r + 4.0).powi(2)).map(|(side, _)| side)
     }
 
     /// Whether only the nudge shows: auto-hide is on and nothing asks for the island.
