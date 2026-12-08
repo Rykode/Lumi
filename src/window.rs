@@ -509,7 +509,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if !TRACKING_LEAVE.get() {
                     track_leave(hwnd);
                 }
-                with_island(|i| i.hovered = true);
+                with_island(|i| i.pointer_moved(Instant::now()));
                 POINTER.set(Some((lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32)));
                 // Only while the button is still down, so a lost release cannot keep changing the volume.
                 if let Some(drag @ (Hit::Volume | Hit::Source(_))) = DRAG.get()
@@ -523,7 +523,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 TRACKING_LEAVE.set(false);
                 // The pointer may leave the notch while a slider is dragged; it stays open until release.
                 if DRAG.get().is_none() {
-                    with_island(|i| i.hovered = false);
+                    with_island(|i| i.pointer_left());
                     POINTER.set(None);
                 }
                 LRESULT(0)

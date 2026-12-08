@@ -10,6 +10,11 @@ pub const CANVAS_W: f32 = 680.0;
 pub const CANVAS_H: f32 = 612.0;
 
 const EXPANDED: (f32, f32) = (520.0, 302.0 + dashboard::BAR);
+/// What shows of the island while it is hidden: a small wide bar at the top.
+const NUDGE: (f32, f32) = (72.0, 4.0);
+/// The area around it that brings the notch out, and how long the pointer stays before it opens.
+const HOT_ZONE: (f32, f32) = (170.0, 6.0);
+const PEEK_DELAY: std::time::Duration = std::time::Duration::from_millis(350);
 const ARC_STEPS: usize = 16;
 
 /// The sizes, roundness and springiness the user can change in Settings.
@@ -24,11 +29,13 @@ pub struct Appearance {
     pub corner: f32,
     /// 0 is stiff and settles at once, 1 is very bouncy.
     pub bounce: f32,
+    /// Keep the notch out of sight, leaving only a small nudge at the top, until the pointer finds it.
+    pub autohide: bool,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { notch: (180.0, 30.0), pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5 }
+        Self { notch: (180.0, 30.0), pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5, autohide: false }
     }
 }
 
@@ -89,6 +96,8 @@ pub struct Island {
     pub agent: usize,
     /// A text field of the island has the keyboard, so the island stays open.
     pub typing: bool,
+    /// When the pointer found the nudge: the notch shows, and opens once the pointer stays a moment.
+    pub peek_since: Option<std::time::Instant>,
 }
 
 impl Island {
@@ -117,6 +126,7 @@ impl Island {
             player: true,
             agent: 0,
             typing: false,
+            peek_since: None,
         }
     }
 
@@ -174,6 +184,54 @@ impl Island {
         self.style.top_margin(&self.look)
     }
 
+    /// Whether only the nudge shows: auto-hide is on and nothing asks for the island.
+    pub fn nudged(&self) -> bool {
+        self.look.autohide && !self.expanded() && self.peek_since.is_none() && self.live.is_none() && self.sensors == 0
+    }
+
+    /// The size the island rests at while closed: the notch, or just the nudge.
+    pub fn rest_size(&self) -> (f32, f32) {
+        if self.nudged() { NUDGE } else { self.closed_size() }
+    }
+
+    /// 0 while only the nudge shows, 1 once the closed notch is fully out, for fading its contents.
+    pub fn revealed(&self) -> f32 {
+        if !self.look.autohide {
+            return 1.0;
+        }
+        ((self.h.value - NUDGE.1) / (self.collapsed_height() - NUDGE.1).max(1.0)).clamp(0.0, 1.0)
+    }
+
+    /// The pointer moved over the island. With auto-hide the first move only brings the notch out; it
+    /// opens once the pointer has stayed a moment.
+    pub fn pointer_moved(&mut self, now: std::time::Instant) {
+        if !self.look.autohide || self.expanded() {
+            self.hovered = true;
+        } else if let Some(since) = self.peek_since {
+            if now.duration_since(since) >= PEEK_DELAY {
+                self.hovered = true;
+            }
+        } else {
+            self.peek_since = Some(now);
+        }
+    }
+
+    /// The pointer left the island.
+    pub fn pointer_left(&mut self) {
+        self.hovered = false;
+        self.peek_since = None;
+    }
+
+    /// An invisible area around the nudge that catches the pointer: in pixels, like `outline`.
+    pub fn hot_zone(&self, scale: f32) -> Option<Vec<(f32, f32)>> {
+        if !self.nudged() {
+            return None;
+        }
+        let (cx, half) = (CANVAS_W / 2.0 * scale, HOT_ZONE.0 / 2.0 * scale);
+        let bottom = (self.top_margin() + NUDGE.1 + HOT_ZONE.1) * scale;
+        Some(vec![(cx - half, 0.0), (cx + half, 0.0), (cx + half, bottom), (cx - half, bottom)])
+    }
+
     /// Applies new sizes and springiness; the body animates to them.
     pub fn set_look(&mut self, look: Appearance) {
         self.look = look;
@@ -214,9 +272,7 @@ impl Island {
         let (w, h) = match (self.expanded(), self.glance) {
             (true, Some(glance)) => (520.0, GLANCE_Y + self.glance_card(glance).h + 12.0 - self.shift()),
             (true, None) => (EXPANDED.0, EXPANDED.1 - self.shift() - self.trim()),
-            _ => self.live.unwrap_or_else(|| {
-                self.closed_size()
-            }),
+            _ => self.live.unwrap_or_else(|| self.rest_size()),
         };
         self.w.target = w;
         self.h.target = h;
@@ -263,6 +319,8 @@ impl Island {
         let (l, _, r, b) = self.rect();
         let (l, r, b) = (l * scale - grow, r * scale + grow, b * scale + grow);
         let (radius, ear) = self.corners();
+        // A small body has small ears, so they never reach below it.
+        let ear = ear.min(self.h.value.max(0.0));
         let radius = (radius * scale + grow).min((r - l) / 2.0).min(b / 2.0);
         let ear = ear * scale;
         let mut pts = Vec::new();
@@ -432,7 +490,7 @@ mod tests {
 
     #[test]
     fn the_chosen_sizes_gap_roundness_and_bounce_are_followed() {
-        let look = Appearance { notch: (220.0, 40.0), pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0 };
+        let look = Appearance { notch: (220.0, 40.0), pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0, autohide: false };
         let mut island = Island::with_look(Style::Notch, look);
         assert_eq!((island.w.value, island.h.value), (220.0, 40.0));
         assert_eq!(island.top_margin(), 0.0);
@@ -481,6 +539,59 @@ mod tests {
                     assert!(max_y <= CANVAS_H, "{style:?} y {max_y}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn with_auto_hide_only_the_nudge_shows_until_the_pointer_stays() {
+        use std::time::{Duration, Instant};
+        let look = Appearance { autohide: true, ..Default::default() };
+        let mut island = Island::with_look(Style::Notch, look);
+        island.retarget();
+        assert!(island.nudged());
+        assert_eq!((island.w.target, island.h.target), (NUDGE.0, NUDGE.1));
+        assert!(island.hot_zone(1.0).is_some_and(|z| z.iter().all(|p| p.1 <= NUDGE.1 + HOT_ZONE.1 + 0.01)));
+        for _ in 0..600 {
+            island.step(1.0 / 120.0);
+        }
+        assert!(island.revealed() < 0.01, "the clock and the rest are hidden");
+
+        let t0 = Instant::now();
+        island.pointer_moved(t0);
+        island.retarget();
+        assert!(!island.nudged() && !island.expanded(), "the first move brings the notch out");
+        assert_eq!(island.h.target, island.collapsed_size().1);
+        assert!(island.hot_zone(1.0).is_none());
+        island.pointer_moved(t0 + Duration::from_millis(100));
+        assert!(!island.expanded(), "a moment of dwelling comes first");
+        island.pointer_moved(t0 + Duration::from_millis(400));
+        assert!(island.expanded(), "then it opens");
+
+        island.pointer_left();
+        island.retarget();
+        assert!(island.nudged(), "and it hides again once the pointer is gone");
+
+        // Something to show keeps the notch out: a live chip, or a sensor in use.
+        island.sensors = 1;
+        assert!(!island.nudged());
+        island.sensors = 0;
+        island.live = Some((250.0, 34.0));
+        assert!(!island.nudged());
+        // Without the setting nothing changes.
+        let mut plain = Island::new(Style::Notch);
+        plain.pointer_moved(t0);
+        assert!(plain.hovered && !plain.nudged() && plain.revealed() == 1.0);
+    }
+
+    #[test]
+    fn the_nudge_stays_inside_the_canvas_for_both_styles() {
+        for style in [Style::Notch, Style::Pill] {
+            let mut island = Island::with_look(style, Appearance { autohide: true, ..Default::default() });
+            island.retarget();
+            island.w.snap();
+            island.h.snap();
+            let (min_x, min_y, max_x, max_y) = bounds(&island.outline(1.0, 2.0));
+            assert!(min_x >= 0.0 && max_x <= CANVAS_W && min_y >= -2.5 && max_y < 20.0, "{style:?} {min_x} {max_x} {min_y} {max_y}");
         }
     }
 }

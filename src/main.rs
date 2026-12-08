@@ -434,6 +434,7 @@ fn top_margin() -> f32 {
 fn update_region(hwnd: HWND, scale: f32) {
     let shapes = with_island(|i| {
         let mut shapes = vec![i.outline(scale, 2.0)];
+        shapes.extend(i.hot_zone(scale));
         if i.floating() > 0.0 {
             shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0));
         }

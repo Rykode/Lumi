@@ -58,6 +58,7 @@ pub enum Control {
     CityCancel,
     Startup,
     HideFullscreen,
+    AutoHide,
     Quit,
     Minimize,
     Close,
@@ -167,7 +168,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 48] = [
+    pub const ALL: [Control; 49] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -213,6 +214,7 @@ impl Control {
         Control::CityCancel,
         Control::Startup,
         Control::HideFullscreen,
+        Control::AutoHide,
         Control::Quit,
         Control::Minimize,
         Control::Close,
@@ -231,6 +233,7 @@ impl Control {
             | Control::Clipboard
             | Control::Startup
             | Control::HideFullscreen
+            | Control::AutoHide
             | Control::PopVolume
             | Control::PopCopy
             | Control::PopCaps
@@ -300,6 +303,7 @@ const GENERAL: &[(&str, &[RowSpec])] = &[
             ("Style", Widget::Segmented(Control::Notch, "Notch", Control::Pill, "Pill")),
             ("Date and weather when closed", Widget::Toggle(Control::Flanks)),
             ("Music when closed", Widget::Toggle(Control::Music)),
+            ("Hide until hovered", Widget::Toggle(Control::AutoHide)),
         ],
     ),
     (
@@ -589,6 +593,7 @@ impl View {
             Control::Clipboard => s.clipboard,
             Control::Startup => self.startup,
             Control::HideFullscreen => s.hide_fullscreen,
+            Control::AutoHide => s.autohide,
             Control::PopVolume => s.pop_volume,
             Control::PopCopy => s.pop_copy,
             Control::PopCaps => s.pop_caps,
@@ -610,7 +615,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 16],
+    toggles: [Spring; 17],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on: 0, 1 or 2.
@@ -618,7 +623,8 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 16] = [
+const TOGGLES: [Control; 17] = [
+    Control::AutoHide,
     Control::PopNotify,
     Control::ClaudeLimits,
     Control::AgentClaude,

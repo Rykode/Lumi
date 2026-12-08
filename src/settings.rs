@@ -53,6 +53,8 @@ pub struct Settings {
     pub claude_limits: bool,
     /// Hide the notch while a full-screen app is in front (the pointer at the top edge brings it back).
     pub hide_fullscreen: bool,
+    /// Keep the notch out of sight until the pointer finds the small nudge at the top of the screen.
+    pub autohide: bool,
     /// How the island looks: sizes in DIPs, roundness and bounce in percent, and the colour theme.
     pub notch_w: u16,
     pub notch_h: u16,
@@ -84,6 +86,7 @@ impl Default for Settings {
             agent_antigravity: false,
             claude_limits: false,
             hide_fullscreen: true,
+            autohide: false,
             notch_w: 180,
             notch_h: 30,
             pill_w: 140,
@@ -128,6 +131,7 @@ impl Settings {
                 "agent_antigravity" => s.agent_antigravity = on(value),
                 "claude_limits" => s.claude_limits = on(value),
                 "hide_fullscreen" => s.hide_fullscreen = on(value),
+                "autohide" => s.autohide = on(value),
                 "notch_w" => s.notch_w = number(range::NOTCH_W, s.notch_w),
                 "notch_h" => s.notch_h = number(range::NOTCH_H, s.notch_h),
                 "pill_w" => s.pill_w = number(range::PILL_W, s.pill_w),
@@ -145,7 +149,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -162,6 +166,7 @@ impl Settings {
             self.agent_antigravity,
             self.claude_limits,
             self.hide_fullscreen,
+            self.autohide,
             self.notch_w,
             self.notch_h,
             self.pill_w,
@@ -190,6 +195,7 @@ impl Settings {
             margin: self.pill_margin as f32,
             corner: self.corner as f32 / 100.0,
             bounce: self.bounce as f32 / 100.0,
+            autohide: self.autohide,
         }
     }
 }
@@ -302,6 +308,7 @@ mod tests {
             agent_antigravity: true,
             claude_limits: true,
             hide_fullscreen: false,
+            autohide: false,
             notch_w: 200,
             notch_h: 34,
             pill_w: 170,

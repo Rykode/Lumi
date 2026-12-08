@@ -533,7 +533,7 @@ impl Gfx {
             let idle_base = top + island.collapsed_height() / 2.0 + 5.3;
             // A live activity takes the closed notch over, so the clock and the rest step aside.
             let live_a = motion.live.value.clamp(0.0, 1.0);
-            let idle_alpha = (1.0 - p * 3.0) * (1.0 - live_a);
+            let idle_alpha = (1.0 - p * 3.0) * (1.0 - live_a) * island.revealed();
             self.time(&clock.time, &self.fonts.idle, idle_alpha, (px(mid), px(idle_base)), idle_pose, &hops);
             // Fully bright at rest, fading only if the body is narrower than that.
             let fade_side = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
@@ -1448,6 +1448,7 @@ mod preview {
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
+        shots.push(("nudge", render_look(false, 3.0, crate::island::Appearance { autohide: true, ..Default::default() })));
         shots.push(("slide_dip", render_slide_dip(2.0, 6.0, 1.0)));
         shots.push(("slide_dip_round", render_slide_dip(2.0, 6.0, 1.5)));
         shots.push(("agents", render_agents(2.0, false, 0.0)));
