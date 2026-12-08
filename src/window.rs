@@ -337,7 +337,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             if ready && !on_city {
                                 toggle_dock(Dock::Weather);
                             } else {
-                                crate::city_dialog::open();
+                                crate::settings::open_city();
                             }
                         }
                         Some(Hit::Card(dock)) => toggle_dock(dock),

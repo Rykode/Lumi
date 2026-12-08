@@ -171,6 +171,11 @@ fn private_copy() -> bool {
 }
 
 /// Reads the clipboard's text, if it holds some.
+/// The clipboard's text, for pasting into a text field.
+pub fn text(hwnd: HWND) -> Option<String> {
+    read_text(hwnd)
+}
+
 fn read_text(hwnd: HWND) -> Option<String> {
     if !open(hwnd) {
         return None;

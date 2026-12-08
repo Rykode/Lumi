@@ -23,6 +23,61 @@ fn mix(a: (f32, f32, f32), b: (f32, f32, f32), t: f32) -> (f32, f32, f32) {
 }
 
 impl Gfx {
+    /// The city row while it is typed into: a field with a caret, an accept and a cancel button.
+    fn city_editor(&self, scene: &SettingsScene, scale: f32) {
+        let SettingsScene { layout, view, motion } = *scene;
+        let Some(edit) = view.edit.as_ref() else {
+            return;
+        };
+        let (look, fonts) = (&self.look, &self.fonts);
+        let (white, accent, muted) = (look.hour, look.accent, look.suffix);
+        let p = |v: f32| v * scale;
+        let (field, save, cancel) = layout.city_edit();
+
+        self.fill_round((p(field.x), p(field.y)), (p(field.w), p(field.h)), p(10.0), WELL, 1.0);
+        self.color(accent, 0.7);
+        let rim = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: p(field.x) + 0.5, top: p(field.y) + 0.5, right: p(field.x + field.w) - 0.5, bottom: p(field.y + field.h) - 0.5 }, radiusX: p(10.0), radiusY: p(10.0) };
+        unsafe { self.ctx.DrawRoundedRectangle(&rim, &self.brush, scale.max(1.0), None::<&ID2D1StrokeStyle>) };
+
+        // The text is clipped to the field and slides left when it is longer than the field.
+        let inner = field.w - 20.0;
+        let text = utf16(&edit.text());
+        let caret_x = self.measure(&utf16(&edit.before_caret()), &fonts.date) / scale;
+        let shift = (caret_x - inner + 2.0).max(0.0);
+        let left = field.x + 10.0 - shift;
+        let clip = D2D_RECT_F { left: p(field.x + 6.0), top: p(field.y), right: p(field.x + field.w - 6.0), bottom: p(field.y + field.h) };
+        unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
+        if edit.selected() {
+            let width = self.measure(&text, &fonts.date) / scale;
+            self.fill_round((p(left - 1.0), p(field.y + 5.0)), (p(width + 2.0), p(field.h - 10.0)), p(4.0), accent, 0.35);
+        }
+        if edit.is_empty() {
+            self.text_at(&utf16("City name"), &fonts.date, muted, 0.7, (p(left), p(field.y + field.h / 2.0 + 4.5)), Align::Left);
+        } else {
+            self.text_at(&text, &fonts.date, white, 1.0, (p(left), p(field.y + field.h / 2.0 + 4.5)), Align::Left);
+        }
+        if view.caret_on && !edit.selected() {
+            self.fill_round((p(left + caret_x), p(field.y + 6.0)), (p(1.5).max(1.0), p(field.h - 12.0)), 0.0, white, 1.0);
+        }
+        unsafe { self.ctx.PopAxisAlignedClip() };
+
+        // Accept (a tick) and cancel (a cross).
+        for (control, r) in [(Control::CitySave, save), (Control::CityCancel, cancel)] {
+            let (cx, cy) = r.centre();
+            let centre = (p(cx), p(cy));
+            self.set_matrix(pose_matrix(centre, Pose { scale: motion.scale(control).max(0.2), dy: 0.0 }));
+            let fill = if control == Control::CitySave { LIT } else { CHIP };
+            self.fill_round((p(r.x), p(r.y)), (p(r.w), p(r.h)), p(r.h / 2.0), fill, 1.0);
+            if control == Control::CitySave {
+                self.stroke_path(&[(p(cx - 5.0), p(cy + 0.5)), (p(cx - 1.5), p(cy + 4.0)), (p(cx + 5.5), p(cy - 4.0))], p(1.8), accent, 1.0);
+            } else {
+                self.stroke_path(&[(p(cx - 4.5), p(cy - 4.5)), (p(cx + 4.5), p(cy + 4.5))], p(1.7), white, 1.0);
+                self.stroke_path(&[(p(cx - 4.5), p(cy + 4.5)), (p(cx + 4.5), p(cy - 4.5))], p(1.7), white, 1.0);
+            }
+            self.clear_pose();
+        }
+    }
+
     pub fn draw_settings(&self, scene: &SettingsScene, scale: f32) -> Result<()> {
         self.render_settings(scene, scale)?;
         unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok() }
@@ -79,6 +134,10 @@ impl Gfx {
                 let r = row.rect;
                 if i > 0 {
                     self.fill_round(at(r.x + 14.0, r.y), (p(r.w - 28.0), scale.max(1.0)), 0.0, TRACK, 0.4);
+                }
+                if view.edit.is_some() && matches!(row.widget, Widget::Button(Control::City, _)) {
+                    self.city_editor(scene, scale);
+                    continue;
                 }
                 self.text_at(&utf16(row.label), &fonts.date, white, 1.0, at(r.x + 16.0, r.y + r.h / 2.0 + 4.5), Align::Left);
                 let wr = row.widget_rect;

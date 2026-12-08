@@ -1,7 +1,6 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod city_dialog;
 mod audio;
 mod clipboard;
 mod clock;
@@ -230,9 +229,6 @@ fn main() -> Result<()> {
 }
 
 fn dispatch(msg: &MSG) {
-    if city_dialog::handles(msg) {
-        return;
-    }
     unsafe {
         let _ = TranslateMessage(msg);
         DispatchMessageW(msg);

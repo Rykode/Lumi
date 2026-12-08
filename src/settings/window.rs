@@ -14,6 +14,7 @@ use windows::{
     core::*,
 };
 
+use super::edit::TextEdit;
 use super::ui::{Control, Layout, Motion, View, W};
 use super::startup;
 use crate::gfx::{Gfx, SettingsScene};
@@ -21,6 +22,8 @@ use crate::island::Style;
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const TIMER: usize = 1;
+/// How long the caret stays on, then off, while the city is typed.
+const BLINK_MS: u128 = 530;
 
 struct Ui {
     gfx: Gfx,
@@ -30,6 +33,10 @@ struct Ui {
     scale: f32,
     last: Instant,
     tracking: bool,
+    /// When the last key was typed, so the caret shows solid right after it.
+    typed: Instant,
+    /// A high surrogate waiting for its pair (WM_CHAR delivers UTF-16 units).
+    high: Option<u16>,
 }
 
 thread_local! {
@@ -113,6 +120,8 @@ unsafe fn create() -> Result<()> {
             city: crate::weather::city(),
             hover: None,
             pressed: None,
+            edit: None,
+            caret_on: true,
         };
         let gfx = match Gfx::new(Some(window), w as u32, h as u32, scale) {
             Ok(gfx) => gfx,
@@ -122,7 +131,7 @@ unsafe fn create() -> Result<()> {
             }
         };
         let motion = Motion::new(&view);
-        UI.with(|ui| *ui.borrow_mut() = Some(Ui { gfx, layout, view, motion, scale, last: Instant::now(), tracking: false }));
+        UI.with(|ui| *ui.borrow_mut() = Some(Ui { gfx, layout, view, motion, scale, last: Instant::now(), tracking: false, typed: Instant::now(), high: None }));
         WINDOW.set(window);
         draw(window);
         // Tests build the window without showing it, so they never steal focus.
@@ -146,14 +155,19 @@ fn draw(hwnd: HWND) {
         if ui.motion.animating() {
             ui.motion.step(dt);
         }
+        ui.view.caret_on = (ui.typed.elapsed().as_millis() / BLINK_MS).is_multiple_of(2);
         let scene = SettingsScene { layout: &ui.layout, view: &ui.view, motion: &ui.motion };
         let _ = ui.gfx.draw_settings(&scene, ui.scale);
-        ui.motion.animating()
+        (ui.motion.animating(), ui.view.edit.is_some())
     });
     unsafe {
         match moving {
-            Some(true) => {
+            Some((true, _)) => {
                 SetTimer(Some(hwnd), TIMER, 16, None);
+            }
+            // Only the caret blinks.
+            Some((false, true)) => {
+                SetTimer(Some(hwnd), TIMER, (BLINK_MS / 2) as u32, None);
             }
             _ => {
                 let _ = KillTimer(Some(hwnd), TIMER);
@@ -169,7 +183,45 @@ fn dip(lparam: LPARAM) -> (f32, f32) {
 
 fn control_at(lparam: LPARAM) -> Option<Control> {
     let (x, y) = dip(lparam);
-    with_ui(|ui| ui.layout.hit(x, y)).flatten()
+    with_ui(|ui| ui.layout.hit(x, y, ui.view.edit.is_some())).flatten()
+}
+
+/// Turns the city row into a text field holding the current city.
+fn start_city_edit() {
+    let city = crate::weather::city().unwrap_or_default();
+    with_ui(|ui| {
+        ui.view.edit = Some(TextEdit::new(&city));
+        ui.typed = Instant::now();
+    });
+}
+
+/// Opens the settings window with the city ready to be typed, for the weather card.
+pub fn open_city() {
+    open();
+    start_city_edit();
+    let window = WINDOW.get();
+    if !window.0.is_null() {
+        draw(window);
+    }
+}
+
+/// Runs `change` on the text being typed, if any, and shows the result.
+fn edit_text(hwnd: HWND, change: impl FnOnce(&mut TextEdit)) {
+    let done = with_ui(|ui| {
+        let Some(edit) = ui.view.edit.as_mut() else {
+            return false;
+        };
+        change(edit);
+        ui.typed = Instant::now();
+        true
+    });
+    if done == Some(true) {
+        draw(hwnd);
+    }
+}
+
+fn editing() -> bool {
+    with_ui(|ui| ui.view.edit.is_some()).unwrap_or(false)
 }
 
 fn activate(hwnd: HWND, control: Control) {
@@ -185,7 +237,18 @@ fn activate(hwnd: HWND, control: Control) {
             crate::clipboard::clear();
             crate::window::CLIP_TICK.set(true);
         }
-        Control::City => crate::city_dialog::open(),
+        Control::City => start_city_edit(),
+        Control::CitySave => {
+            let text = with_ui(|ui| ui.view.edit.take().map(|e| e.text())).flatten();
+            if let Some(text) = text {
+                crate::weather::set_city(&text);
+                let city = crate::weather::city();
+                with_ui(|ui| ui.view.city = city);
+            }
+        }
+        Control::CityCancel => {
+            with_ui(|ui| ui.view.edit = None);
+        }
         Control::Startup => {
             // The switch shows what the registry really holds, so a refused write leaves it as it was.
             startup::set(!startup::enabled());
@@ -263,18 +326,67 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             WM_SETCURSOR if (lparam.0 & 0xffff) as u32 == HTCLIENT => {
                 let mut p = POINT::default();
                 if GetCursorPos(&mut p).is_ok() && ScreenToClient(hwnd, &mut p).as_bool() {
-                    let hit = with_ui(|ui| ui.layout.hit(p.x as f32 / ui.scale, p.y as f32 / ui.scale)).flatten();
-                    if hit.is_some()
-                        && let Ok(hand) = LoadCursorW(None, IDC_HAND)
+                    let (hit, over_field) = with_ui(|ui| {
+                        let (x, y) = (p.x as f32 / ui.scale, p.y as f32 / ui.scale);
+                        (ui.layout.hit(x, y, ui.view.edit.is_some()), ui.view.edit.is_some() && ui.layout.city_edit().0.contains(x, y))
+                    })
+                    .unwrap_or((None, false));
+                    let cursor = if over_field { Some(IDC_IBEAM) } else if hit.is_some() { Some(IDC_HAND) } else { None };
+                    if let Some(cursor) = cursor
+                        && let Ok(cursor) = LoadCursorW(None, cursor)
                     {
-                        SetCursor(Some(hand));
+                        SetCursor(Some(cursor));
                         return LRESULT(1);
                     }
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
+            // Escape backs out of typing a city first, and closes the window otherwise.
             WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
-                let _ = DestroyWindow(hwnd);
+                if editing() {
+                    activate(hwnd, Control::CityCancel);
+                } else {
+                    let _ = DestroyWindow(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_KEYDOWN if editing() => {
+                match VIRTUAL_KEY(wparam.0 as u16) {
+                    VK_RETURN => activate(hwnd, Control::CitySave),
+                    VK_BACK => edit_text(hwnd, TextEdit::backspace),
+                    VK_DELETE => edit_text(hwnd, TextEdit::delete),
+                    VK_LEFT => edit_text(hwnd, TextEdit::left),
+                    VK_RIGHT => edit_text(hwnd, TextEdit::right),
+                    VK_HOME => edit_text(hwnd, TextEdit::home),
+                    VK_END => edit_text(hwnd, TextEdit::end),
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            WM_CHAR if editing() => {
+                let unit = wparam.0 as u16;
+                match unit {
+                    // Ctrl+A and Ctrl+V.
+                    0x01 => edit_text(hwnd, TextEdit::select_all),
+                    0x16 => {
+                        if let Some(text) = crate::clipboard::text(hwnd) {
+                            edit_text(hwnd, |e| e.paste(&text));
+                        }
+                    }
+                    0xD800..=0xDBFF => {
+                        with_ui(|ui| ui.high = Some(unit));
+                    }
+                    _ => {
+                        let high = with_ui(|ui| ui.high.take()).flatten();
+                        let c = match high {
+                            Some(h) => char::decode_utf16([h, unit]).next().and_then(|r| r.ok()),
+                            None => char::from_u32(unit as u32),
+                        };
+                        if let Some(c) = c {
+                            edit_text(hwnd, |e| e.insert(c));
+                        }
+                    }
+                }
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER => {
@@ -377,6 +489,44 @@ mod tests {
         crate::clipboard::with_history(|h| h.push("keep me", Instant::now()));
         click(Control::ClearHistory);
         assert_eq!(crate::clipboard::count(), 0);
+
+        // The city is typed in the window itself.
+        let key = |vk: VIRTUAL_KEY| unsafe { SendMessageW(window, WM_KEYDOWN, Some(WPARAM(vk.0 as usize)), Some(LPARAM(0))) };
+        let typed = |text: &str| {
+            for c in text.chars() {
+                unsafe { SendMessageW(window, WM_CHAR, Some(WPARAM(c as usize)), Some(LPARAM(0))) };
+            }
+        };
+        let file = dir.join("Lumi").join("city.txt");
+        click(Control::City);
+        assert!(editing());
+        typed("Lisbon");
+        key(VK_BACK);
+        typed("n");
+        click(Control::CitySave);
+        assert!(!editing());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Lisbon
+");
+        assert_eq!(with_ui(|ui| ui.view.city.clone()).unwrap().as_deref(), Some("Lisbon"));
+
+        // Escape and the cross throw the typing away; Escape again would close the window.
+        click(Control::City);
+        typed("Elsewhere");
+        key(VK_ESCAPE);
+        assert!(!editing() && !WINDOW.get().0.is_null());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Lisbon
+");
+        click(Control::City);
+        typed("Nowhere");
+        click(Control::CityCancel);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Lisbon
+");
+
+        // An empty name clears the city.
+        click(Control::City);
+        key(VK_BACK);
+        key(VK_RETURN);
+        assert!(!file.exists());
 
         click(Control::Close);
         assert!(WINDOW.get().0.is_null(), "window should be closed");

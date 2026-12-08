@@ -963,13 +963,32 @@ mod preview {
         use crate::settings::ui::{Layout, Motion, View};
         let layout = Layout::new();
         let settings = crate::settings::Settings { music: false, fahrenheit: true, ..Default::default() };
-        let mut view = View { settings, startup: true, city: Some("Paris".into()), hover, pressed: None };
+        let mut view = View { settings, startup: true, city: Some("Paris".into()), hover, pressed: None, edit: None, caret_on: true };
         let mut motion = Motion::new(&view);
         motion.aim(&view);
         for _ in 0..240 {
             motion.step(1.0 / 120.0);
         }
         view.hover = hover;
+        let (w, h) = ((crate::settings::ui::W * scale) as u32, (layout.height * scale) as u32);
+        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion }, scale).expect("render");
+        (w, h, gfx.snapshot(w, h).expect("snapshot"))
+    }
+
+    /// The settings window with the city being typed.
+    pub fn render_settings_city(scale: f32) -> (u32, u32, Vec<u8>) {
+        use crate::settings::ui::{Layout, Motion, View};
+        let layout = Layout::new();
+        let mut edit = crate::settings::TextEdit::new("Islamabad");
+        edit.insert('L');
+        edit.insert('i');
+        let view = View { settings: crate::settings::Settings::default(), startup: false, city: Some("Paris".into()), hover: Some(crate::settings::ui::Control::CitySave), pressed: None, edit: Some(edit), caret_on: true };
+        let mut motion = Motion::new(&view);
+        motion.aim(&view);
+        for _ in 0..240 {
+            motion.step(1.0 / 120.0);
+        }
         let (w, h) = ((crate::settings::ui::W * scale) as u32, (layout.height * scale) as u32);
         let gfx = Gfx::new(None, w, h, scale).expect("gfx");
         gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion }, scale).expect("render");
@@ -1092,6 +1111,7 @@ mod preview {
             shots.push(("press_player", render_pointer(2.0, Some(Target::Player), Some(Target::Player), 240)));
         }
         shots.push(("settings", render_settings(2.0, None)));
+        shots.push(("settings_city", render_settings_city(2.0)));
         shots.push(("settings_hover", render_settings(2.0, Some(crate::settings::ui::Control::Quit))));
         shots.push(("slide_40", render_slide(2.0, 0.4)));
         shots.push(("slide_75", render_slide(2.0, 0.75)));

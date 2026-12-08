@@ -2,6 +2,7 @@
 //! animate. Pure logic, sizes in device-independent pixels (DIPs).
 
 use super::Settings;
+use super::edit::TextEdit;
 use crate::island::Style;
 use crate::spring::Spring;
 
@@ -44,6 +45,9 @@ pub enum Control {
     Clipboard,
     ClearHistory,
     City,
+    /// Accept and cancel the city being typed.
+    CitySave,
+    CityCancel,
     Startup,
     Quit,
     Minimize,
@@ -51,7 +55,7 @@ pub enum Control {
 }
 
 impl Control {
-    pub const ALL: [Control; 13] = [
+    pub const ALL: [Control; 15] = [
         Control::Notch,
         Control::Pill,
         Control::Celsius,
@@ -61,6 +65,8 @@ impl Control {
         Control::Clipboard,
         Control::ClearHistory,
         Control::City,
+        Control::CitySave,
+        Control::CityCancel,
         Control::Startup,
         Control::Quit,
         Control::Minimize,
@@ -74,7 +80,7 @@ impl Control {
     /// How much the control swells under the pointer and squashes when pressed.
     fn swell(self) -> (f32, f32) {
         match self {
-            Control::Minimize | Control::Close => (0.08, -0.1),
+            Control::Minimize | Control::Close | Control::CitySave | Control::CityCancel => (0.08, -0.1),
             Control::Flanks | Control::Music | Control::Clipboard | Control::Startup => (0.06, -0.1),
             Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
             _ => (0.04, -0.07),
@@ -105,6 +111,8 @@ pub struct Group {
 
 pub struct Layout {
     pub groups: Vec<Group>,
+    /// The row that holds the city, which turns into a text field while it is edited.
+    pub city_row: Rect,
     pub quit: Rect,
     pub minimize: Rect,
     pub close: Rect,
@@ -161,13 +169,29 @@ impl Layout {
             y = card.y + card.h + GAP;
             groups.push(Group { title, heading, card, rows });
         }
+        let city_row = groups
+            .iter()
+            .flat_map(|g| &g.rows)
+            .find(|r| matches!(r.widget, Widget::Button(Control::City, _)))
+            .map_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, |r| r.rect);
         let quit = Rect { x: MARGIN, y, w: inner, h: QUIT_H };
         let button = |from_right: f32| Rect { x: W - 12.0 - from_right, y: 10.0, w: 32.0, h: 32.0 };
-        Self { groups, quit, minimize: button(68.0), close: button(32.0), height: y + QUIT_H + MARGIN }
+        Self { groups, city_row, quit, minimize: button(68.0), close: button(32.0), height: y + QUIT_H + MARGIN }
     }
 
-    /// The control under a point, in DIPs from the window's top left.
-    pub fn hit(&self, x: f32, y: f32) -> Option<Control> {
+    /// The text field, accept and cancel buttons that replace the city row while it is edited.
+    pub fn city_edit(&self) -> (Rect, Rect, Rect) {
+        let r = self.city_row;
+        let button = |x: f32| Rect { x, y: r.y + 5.0, w: 30.0, h: 30.0 };
+        let cancel = button(r.x + r.w - 12.0 - 30.0);
+        let save = button(cancel.x - 6.0 - 30.0);
+        let left = r.x + 12.0;
+        (Rect { x: left, y: r.y + 6.0, w: save.x - 8.0 - left, h: 28.0 }, save, cancel)
+    }
+
+    /// The control under a point, in DIPs from the window's top left. While the city is edited its
+    /// row holds the field and its two buttons instead of the Change button.
+    pub fn hit(&self, x: f32, y: f32, editing: bool) -> Option<Control> {
         if self.close.contains(x, y) {
             return Some(Control::Close);
         }
@@ -176,6 +200,16 @@ impl Layout {
         }
         if self.quit.contains(x, y) {
             return Some(Control::Quit);
+        }
+        if editing && self.city_row.contains(x, y) {
+            let (_, save, cancel) = self.city_edit();
+            return if save.contains(x, y) {
+                Some(Control::CitySave)
+            } else if cancel.contains(x, y) {
+                Some(Control::CityCancel)
+            } else {
+                None
+            };
         }
         for row in self.groups.iter().flat_map(|g| &g.rows) {
             match row.widget {
@@ -193,7 +227,7 @@ impl Layout {
 
     /// The window can be dragged by its title bar, except over its two buttons.
     pub fn drags(&self, x: f32, y: f32) -> bool {
-        (0.0..TITLE_H).contains(&y) && (0.0..W).contains(&x) && self.hit(x, y).is_none()
+        (0.0..TITLE_H).contains(&y) && (0.0..W).contains(&x) && self.hit(x, y, false).is_none()
     }
 
     /// The rectangle a control is drawn in (a segment is half of its control).
@@ -202,6 +236,8 @@ impl Layout {
             Control::Quit => return Some(self.quit),
             Control::Minimize => return Some(self.minimize),
             Control::Close => return Some(self.close),
+            Control::CitySave => return Some(self.city_edit().1),
+            Control::CityCancel => return Some(self.city_edit().2),
             _ => {}
         }
         self.groups.iter().flat_map(|g| &g.rows).find_map(|row| match row.widget {
@@ -224,6 +260,10 @@ pub struct View {
     pub city: Option<String>,
     pub hover: Option<Control>,
     pub pressed: Option<Control>,
+    /// The city being typed, while the city row is a text field.
+    pub edit: Option<TextEdit>,
+    /// Whether the caret is in the visible half of its blink.
+    pub caret_on: bool,
 }
 
 impl View {
@@ -329,7 +369,7 @@ mod tests {
     use super::*;
 
     fn view() -> View {
-        View { settings: Settings::default(), startup: false, city: None, hover: None, pressed: None }
+        View { settings: Settings::default(), startup: false, city: None, hover: None, pressed: None, edit: None, caret_on: true }
     }
 
     #[test]
@@ -338,7 +378,11 @@ mod tests {
         for control in Control::ALL {
             let rect = layout.rect_of(control).unwrap_or_else(|| panic!("{control:?} has no place"));
             let (x, y) = rect.centre();
-            assert_eq!(layout.hit(x, y), Some(control), "{control:?} at {x},{y}");
+            let editing = matches!(control, Control::CitySave | Control::CityCancel);
+            assert_eq!(layout.hit(x, y, editing), Some(control), "{control:?} at {x},{y}");
+            if editing {
+                assert_eq!(layout.hit(x, y, false), Some(Control::City), "{control:?} sits where the Change button is");
+            }
         }
     }
 
@@ -361,10 +405,24 @@ mod tests {
     fn a_whole_toggle_row_switches_but_a_button_row_only_its_button() {
         let layout = Layout::new();
         let flanks = layout.groups[0].rows[1].rect;
-        assert_eq!(layout.hit(flanks.x + 8.0, flanks.y + 20.0), Some(Control::Flanks));
+        assert_eq!(layout.hit(flanks.x + 8.0, flanks.y + 20.0, false), Some(Control::Flanks));
         let city = &layout.groups[1].rows[1];
-        assert_eq!(layout.hit(city.rect.x + 8.0, city.rect.y + 20.0), None);
-        assert_eq!(layout.hit(city.widget_rect.x + 5.0, city.widget_rect.y + 5.0), Some(Control::City));
+        assert_eq!(layout.hit(city.rect.x + 8.0, city.rect.y + 20.0, false), None);
+        assert_eq!(layout.hit(city.widget_rect.x + 5.0, city.widget_rect.y + 5.0, false), Some(Control::City));
+    }
+
+    #[test]
+    fn while_the_city_is_edited_its_row_holds_a_field_and_two_buttons() {
+        let layout = Layout::new();
+        let (field, save, cancel) = layout.city_edit();
+        let row = layout.city_row;
+        assert!(field.x >= row.x && save.x > field.x + field.w && cancel.x > save.x + save.w);
+        assert!(cancel.x + cancel.w <= row.x + row.w && field.w > 150.0);
+        let button = layout.groups[1].rows[1].widget_rect;
+        let (bx, by) = button.centre();
+        assert_ne!(layout.hit(bx, by, true), Some(Control::City), "the Change button is gone");
+        let (fx, fy) = field.centre();
+        assert_eq!(layout.hit(fx, fy, true), None, "the field is not a button");
     }
 
     #[test]
@@ -372,8 +430,8 @@ mod tests {
         let layout = Layout::new();
         let row = &layout.groups[0].rows[0];
         let (r, y) = (row.widget_rect, row.widget_rect.y + 10.0);
-        assert_eq!(layout.hit(r.x + 3.0, y), Some(Control::Notch));
-        assert_eq!(layout.hit(r.x + r.w - 3.0, y), Some(Control::Pill));
+        assert_eq!(layout.hit(r.x + 3.0, y, false), Some(Control::Notch));
+        assert_eq!(layout.hit(r.x + r.w - 3.0, y, false), Some(Control::Pill));
     }
 
     #[test]
