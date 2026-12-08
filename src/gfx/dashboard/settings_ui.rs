@@ -1,0 +1,126 @@
+//! Draws the settings window in the island's own look: dark cards, blue accent, springy controls.
+
+use super::*;
+use crate::settings::ui::{Control, Layout, Motion as UiMotion, Rect, View, Widget};
+
+const BODY: (f32, f32, f32) = (0.035, 0.04, 0.055);
+const WELL: (f32, f32, f32) = (0.05, 0.056, 0.074);
+const SWITCH_OFF: (f32, f32, f32) = (0.17, 0.19, 0.25);
+const CHIP: (f32, f32, f32) = (0.125, 0.145, 0.195);
+const LIT: (f32, f32, f32) = (0.15, 0.2, 0.3);
+const DANGER: (f32, f32, f32) = (0.17, 0.065, 0.085);
+const DANGER_INK: (f32, f32, f32) = (1.0, 0.5, 0.55);
+
+/// Everything one frame of the settings window shows.
+pub struct SettingsScene<'a> {
+    pub layout: &'a Layout,
+    pub view: &'a View,
+    pub motion: &'a UiMotion,
+}
+
+fn mix(a: (f32, f32, f32), b: (f32, f32, f32), t: f32) -> (f32, f32, f32) {
+    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t)
+}
+
+impl Gfx {
+    pub fn draw_settings(&self, scene: &SettingsScene, scale: f32) -> Result<()> {
+        self.render_settings(scene, scale)?;
+        unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok() }
+    }
+
+    pub fn render_settings(&self, scene: &SettingsScene, scale: f32) -> Result<()> {
+        let SettingsScene { layout, view, motion } = *scene;
+        let (look, fonts) = (&self.look, &self.fonts);
+        let (white, accent, muted) = (look.hour, look.accent, look.suffix);
+        let p = |v: f32| v * scale;
+        let at = |x: f32, y: f32| (p(x), p(y));
+        let size = |r: &Rect| (p(r.w), p(r.h));
+        // A control swells about its own centre.
+        let pose = |r: &Rect, control: Control| {
+            let (cx, cy) = r.centre();
+            self.set_matrix(pose_matrix(at(cx, cy), Pose { scale: motion.scale(control).max(0.2), dy: 0.0 }));
+        };
+
+        unsafe {
+            self.ctx.BeginDraw();
+            self.ctx.Clear(Some(&TRANSPARENT));
+        }
+        let (w, h) = (crate::settings::ui::W, layout.height);
+        self.fill_round((0.0, 0.0), at(w, h), p(20.0), BODY, 1.0);
+        self.color(TRACK, 0.7);
+        let rim = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: 0.5, top: 0.5, right: p(w) - 0.5, bottom: p(h) - 0.5 }, radiusX: p(20.0), radiusY: p(20.0) };
+        unsafe { self.ctx.DrawRoundedRectangle(&rim, &self.brush, 1.0, None::<&ID2D1StrokeStyle>) };
+
+        // Title bar.
+        self.glyph(icons_data::GEAR, at(34.0, 26.0), p(20.0), Ink::new(accent, 1.0));
+        self.text_at(&utf16("Settings"), &fonts.track, white, 1.0, at(52.0, 31.0), Align::Left);
+        for control in [Control::Minimize, Control::Close] {
+            let Some(r) = layout.rect_of(control) else { continue };
+            pose(&r, control);
+            if view.hover == Some(control) || view.pressed == Some(control) {
+                let fill = if control == Control::Close { (0.5, 0.13, 0.17) } else { CHIP };
+                self.fill_round(at(r.x, r.y), size(&r), p(10.0), fill, 1.0);
+            }
+            let (cx, cy) = r.centre();
+            if control == Control::Minimize {
+                self.stroke_path(&[at(cx - 6.0, cy + 3.0), at(cx + 6.0, cy + 3.0)], p(1.7), white, 1.0);
+            } else {
+                self.stroke_path(&[at(cx - 5.0, cy - 5.0), at(cx + 5.0, cy + 5.0)], p(1.7), white, 1.0);
+                self.stroke_path(&[at(cx - 5.0, cy + 5.0), at(cx + 5.0, cy - 5.0)], p(1.7), white, 1.0);
+            }
+            self.clear_pose();
+        }
+
+        for group in &layout.groups {
+            self.text_at(&utf16(group.title), &fonts.side_text, muted, 1.0, at(group.heading.x + 4.0, group.heading.y + 17.0), Align::Left);
+            self.fill_round(at(group.card.x, group.card.y), size(&group.card), p(14.0), CARD, 1.0);
+
+            for (i, row) in group.rows.iter().enumerate() {
+                let r = row.rect;
+                if i > 0 {
+                    self.fill_round(at(r.x + 14.0, r.y), (p(r.w - 28.0), scale.max(1.0)), 0.0, TRACK, 0.4);
+                }
+                self.text_at(&utf16(row.label), &fonts.date, white, 1.0, at(r.x + 16.0, r.y + r.h / 2.0 + 4.5), Align::Left);
+                let wr = row.widget_rect;
+                match row.widget {
+                    Widget::Toggle(control) => {
+                        pose(&wr, control);
+                        let t = motion.toggle(control);
+                        self.fill_round(at(wr.x, wr.y), size(&wr), p(wr.h / 2.0), mix(SWITCH_OFF, accent, t), 1.0);
+                        let knob = at(wr.x + 12.0 + t * 20.0, wr.y + wr.h / 2.0);
+                        self.disc(knob, p(9.0), mix((0.75, 0.78, 0.85), (1.0, 1.0, 1.0), t), 1.0);
+                        self.clear_pose();
+                    }
+                    Widget::Segmented(left, left_text, _, right_text) => {
+                        let t = if left == Control::Notch { motion.style.value } else { motion.unit.value }.clamp(0.0, 1.0);
+                        self.fill_round(at(wr.x, wr.y), size(&wr), p(wr.h / 2.0), WELL, 1.0);
+                        let half = wr.w / 2.0;
+                        self.fill_round(at(wr.x + 2.0 + t * half, wr.y + 2.0), (p(half - 4.0), p(wr.h - 4.0)), p((wr.h - 4.0) / 2.0), LIT, 1.0);
+                        let baseline = wr.y + wr.h / 2.0 + 4.0;
+                        self.text_at(&utf16(left_text), &fonts.side_text, mix(accent, muted, t), 1.0, at(wr.x + half / 2.0, baseline), Align::Center);
+                        self.text_at(&utf16(right_text), &fonts.side_text, mix(muted, accent, t), 1.0, at(wr.x + half * 1.5, baseline), Align::Center);
+                    }
+                    Widget::Button(control, text) => {
+                        if control == Control::City {
+                            let value = view.city.as_deref().unwrap_or("Not set");
+                            let fitted = self.fit_text(value, &fonts.label, 118.0, scale);
+                            self.text_at(&fitted, &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
+                        }
+                        pose(&wr, control);
+                        self.fill_round(at(wr.x, wr.y), size(&wr), p(wr.h / 2.0), CHIP, 1.0);
+                        self.text_at(&utf16(text), &fonts.side_text, white, 1.0, at(wr.x + wr.w / 2.0, wr.y + wr.h / 2.0 + 4.0), Align::Center);
+                        self.clear_pose();
+                    }
+                }
+            }
+        }
+
+        let q = layout.quit;
+        pose(&q, Control::Quit);
+        self.fill_round(at(q.x, q.y), size(&q), p(14.0), DANGER, 1.0);
+        self.text_at(&utf16("Quit Lumi"), &fonts.date, DANGER_INK, 1.0, at(q.x + q.w / 2.0, q.y + q.h / 2.0 + 4.5), Align::Center);
+        self.clear_pose();
+
+        unsafe { self.ctx.EndDraw(None, None) }
+    }
+}

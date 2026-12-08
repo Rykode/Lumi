@@ -6,7 +6,7 @@ use crate::dashboard::{Floating, Page, Target};
 const ROW: (f32, f32, f32) = (0.105, 0.12, 0.155);
 
 impl Gfx {
-    fn disc(&self, (x, y): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
+    pub(super) fn disc(&self, (x, y): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
         self.color(rgb, alpha);
         let e = D2D1_ELLIPSE { point: Vector2 { x, y }, radiusX: radius, radiusY: radius };
         unsafe { self.ctx.FillEllipse(&e, &self.brush) };

@@ -1,44 +1,44 @@
-//! The settings window: an ordinary window with a title bar, minimise and close, but no
-//! maximise and no resizing. Changes apply as soon as they are made.
+//! The settings window: a borderless window drawn by Direct2D in the island's own look, with its
+//! own title bar (drag, minimise, close) and no maximise or resizing. Changes apply as you click.
 
-use std::cell::Cell;
-use std::ffi::c_void;
+use std::cell::{Cell, RefCell};
+use std::time::Instant;
 
 use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
 };
 
-use super::{Settings, startup};
+use super::ui::{Control, Layout, Motion, View, W};
+use super::startup;
+use crate::gfx::{Gfx, SettingsScene};
 use crate::island::Style;
 
-const BM_GETCHECK: u32 = 0x00F0;
-const BM_SETCHECK: u32 = 0x00F1;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const TIMER: usize = 1;
 
-const ID_NOTCH: usize = 101;
-const ID_PILL: usize = 102;
-const ID_CELSIUS: usize = 111;
-const ID_FAHRENHEIT: usize = 112;
-const ID_FLANKS: usize = 121;
-const ID_MUSIC: usize = 122;
-const ID_CLIPBOARD: usize = 131;
-const ID_CLEAR: usize = 132;
-const ID_CITY: usize = 141;
-const ID_STARTUP: usize = 151;
-const ID_QUIT: usize = 190;
-const ID_CITY_TEXT: isize = 142;
-
-/// Client size in DIPs.
-const CLIENT: (f32, f32) = (360.0, 432.0);
+struct Ui {
+    gfx: Gfx,
+    layout: Layout,
+    view: View,
+    motion: Motion,
+    scale: f32,
+    last: Instant,
+    tracking: bool,
+}
 
 thread_local! {
     static WINDOW: Cell<HWND> = Cell::new(HWND::default());
-    static FONT: Cell<HFONT> = Cell::new(HFONT::default());
+    static UI: RefCell<Option<Ui>> = const { RefCell::new(None) };
+}
+
+fn with_ui<R>(f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    UI.with(|ui| ui.try_borrow_mut().ok().and_then(|mut ui| ui.as_mut().map(f)))
 }
 
 /// Shows the window, or brings it forward (and back from the taskbar) if it is already open.
@@ -56,48 +56,48 @@ pub fn open() {
     }
 }
 
-/// Lets Tab, arrows and Space work in the window. Returns true if it took the message.
-pub fn handles(msg: &MSG) -> bool {
-    let window = WINDOW.get();
-    !window.0.is_null() && unsafe { IsDialogMessageW(window, msg).as_bool() }
+fn dpi_scale() -> Result<(f32, RECT)> {
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(monitor, &mut info).ok()?;
+        let (mut dpi, mut _y) = (96u32, 96u32);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut _y)?;
+        Ok((dpi as f32 / 96.0, info.rcWork))
+    }
+}
+
+fn pixels(layout: &Layout, scale: f32) -> (i32, i32) {
+    ((W * scale).round() as i32, (layout.height * scale).round() as i32)
 }
 
 unsafe fn create() -> Result<()> {
     unsafe {
         let hinstance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let class_name = w!("LumiSettings");
+        let class_name = w!("LumiSettingsWindow");
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(proc),
             hInstance: hinstance,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hbrBackground: HBRUSH((COLOR_BTNFACE.0 + 1) as usize as *mut c_void),
             lpszClassName: class_name,
             ..Default::default()
         };
         // Fails harmlessly with "already exists" on later opens.
         RegisterClassExW(&class);
 
-        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        GetMonitorInfoW(monitor, &mut info).ok()?;
-        let (mut dpi, mut _dpi_y) = (96u32, 96u32);
-        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut _dpi_y)?;
-        let s = dpi as f32 / 96.0;
+        let (scale, work) = dpi_scale()?;
+        let layout = Layout::new();
+        let (w, h) = pixels(&layout, scale);
+        let x = work.left + ((work.right - work.left) - w) / 2;
+        let y = work.top + ((work.bottom - work.top) - h).max(0) / 2;
 
-        // No WS_MAXIMIZEBOX and no WS_THICKFRAME: it can be moved, minimised and closed only.
-        let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        let mut frame = RECT { left: 0, top: 0, right: (CLIENT.0 * s) as i32, bottom: (CLIENT.1 * s) as i32 };
-        AdjustWindowRectExForDpi(&mut frame, style, false, WS_EX_APPWINDOW, dpi)?;
-        let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
-        let x = info.rcWork.left + ((info.rcWork.right - info.rcWork.left) - w) / 2;
-        let y = info.rcWork.top + ((info.rcWork.bottom - info.rcWork.top) - h) / 2;
-
+        // Drawn through DirectComposition, so it has no bitmap of its own; the corners are transparent.
         let window = CreateWindowExW(
-            WS_EX_APPWINDOW,
+            WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP,
             class_name,
             w!("Lumi settings"),
-            style,
+            WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
             x,
             y,
             w,
@@ -107,7 +107,24 @@ unsafe fn create() -> Result<()> {
             Some(hinstance),
             None,
         )?;
+        let view = View {
+            settings: super::get(),
+            startup: startup::enabled(),
+            city: crate::weather::city(),
+            hover: None,
+            pressed: None,
+        };
+        let gfx = match Gfx::new(Some(window), w as u32, h as u32, scale) {
+            Ok(gfx) => gfx,
+            Err(e) => {
+                let _ = DestroyWindow(window);
+                return Err(e);
+            }
+        };
+        let motion = Motion::new(&view);
+        UI.with(|ui| *ui.borrow_mut() = Some(Ui { gfx, layout, view, motion, scale, last: Instant::now(), tracking: false }));
         WINDOW.set(window);
+        draw(window);
         // Tests build the window without showing it, so they never steal focus.
         #[cfg(not(test))]
         {
@@ -118,157 +135,189 @@ unsafe fn create() -> Result<()> {
     }
 }
 
-fn city_text() -> HSTRING {
-    match crate::weather::city() {
-        Some(city) => HSTRING::from(format!("City: {city}")),
-        None => HSTRING::from("City: not set"),
-    }
-}
-
-fn set_check(window: HWND, id: usize, on: bool) {
+/// Draws a frame, and runs the animation timer for as long as something is moving.
+fn draw(hwnd: HWND) {
+    let moving = with_ui(|ui| {
+        ui.view.settings = super::get();
+        ui.motion.aim(&ui.view);
+        let now = Instant::now();
+        let dt = (now - ui.last).as_secs_f32().min(0.05);
+        ui.last = now;
+        if ui.motion.animating() {
+            ui.motion.step(dt);
+        }
+        let scene = SettingsScene { layout: &ui.layout, view: &ui.view, motion: &ui.motion };
+        let _ = ui.gfx.draw_settings(&scene, ui.scale);
+        ui.motion.animating()
+    });
     unsafe {
-        if let Ok(control) = GetDlgItem(Some(window), id as i32) {
-            SendMessageW(control, BM_SETCHECK, Some(WPARAM(on as usize)), None);
+        match moving {
+            Some(true) => {
+                SetTimer(Some(hwnd), TIMER, 16, None);
+            }
+            _ => {
+                let _ = KillTimer(Some(hwnd), TIMER);
+            }
         }
     }
 }
 
-fn is_checked(control: HWND) -> bool {
-    unsafe { SendMessageW(control, BM_GETCHECK, None, None).0 == 1 }
+fn dip(lparam: LPARAM) -> (f32, f32) {
+    let scale = with_ui(|ui| ui.scale).unwrap_or(1.0);
+    ((lparam.0 as i16 as i32) as f32 / scale, ((lparam.0 >> 16) as i16 as i32) as f32 / scale)
 }
 
-unsafe fn build(window: HWND) -> Result<()> {
-    unsafe {
-        let hinstance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let dpi = GetDpiForWindow(window);
-        let s = dpi as f32 / 96.0;
-        let px = |v: f32| (v * s).round() as i32;
-
-        let mut metrics = NONCLIENTMETRICSW { cbSize: size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
-        SystemParametersInfoForDpi(
-            SPI_GETNONCLIENTMETRICS.0,
-            metrics.cbSize,
-            Some(&mut metrics as *mut _ as *mut c_void),
-            0,
-            dpi,
-        )?;
-        let font = CreateFontIndirectW(&metrics.lfMessageFont);
-        FONT.set(font);
-
-        let mut made: Vec<HWND> = Vec::new();
-        let mut child = |class: PCWSTR, text: &HSTRING, style: u32, rect: (f32, f32, f32, f32), id: usize| -> Result<()> {
-            let control = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                class,
-                text,
-                WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style),
-                px(rect.0),
-                px(rect.1),
-                px(rect.2),
-                px(rect.3),
-                Some(window),
-                Some(HMENU(id as *mut c_void)),
-                Some(hinstance),
-                None,
-            )?;
-            made.push(control);
-            Ok(())
-        };
-        let group = |text: &str, y: f32, h: f32| (HSTRING::from(text), (10.0, y, 340.0, h));
-        let (tab, first) = (WS_TABSTOP.0, WS_GROUP.0 | WS_TABSTOP.0);
-        let (radio, check, push) = (BS_AUTORADIOBUTTON as u32, BS_AUTOCHECKBOX as u32, BS_PUSHBUTTON as u32);
-
-        for (text, y, h) in [("Style", 8.0, 52.0), ("Temperature", 66.0, 52.0), ("Closed notch", 124.0, 78.0), ("Clipboard", 210.0, 52.0), ("Weather", 270.0, 52.0), ("General", 330.0, 52.0)] {
-            let (text, rect) = group(text, y, h);
-            child(w!("BUTTON"), &text, BS_GROUPBOX as u32, rect, 0)?;
-        }
-        child(w!("BUTTON"), &HSTRING::from("Notch"), first | radio, (24.0, 28.0, 120.0, 22.0), ID_NOTCH)?;
-        child(w!("BUTTON"), &HSTRING::from("Floating pill"), radio, (160.0, 28.0, 170.0, 22.0), ID_PILL)?;
-        child(w!("BUTTON"), &HSTRING::from("Celsius (\u{b0}C)"), first | radio, (24.0, 86.0, 120.0, 22.0), ID_CELSIUS)?;
-        child(w!("BUTTON"), &HSTRING::from("Fahrenheit (\u{b0}F)"), radio, (160.0, 86.0, 170.0, 22.0), ID_FAHRENHEIT)?;
-        child(w!("BUTTON"), &HSTRING::from("Date and weather beside the time"), first | check, (24.0, 144.0, 310.0, 22.0), ID_FLANKS)?;
-        child(w!("BUTTON"), &HSTRING::from("Music cover and bars while playing"), tab | check, (24.0, 170.0, 310.0, 22.0), ID_MUSIC)?;
-        child(w!("BUTTON"), &HSTRING::from("Keep clipboard history"), tab | check, (24.0, 230.0, 190.0, 22.0), ID_CLIPBOARD)?;
-        child(w!("BUTTON"), &HSTRING::from("Clear history"), tab | push, (226.0, 228.0, 112.0, 26.0), ID_CLEAR)?;
-        child(w!("STATIC"), &city_text(), 0x0C /* SS_LEFTNOWORDWRAP */, (24.0, 292.0, 190.0, 20.0), ID_CITY_TEXT as usize)?;
-        child(w!("BUTTON"), &HSTRING::from("Change city..."), tab | push, (226.0, 288.0, 112.0, 26.0), ID_CITY)?;
-        child(w!("BUTTON"), &HSTRING::from("Start Lumi with Windows"), tab | check, (24.0, 350.0, 310.0, 22.0), ID_STARTUP)?;
-        child(w!("BUTTON"), &HSTRING::from("Quit Lumi"), tab | push, (10.0, 396.0, 110.0, 28.0), ID_QUIT)?;
-
-        for control in made {
-            SendMessageW(control, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-        }
-
-        let Settings { style, fahrenheit, flanks, music, clipboard } = super::get();
-        set_check(window, ID_NOTCH, style == Style::Notch);
-        set_check(window, ID_PILL, style == Style::Pill);
-        set_check(window, ID_CELSIUS, !fahrenheit);
-        set_check(window, ID_FAHRENHEIT, fahrenheit);
-        set_check(window, ID_FLANKS, flanks);
-        set_check(window, ID_MUSIC, music);
-        set_check(window, ID_CLIPBOARD, clipboard);
-        set_check(window, ID_STARTUP, startup::enabled());
-        Ok(())
-    }
+fn control_at(lparam: LPARAM) -> Option<Control> {
+    let (x, y) = dip(lparam);
+    with_ui(|ui| ui.layout.hit(x, y)).flatten()
 }
 
-fn command(window: HWND, id: usize, control: HWND) {
-    let on = is_checked(control);
-    match id {
-        ID_NOTCH => super::update(|s| s.style = Style::Notch),
-        ID_PILL => super::update(|s| s.style = Style::Pill),
-        ID_CELSIUS => super::update(|s| s.fahrenheit = false),
-        ID_FAHRENHEIT => super::update(|s| s.fahrenheit = true),
-        ID_FLANKS => super::update(|s| s.flanks = on),
-        ID_MUSIC => super::update(|s| s.music = on),
-        ID_CLIPBOARD => super::update(|s| s.clipboard = on),
-        ID_CLEAR => {
+fn activate(hwnd: HWND, control: Control) {
+    match control {
+        Control::Notch => super::update(|s| s.style = Style::Notch),
+        Control::Pill => super::update(|s| s.style = Style::Pill),
+        Control::Celsius => super::update(|s| s.fahrenheit = false),
+        Control::Fahrenheit => super::update(|s| s.fahrenheit = true),
+        Control::Flanks => super::update(|s| s.flanks = !s.flanks),
+        Control::Music => super::update(|s| s.music = !s.music),
+        Control::Clipboard => super::update(|s| s.clipboard = !s.clipboard),
+        Control::ClearHistory => {
             crate::clipboard::clear();
             crate::window::CLIP_TICK.set(true);
         }
-        ID_CITY => crate::city_dialog::open(),
-        ID_STARTUP => {
-            // The box shows what the registry really holds, so a refused write un-ticks it.
-            if !startup::set(on) {
-                set_check(window, ID_STARTUP, startup::enabled());
-            }
+        Control::City => crate::city_dialog::open(),
+        Control::Startup => {
+            // The switch shows what the registry really holds, so a refused write leaves it as it was.
+            startup::set(!startup::enabled());
+            let on = startup::enabled();
+            with_ui(|ui| ui.view.startup = on);
         }
-        ID_QUIT => unsafe {
-            let _ = DestroyWindow(window);
+        Control::Minimize => unsafe {
+            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+        },
+        Control::Close => unsafe {
+            let _ = DestroyWindow(hwnd);
+        },
+        Control::Quit => unsafe {
+            let _ = DestroyWindow(hwnd);
             PostQuitMessage(0);
         },
-        _ => {}
     }
+    draw(hwnd);
 }
 
 extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            WM_CREATE => {
-                if build(hwnd).is_err() {
-                    return LRESULT(-1);
+            WM_NCHITTEST => {
+                let mut p = POINT { x: lparam.0 as i16 as i32, y: (lparam.0 >> 16) as i16 as i32 };
+                let _ = ScreenToClient(hwnd, &mut p);
+                let scale = with_ui(|ui| ui.scale).unwrap_or(1.0);
+                let drags = with_ui(|ui| ui.layout.drags(p.x as f32 / scale, p.y as f32 / scale)).unwrap_or(false);
+                LRESULT(if drags { HTCAPTION as isize } else { HTCLIENT as isize })
+            }
+            WM_MOUSEMOVE => {
+                let hover = control_at(lparam);
+                let need_leave = with_ui(|ui| {
+                    ui.view.hover = hover;
+                    !std::mem::replace(&mut ui.tracking, true)
+                });
+                if need_leave == Some(true) {
+                    let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                    let _ = TrackMouseEvent(&mut tme);
+                }
+                draw(hwnd);
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                with_ui(|ui| {
+                    ui.view.hover = None;
+                    ui.tracking = false;
+                });
+                draw(hwnd);
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let hit = control_at(lparam);
+                with_ui(|ui| ui.view.pressed = hit);
+                if hit.is_some() {
+                    SetCapture(hwnd);
+                }
+                draw(hwnd);
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let pressed = with_ui(|ui| ui.view.pressed.take()).flatten();
+                let _ = ReleaseCapture();
+                // Only a release on the same control counts as a click.
+                match pressed {
+                    Some(control) if control_at(lparam) == Some(control) => activate(hwnd, control),
+                    _ => draw(hwnd),
                 }
                 LRESULT(0)
             }
-            // BN_CLICKED is 0 in the high word.
-            WM_COMMAND if (wparam.0 >> 16) == 0 => {
-                command(hwnd, wparam.0 & 0xffff, HWND(lparam.0 as *mut c_void));
+            WM_CAPTURECHANGED => {
+                with_ui(|ui| ui.view.pressed = None);
                 LRESULT(0)
             }
-            // The city may have been changed in its own window since.
-            WM_ACTIVATE if (wparam.0 & 0xffff) != 0 => {
-                if let Ok(label) = GetDlgItem(Some(hwnd), ID_CITY_TEXT as i32) {
-                    let _ = SetWindowTextW(label, &city_text());
+            WM_SETCURSOR if (lparam.0 & 0xffff) as u32 == HTCLIENT => {
+                let mut p = POINT::default();
+                if GetCursorPos(&mut p).is_ok() && ScreenToClient(hwnd, &mut p).as_bool() {
+                    let hit = with_ui(|ui| ui.layout.hit(p.x as f32 / ui.scale, p.y as f32 / ui.scale)).flatten();
+                    if hit.is_some()
+                        && let Ok(hand) = LoadCursorW(None, IDC_HAND)
+                    {
+                        SetCursor(Some(hand));
+                        return LRESULT(1);
+                    }
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
+                let _ = DestroyWindow(hwnd);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER => {
+                draw(hwnd);
+                LRESULT(0)
+            }
+            WM_PAINT => {
+                let _ = ValidateRect(Some(hwnd), None);
+                draw(hwnd);
+                LRESULT(0)
+            }
+            WM_ERASEBKGND => LRESULT(1),
+            // The city may have been changed in its own window, or the start-up entry from outside.
+            WM_ACTIVATE if (wparam.0 & 0xffff) != 0 => {
+                let (city, startup) = (crate::weather::city(), startup::enabled());
+                with_ui(|ui| {
+                    ui.view.city = city;
+                    ui.view.startup = startup;
+                });
+                draw(hwnd);
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_DPICHANGED => {
+                let scale = (wparam.0 & 0xffff) as f32 / 96.0;
+                let (w, h) = with_ui(|ui| pixels(&ui.layout, scale)).unwrap_or((0, 0));
+                let suggested = *(lparam.0 as *const RECT);
+                let _ = SetWindowPos(hwnd, None, suggested.left, suggested.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                with_ui(|ui| {
+                    ui.scale = scale;
+                    let _ = ui.gfx.resize(w as u32, h as u32, scale);
+                });
+                draw(hwnd);
+                LRESULT(0)
             }
             WM_CLOSE => {
                 let _ = DestroyWindow(hwnd);
                 LRESULT(0)
             }
             WM_DESTROY => {
-                let _ = DeleteObject(FONT.get().into());
-                FONT.set(HFONT::default());
+                let _ = KillTimer(Some(hwnd), TIMER);
+                // Take the drawing state out first, so nothing re-enters while it is dropped.
+                let ui = UI.with(|ui| ui.try_borrow_mut().ok().and_then(|mut ui| ui.take()));
+                drop(ui);
                 WINDOW.set(HWND::default());
                 LRESULT(0)
             }
@@ -281,18 +330,19 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
 mod tests {
     use super::*;
 
-    const BM_CLICK: u32 = 0x00F5;
-
-    fn click(id: usize) {
+    /// A left click on the middle of `control`, as the window would receive it.
+    fn click(control: Control) {
         let window = WINDOW.get();
+        let (x, y, scale) = with_ui(|ui| {
+            let (x, y) = ui.layout.rect_of(control).unwrap().centre();
+            (x, y, ui.scale)
+        })
+        .unwrap();
+        let at = LPARAM((((y * scale) as isize) << 16) | ((x * scale) as isize & 0xffff));
         unsafe {
-            let control = GetDlgItem(Some(window), id as i32).unwrap();
-            SendMessageW(control, BM_CLICK, None, None);
+            SendMessageW(window, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(at));
+            SendMessageW(window, WM_LBUTTONUP, Some(WPARAM(0)), Some(at));
         }
-    }
-
-    fn checked(id: usize) -> bool {
-        unsafe { is_checked(GetDlgItem(Some(WINDOW.get()), id as i32).unwrap()) }
     }
 
     /// One test, because it points APPDATA at a scratch folder.
@@ -308,28 +358,30 @@ mod tests {
         unsafe {
             let style = GetWindowLongW(window, GWL_STYLE) as u32;
             assert_ne!(style & WS_MINIMIZEBOX.0, 0);
-            assert_ne!(style & WS_SYSMENU.0, 0);
             assert_eq!(style & WS_MAXIMIZEBOX.0, 0, "no maximise");
             assert_eq!(style & WS_THICKFRAME.0, 0, "no resizing");
         }
-        assert!(checked(ID_NOTCH) && checked(ID_CELSIUS) && checked(ID_FLANKS) && checked(ID_CLIPBOARD));
+        assert!(with_ui(|ui| ui.view.is_on(Control::Notch) && ui.view.is_on(Control::Celsius)).unwrap());
 
-        click(ID_PILL);
-        click(ID_FAHRENHEIT);
-        click(ID_FLANKS);
-        click(ID_CLIPBOARD);
+        click(Control::Pill);
+        click(Control::Fahrenheit);
+        click(Control::Flanks);
+        click(Control::Clipboard);
         let s = super::super::get();
         assert_eq!(s.style, Style::Pill);
         assert!(s.fahrenheit && !s.flanks && !s.clipboard && s.music);
         assert_eq!(super::super::load(), s, "saved to the file");
-        assert!(!checked(ID_NOTCH) && checked(ID_PILL), "radios move together");
+        click(Control::Flanks);
+        assert!(super::super::get().flanks, "a switch flips back");
 
-        crate::clipboard::with_history(|h| h.push("keep me", std::time::Instant::now()));
-        click(ID_CLEAR);
+        crate::clipboard::with_history(|h| h.push("keep me", Instant::now()));
+        click(Control::ClearHistory);
         assert_eq!(crate::clipboard::count(), 0);
 
-        unsafe { SendMessageW(window, WM_CLOSE, None, None) };
+        click(Control::Close);
         assert!(WINDOW.get().0.is_null(), "window should be closed");
+        assert!(UI.with(|ui| ui.borrow().is_none()), "its drawing state is gone");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
 }

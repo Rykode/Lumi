@@ -39,7 +39,7 @@ Set your city from the settings window, or put it on the first line of `%APPDATA
 - `audio.rs`: per-app volume (audio sessions)
 - `media.rs`: what's playing (Windows media session), cover art, button presses
 - `clipboard.rs`: clipboard history and the clipboard listener
-- `settings.rs`: the settings, their file, and the settings window (`settings/`)
+- `settings.rs`: the settings and their file; `settings/ui.rs` lays out the settings window, `settings/window.rs` runs it (a borderless window with its own title bar, drawn like the island by `gfx/dashboard/settings_ui.rs`)
 - `motion.rs`: the bouncy clock animation
 - `weather.rs`: Open-Meteo weather on a background thread (WinHTTP)
 - `gfx/icons.rs`: draws the solid icons (weather, buttons, speaker) from `gfx/icons_data.rs`, which `tools/gen_icons.py` generates from [Phosphor](https://phosphoricons.com) fill SVGs (MIT licence, notice in the file)

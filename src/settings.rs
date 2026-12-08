@@ -1,6 +1,7 @@
 //! Lumi's settings: what they are, where they are saved, and the window that edits them.
 
 mod startup;
+pub mod ui;
 mod window;
 
 use std::cell::Cell;
@@ -8,7 +9,7 @@ use std::path::PathBuf;
 
 use crate::island::Style;
 
-pub use window::{handles, open};
+pub use window::open;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Settings {

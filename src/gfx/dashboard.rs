@@ -1,6 +1,7 @@
 use super::*;
 mod clipboard;
 mod docks;
+pub mod settings_ui;
 
 use crate::dashboard::{self as layout, Card};
 use crate::media::Art;

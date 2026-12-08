@@ -230,7 +230,7 @@ fn main() -> Result<()> {
 }
 
 fn dispatch(msg: &MSG) {
-    if city_dialog::handles(msg) || settings::handles(msg) {
+    if city_dialog::handles(msg) {
         return;
     }
     unsafe {

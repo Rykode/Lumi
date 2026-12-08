@@ -17,6 +17,7 @@ use windows::{
 };
 
 mod dashboard;
+pub use dashboard::settings_ui::SettingsScene;
 mod icons;
 use icons::Ink;
 mod icons_data;
@@ -957,6 +958,24 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, time: 0.3 })
     }
 
+    /// The settings window with `hover` under the pointer, as BGRA at `scale`.
+    pub fn render_settings(scale: f32, hover: Option<crate::settings::ui::Control>) -> (u32, u32, Vec<u8>) {
+        use crate::settings::ui::{Layout, Motion, View};
+        let layout = Layout::new();
+        let settings = crate::settings::Settings { music: false, fahrenheit: true, ..Default::default() };
+        let mut view = View { settings, startup: true, city: Some("Paris".into()), hover, pressed: None };
+        let mut motion = Motion::new(&view);
+        motion.aim(&view);
+        for _ in 0..240 {
+            motion.step(1.0 / 120.0);
+        }
+        view.hover = hover;
+        let (w, h) = ((crate::settings::ui::W * scale) as u32, (layout.height * scale) as u32);
+        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion }, scale).expect("render");
+        (w, h, gfx.snapshot(w, h).expect("snapshot"))
+    }
+
     /// The collapsed notch while music plays.
     pub fn render_music(style: Style, scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
         let island = island(style, false);
@@ -1072,6 +1091,8 @@ mod preview {
             shots.push(("hover_card", render_pointer(2.0, Some(Target::Card(Dock::Clock)), None, 240)));
             shots.push(("press_player", render_pointer(2.0, Some(Target::Player), Some(Target::Player), 240)));
         }
+        shots.push(("settings", render_settings(2.0, None)));
+        shots.push(("settings_hover", render_settings(2.0, Some(crate::settings::ui::Control::Quit))));
         shots.push(("slide_40", render_slide(2.0, 0.4)));
         shots.push(("slide_75", render_slide(2.0, 0.75)));
         shots.push(("clipboard", render_clipboard(2.0, 7, None)));
