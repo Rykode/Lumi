@@ -2,7 +2,7 @@ use windows::{
     Win32::{
         Foundation::SYSTEMTIME,
         Globalization::*,
-        System::SystemInformation::GetLocalTime,
+        System::SystemInformation::{GetLocalTime, GetSystemTime},
     },
     core::*,
 };
@@ -10,6 +10,8 @@ use windows::{
 /// Local time and date as UTF-16. The time follows the user's regional format; the date is a fixed pattern.
 pub struct Clock {
     pub time: Vec<u16>,
+    /// The same moment in UTC, in the same format.
+    pub utc: Vec<u16>,
     pub date: Vec<u16>,
     /// Short form for the collapsed notch, like "Tue 8".
     pub day: Vec<u16>,
@@ -38,6 +40,9 @@ impl Clock {
     pub fn now() -> Self {
         unsafe {
             let st = GetLocalTime();
+            let utc_now = GetSystemTime();
+            let mut utc = [0u16; 64];
+            let m = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&utc_now), PCWSTR::null(), Some(&mut utc));
             let mut time = [0u16; 64];
             let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&st), PCWSTR::null(), Some(&mut time));
 
@@ -53,6 +58,7 @@ impl Clock {
 
             Self {
                 time: time[..(n.max(1) - 1) as usize].to_vec(),
+                utc: utc[..(m.max(1) - 1) as usize].to_vec(),
                 date: format_date(w!("ddd, d MMM"), &st, 64),
                 day: format_date(w!("ddd d"), &st, 32),
                 week: iso_week(i32::from(st.wYear), u32::from(st.wMonth), u32::from(st.wDay)),
@@ -72,6 +78,7 @@ impl Clock {
         let utf16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
         Self {
             time: utf16(time),
+            utc: utf16("17:44"),
             date: utf16("Tue, 8 Dec"),
             day: utf16("Tue 8"),
             week: 50,
@@ -85,68 +92,20 @@ impl Clock {
     }
 }
 
+/// A time of day as the user's regional settings show it, like "7:44 AM" or "07:44".
+pub fn minutes_label(minutes: u32) -> String {
+    let st = SYSTEMTIME { wYear: 2024, wMonth: 1, wDay: 1, wHour: (minutes / 60 % 24) as u16, wMinute: (minutes % 60) as u16, ..Default::default() };
+    let mut buf = [0u16; 32];
+    let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&st), PCWSTR::null(), Some(&mut buf)) };
+    String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
+}
+
 /// "3 PM" or "15", as the user's regional settings show an hour on its own.
 pub fn hour_label(hour: u16) -> String {
     let st = SYSTEMTIME { wYear: 2024, wMonth: 1, wDay: 1, wHour: hour % 24, ..Default::default() };
     let mut buf = [0u16; 32];
     let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOMINUTESORSECONDS, Some(&st), PCWSTR::null(), Some(&mut buf)) };
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
-}
-
-pub fn days_in_month(year: i32, month: u32) -> u32 {
-    match month {
-        2 if is_leap(year) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
-/// One square of the month grid.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CalendarCell {
-    pub day: u32,
-    /// False for the tail of the previous month and the start of the next.
-    pub in_month: bool,
-    pub weekend: bool,
-}
-
-/// Six weeks starting on a Monday: the month, padded with days of its neighbours.
-pub fn month_grid(year: i32, month: u32) -> Vec<CalendarCell> {
-    let offset = weekday_monday0(year, month, 1) as i32;
-    let (this, before) = (days_in_month(year, month) as i32, days_in_month(if month == 1 { year - 1 } else { year }, if month == 1 { 12 } else { month - 1 }) as i32);
-    (0..42)
-        .map(|i| {
-            let n = i - offset + 1;
-            let (day, in_month) = if n < 1 {
-                ((before + n) as u32, false)
-            } else if n > this {
-                ((n - this) as u32, false)
-            } else {
-                (n as u32, true)
-            };
-            CalendarCell { day, in_month, weekend: i % 7 >= 5 }
-        })
-        .collect()
-}
-
-/// The ISO week number of grid row `row`, from the row's Thursday.
-pub fn week_of_row(year: i32, month: u32, row: usize) -> u32 {
-    let n = row as i32 * 7 + 3 - weekday_monday0(year, month, 1) as i32 + 1;
-    let (mut y, mut m, mut d) = (year, month, n);
-    if d < 1 {
-        (y, m) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
-        d += days_in_month(y, m) as i32;
-    } else if d > days_in_month(y, m) as i32 {
-        d -= days_in_month(y, m) as i32;
-        (y, m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
-    }
-    iso_week(y, m, d as u32)
-}
-
-/// Monday is 0.
-pub fn weekday_monday0(year: i32, month: u32, day: u32) -> usize {
-    ((weekday_sunday0(year, month, day) + 6) % 7) as usize
 }
 
 pub fn ms_until_next_minute(second: u16, millis: u16) -> u32 {
@@ -214,42 +173,6 @@ mod tests {
         assert_eq!(iso_week(2024, 12, 30), 1);
         assert_eq!(iso_week(2020, 12, 31), 53);
         assert_eq!(iso_week(2024, 3, 1), 9);
-    }
-
-    #[test]
-    fn month_lengths_and_weekdays() {
-        assert_eq!(days_in_month(2026, 12), 31);
-        assert_eq!(days_in_month(2026, 2), 28);
-        assert_eq!(days_in_month(2024, 2), 29);
-        assert_eq!(days_in_month(1900, 2), 28);
-        assert_eq!(days_in_month(2026, 11), 30);
-        assert_eq!(weekday_monday0(2026, 12, 8), 1); // Tuesday
-        assert_eq!(weekday_monday0(2026, 12, 6), 6); // Sunday
-    }
-
-    #[test]
-    fn the_month_grid_pads_with_neighbouring_days() {
-        // December 2026 starts on a Tuesday.
-        let grid = month_grid(2026, 12);
-        assert_eq!(grid.len(), 42);
-        assert_eq!((grid[0].day, grid[0].in_month), (30, false));
-        assert_eq!((grid[1].day, grid[1].in_month), (1, true));
-        assert_eq!((grid[31].day, grid[31].in_month), (31, true));
-        assert_eq!((grid[32].day, grid[32].in_month), (1, false));
-        assert!(grid[5].weekend && grid[6].weekend && !grid[4].weekend);
-        // January steps back into December of the year before.
-        assert_eq!(month_grid(2026, 1)[0].day, 29);
-        assert_eq!(grid.iter().filter(|c| c.in_month).count(), 31);
-    }
-
-    #[test]
-    fn rows_carry_their_iso_week() {
-        assert_eq!(week_of_row(2026, 12, 0), 49);
-        assert_eq!(week_of_row(2026, 12, 1), 50);
-        assert_eq!(week_of_row(2026, 12, 4), 53);
-        // The first row of January 2027 still belongs to week 53 of 2026.
-        assert_eq!(week_of_row(2027, 1, 0), 53);
-        assert_eq!(week_of_row(2024, 3, 0), 9);
     }
 
     #[test]

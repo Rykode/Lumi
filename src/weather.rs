@@ -29,10 +29,20 @@ pub struct Weather {
     /// Which of them was the current hour when this was fetched, and how far into it.
     pub now_index: usize,
     pub minute: u32,
+    /// The city's hour of the day at the fetch.
+    pub hour: u32,
+    /// Today's sunrise and sunset, in minutes after the city's midnight (none in polar day or night).
+    pub sunrise: Option<u32>,
+    pub sunset: Option<u32>,
     pub fetched: Instant,
 }
 
 impl Weather {
+    /// Minutes after midnight in the city right now.
+    pub fn city_minutes(&self) -> u32 {
+        (self.hour * 60 + self.minute + (self.fetched.elapsed().as_secs() / 60) as u32) % 1440
+    }
+
     /// The current hour and the next seven, moved on as time passes since the fetch.
     pub fn upcoming(&self) -> &[HourCell] {
         let passed = ((u64::from(self.minute) * 60 + self.fetched.elapsed().as_secs()) / 3600) as usize;
@@ -254,7 +264,7 @@ fn fetch_city(query: &str, place: &mut Option<Place>) -> std::result::Result<Wea
     }
     let p = place.as_ref().ok_or(FetchError::NotFound)?;
     let path = format!(
-        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&hourly=temperature_2m,weather_code,is_day&forecast_days=2&timezone=auto&temperature_unit=celsius",
+        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&hourly=temperature_2m,weather_code,is_day&forecast_days=2&timezone=auto&temperature_unit=celsius",
         p.lat, p.lon
     );
     let body = get("api.open-meteo.com", &path)?;
@@ -283,8 +293,28 @@ fn parse_current(body: &str, city: &str) -> Option<Weather> {
         hours,
         now_index,
         minute,
+        hour: reported.get(11..13).and_then(|h| h.parse().ok()).unwrap_or(0),
+        sunrise: daily.and_then(|d| clock_in_array(d, "sunrise")),
+        sunset: daily.and_then(|d| clock_in_array(d, "sunset")),
         fetched: Instant::now(),
     })
+}
+
+/// The time of day of the first entry of `"key":["2026-12-08T07:44",...]`, in minutes.
+fn clock_in_array(json: &str, key: &str) -> Option<u32> {
+    let first = array_after(json, key)?.split(',').next()?.trim().trim_matches('"');
+    let (h, m) = (first.get(11..13)?.parse::<u32>().ok()?, first.get(14..16)?.parse::<u32>().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// How high the sun is at `minute` of the day, as a wave: 0 at sunrise and sunset, 1 at solar noon,
+/// below 0 (and shallower, to about -0.5) at night.
+pub fn sun_height(minute: f32, sunrise: f32, sunset: f32) -> f32 {
+    let w = std::f32::consts::TAU / 1440.0;
+    let noon = (sunrise + sunset) / 2.0;
+    let edge = (w * (sunset - sunrise) / 2.0).cos();
+    let f = ((w * (minute - noon)).cos() - edge) / (1.0 - edge).max(0.05);
+    if f >= 0.0 { f.min(1.0) } else { 0.5 * (f / 1.2).tanh() }
 }
 
 fn number_after(json: &str, key: &str) -> Option<f64> {
@@ -561,5 +591,29 @@ mod tests {
         assert_eq!(kind(3), Kind::Cloudy);
         assert_eq!(label(2), "Partly cloudy");
         assert_eq!(label(200), "Cloudy");
+    }
+
+    #[test]
+    fn the_sun_wave_crosses_the_horizon_at_sunrise_and_sunset() {
+        let (rise, set) = (524.0, 996.0);
+        assert!(sun_height(rise, rise, set).abs() < 1e-4 && sun_height(set, rise, set).abs() < 1e-4);
+        assert!((sun_height(760.0, rise, set) - 1.0).abs() < 1e-4, "highest at solar noon");
+        assert!(sun_height(700.0, rise, set) > 0.0 && sun_height(300.0, rise, set) < 0.0);
+        for t in 0..1440 {
+            let h = sun_height(t as f32, rise, set);
+            assert!((-0.5..=1.0).contains(&h), "{t}: {h}");
+        }
+        // A long summer day too.
+        assert!(sun_height(60.0, 240.0, 1200.0) < 0.0 && sun_height(720.0, 240.0, 1200.0) > 0.9);
+    }
+
+    #[test]
+    fn sunrise_and_sunset_are_read_from_the_daily_block() {
+        let body = r#"{"daily":{"time":["2026-12-08"],"sunrise":["2026-12-08T07:44","2026-12-09T07:46"],"sunset":["2026-12-08T15:53","2026-12-09T15:52"]}}"#;
+        let daily = &body[body.find("\"daily\":{").unwrap()..];
+        assert_eq!(clock_in_array(daily, "sunrise"), Some(7 * 60 + 44));
+        assert_eq!(clock_in_array(daily, "sunset"), Some(15 * 60 + 53));
+        assert_eq!(clock_in_array(daily, "moonrise"), None);
+        assert_eq!(clock_in_array(r#""sunrise":[null]"#, "sunrise"), None);
     }
 }

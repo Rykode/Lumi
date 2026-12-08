@@ -94,7 +94,8 @@ impl Gfx {
         self.glyph(icon, o.at(cx, cy), 20.0 * o.scale, Ink::new((0.85, 0.89, 0.97), alpha * if silent { 0.6 } else { 1.0 }));
     }
 
-    /// The month as a calendar: its name and counts on the left, the Monday-first grid on the right.
+    /// The time here and in UTC, the date, and the sun's path across the day as a wave with the
+    /// sunrise and sunset marked.
     fn clock_dock(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
         if a <= 0.0 {
             return;
@@ -105,45 +106,58 @@ impl Gfx {
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let s = o.scale;
 
-        // Left: the month in large type, the year, and where today sits in the year.
         let left = c.x + 26.0;
-        self.text_at(&clock.month_name, &fonts.temp, white, a, o.at(left, c.y + 64.0), Align::Left);
-        self.text_at(&utf16(&clock.year.to_string()), &fonts.date, accent, a, o.at(left, c.y + 90.0), Align::Left);
-        let in_year = if crate::clock::days_in_month(clock.year, 2) == 29 { 366 } else { 365 };
-        let day_of_year = (1..clock.month).map(|m| crate::clock::days_in_month(clock.year, m)).sum::<u32>() + clock.day_of_month;
-        let days_left = crate::clock::days_in_month(clock.year, clock.month) - clock.day_of_month;
-        let facts = [format!("Day {day_of_year} of {in_year}"), format!("Week {}", clock.week), format!("{days_left} days left this month")];
-        for (text, base) in facts.iter().zip([c.y + 136.0, c.y + 158.0, c.y + 180.0]) {
-            self.text_at(&utf16(text), &fonts.label, muted, a, o.at(left, base), Align::Left);
-        }
+        self.text_at(&utf16("Local"), &fonts.label, muted, a, o.at(left, c.y + 30.0), Align::Left);
+        self.text_at(&clock.time, &fonts.temp, white, a, o.at(left, c.y + 66.0), Align::Left);
+        let utc_x = c.x + 196.0;
+        self.text_at(&utf16("UTC"), &fonts.label, muted, a, o.at(utc_x, c.y + 30.0), Align::Left);
+        self.text_at(&clock.utc, &fonts.temp, accent, a, o.at(utc_x, c.y + 66.0), Align::Left);
+        let right = c.x + c.w - 26.0;
+        self.text_at(&clock.date, &fonts.date, white, a, o.at(right, c.y + 30.0), Align::Right);
+        self.text_at(&utf16(&format!("Week {}", clock.week)), &fonts.label, muted, a, o.at(right, c.y + 52.0), Align::Right);
 
-        // Right: weekday letters, then six weeks with their ISO week number.
-        let (cell, row, grid_x) = (36.0, 27.0, c.x + 204.0);
-        let first_day = grid_x + 30.0;
-        for (i, initial) in clock.initials.iter().enumerate().take(7) {
-            let x = first_day + cell * (i as f32 + 0.5);
-            self.text_at(&utf16(initial), &fonts.side_text, muted, a * 0.8, o.at(x, c.y + 30.0), Align::Center);
+        let Report::Ready(w) = scene.report else {
+            self.text_at(&utf16("Set a city to see sunrise and sunset"), &fonts.label, muted, a, o.at(c.x + c.w / 2.0, c.y + 140.0), Align::Center);
+            self.clear_pose();
+            return;
+        };
+        let (Some(rise), Some(set)) = (w.sunrise, w.sunset) else {
+            self.text_at(&utf16("No sunrise or sunset today"), &fonts.label, muted, a, o.at(c.x + c.w / 2.0, c.y + 140.0), Align::Center);
+            self.clear_pose();
+            return;
+        };
+
+        // The day runs left to right, midnight to midnight, on a wave that crosses the horizon at sunrise and sunset.
+        let (x0, x1, horizon, height) = (c.x + 26.0, c.x + c.w - 26.0, c.y + 130.0, 34.0);
+        let at_minute = |t: f32| x0 + (x1 - x0) * t / 1440.0;
+        let point = |t: f32| (at_minute(t), horizon - height * crate::weather::sun_height(t, rise as f32, set as f32));
+        let px = |points: Vec<(f32, f32)>| -> Vec<(f32, f32)> { points.into_iter().map(|(x, y)| o.at(x, y)).collect() };
+        let (rise, set) = (rise as f32, set as f32);
+        let line = 2.6 * s;
+
+        self.stroke_path(&px(vec![(x0, horizon), (x1, horizon)]), 1.0 * s, look.track, a * 0.8);
+        let night: Vec<_> = (0..=96).map(|i| point(1440.0 * i as f32 / 96.0)).collect();
+        self.stroke_path(&px(night), line, muted, a * 0.45);
+        let day: Vec<_> = (0..=48).map(|i| point(rise + (set - rise) * i as f32 / 48.0)).collect();
+        self.stroke_path(&px(day), line, accent, a);
+
+        for t in [rise, set] {
+            self.disc(o.at(at_minute(t), horizon), 3.2 * s, accent, a);
         }
-        let grid = crate::clock::month_grid(clock.year, clock.month);
-        for (r, week) in grid.chunks(7).enumerate() {
-            let base = c.y + 58.0 + row * r as f32;
-            let number = crate::clock::week_of_row(clock.year, clock.month, r);
-            self.text_at(&utf16(&number.to_string()), &fonts.side_text, muted, a * 0.45, o.at(grid_x + 12.0, base), Align::Center);
-            for (i, day) in week.iter().enumerate() {
-                let x = first_day + cell * (i as f32 + 0.5);
-                let today = day.in_month && day.day == clock.day_of_month;
-                if today {
-                    let size = 26.0 * s;
-                    self.fill_round(o.at(x - 13.0, base - 18.5), (size, size), size / 2.0, accent, a * 0.28);
-                }
-                let (rgb, strength) = match (today, day.in_month, day.weekend) {
-                    (true, _, _) => (white, 1.0),
-                    (_, false, _) => (muted, 0.35),
-                    (_, true, true) => (muted, 0.85),
-                    _ => (white, 0.9),
-                };
-                self.text_at(&utf16(&day.day.to_string()), &fonts.label, rgb, a * strength, o.at(x, base), Align::Center);
-            }
+        let now = w.city_minutes() as f32;
+        let (sx, sy) = point(now);
+        let up = now >= rise && now <= set;
+        self.disc(o.at(sx, sy), 11.0 * s, if up { accent } else { muted }, a * 0.22);
+        self.disc(o.at(sx, sy), 5.5 * s, if up { accent } else { muted }, a);
+
+        self.text_at(&utf16(&w.city), &fonts.label, muted, a * 0.9, o.at(x0, c.y + 94.0), Align::Left);
+        let daylight = (set - rise) as u32;
+        self.text_at(&utf16(&format!("Daylight {}h {:02}m", daylight / 60, daylight % 60)), &fonts.label, muted, a * 0.9, o.at(x1, c.y + 94.0), Align::Right);
+
+        for (name, t) in [("Sunrise", rise), ("Sunset", set)] {
+            let centre = at_minute(t).clamp(c.x + 56.0, c.x + c.w - 56.0);
+            self.text_at(&utf16(name), &fonts.label, muted, a, o.at(centre, c.y + 172.0), Align::Center);
+            self.text_at(&utf16(&crate::clock::minutes_label(t as u32)), &fonts.side_text, white, a, o.at(centre, c.y + 192.0), Align::Center);
         }
         self.clear_pose();
     }

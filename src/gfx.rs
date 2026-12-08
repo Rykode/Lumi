@@ -841,7 +841,10 @@ mod preview {
             high: 5,
             low: 1,
             now_index: 0,
-            minute: 0,
+            minute: 44,
+            hour: 12,
+            sunrise: Some(8 * 60 + 44),
+            sunset: Some(16 * 60 + 56),
             fetched: std::time::Instant::now(),
             hours: vec![
                 hour("Now", 3, 2, true),
