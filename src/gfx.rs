@@ -1122,6 +1122,24 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &shelf, dropping, typing: None, time: 0.3 })
     }
 
+    /// The note being edited with the roundest corners the settings allow.
+    pub fn render_note_round(scale: f32) -> (u32, u32, Vec<u8>) {
+        let mut edit = crate::settings::TextEdit::new("");
+        edit.insert('H');
+        let look = crate::island::Appearance { corner: 1.5, ..Default::default() };
+        let mut island = crate::island::Island::with_look(Style::Notch, look);
+        island.hovered = true;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let (clock, motion) = (Clock::fixed("12:44"), settled(true, "12:44"));
+        let (w, h) = size(scale);
+        let mut gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.set_look(Look { corner: 1.5, ..Look::default() });
+        gfx.render(&Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: Some(&edit), time: 0.3 }, scale).expect("render");
+        (w, h, gfx.snapshot(w, h).expect("snapshot"))
+    }
+
     /// The dashboard with the note row: empty, filled, or being edited.
     pub fn render_note(scale: f32, text: &str, typing: bool) -> (u32, u32, Vec<u8>) {
         let notes: Vec<String> = Some(text).filter(|t| !t.is_empty()).map(String::from).into_iter().collect();
@@ -1408,6 +1426,7 @@ mod preview {
         shots.push(("note_empty", render_note(2.0, "", false)));
         shots.push(("note", render_note(2.0, "Renew the car insurance before Friday", false)));
         shots.push(("note_typing", render_note(2.0, "Call the bank about the card", true)));
+        shots.push(("note_round", render_note_round(2.0)));
         shots.push(("calendar", render_calendar(2.0, true)));
         shots.push(("calendar_empty", render_calendar(2.0, false)));
         shots.push(("slide_40", render_slide(2.0, 0.4)));

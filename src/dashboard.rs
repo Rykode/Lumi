@@ -21,9 +21,9 @@ pub const MEDIA: Card = Card { x: -248.0, y: 162.0 + BAR, w: 496.0, h: 66.0 };
 /// How far the docks (and the bottom of the body) move up when the player row is not shown.
 pub const PLAYER_SHIFT: f32 = MEDIA.h + 8.0;
 /// Where a dock starts: under the player row.
-pub const DOCK_Y: f32 = 288.0 + BAR;
+pub const DOCK_Y: f32 = 298.0 + BAR;
 /// The note, a full-width row under the player.
-pub const NOTES: Card = Card { x: -248.0, y: 236.0 + BAR, w: 496.0, h: 44.0 };
+pub const NOTES: Card = Card { x: -248.0, y: 236.0 + BAR, w: 496.0, h: 54.0 };
 
 /// More detail for one part of the dashboard, shown under the player when its card is clicked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -602,7 +602,7 @@ mod tests {
         let cards = [CLOCK, WEATHER, SYSTEM];
         for c in cards.into_iter().chain([MEDIA, NOTES]) {
             assert!(c.x >= -260.0 + EDGE - 0.01 && c.x + c.w <= 260.0 - EDGE + 0.01);
-            assert!(c.y >= 12.0 && c.y + c.h <= 292.0 + BAR - EDGE + 0.01);
+            assert!(c.y >= 12.0 && c.y + c.h <= 302.0 + BAR - EDGE + 0.01);
         }
         assert!((NOTES.y - (MEDIA.y + MEDIA.h) - 8.0).abs() < 0.01);
         assert!((DOCK_Y - (NOTES.y + NOTES.h) - 8.0).abs() < 0.01);
