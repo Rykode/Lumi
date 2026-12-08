@@ -1,5 +1,6 @@
 use super::*;
 use crate::dashboard::{self as layout, Card};
+use crate::media::RepeatMode;
 
 const CARD: (f32, f32, f32) = (0.075, 0.085, 0.105);
 const TRACK: (f32, f32, f32) = (0.16, 0.18, 0.23);
@@ -40,6 +41,7 @@ impl Gfx {
         self.weather_card(scene, o, visible(&layout::WEATHER), pop(motion.open_date.value));
         self.system_card(scene, o, visible(&layout::SYSTEM), pop(motion.open_date.value));
         self.media_panel(scene, o, visible(&layout::MEDIA), pop(motion.open_date.value));
+        self.options_dock(scene, o, visible(&layout::OPTIONS), pop(motion.open_date.value));
     }
 
     fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
@@ -153,29 +155,34 @@ impl Gfx {
         self.text_at(&artist, &fonts.label, accent, a, o.at(left, c.y + 41.0), Align::Left);
         self.progress_wave(scene, o, a);
 
-        for control in layout::Control::ALL {
+        // A small chevron says the row opens something; it flips while the dock is open.
+        let tip = if scene.island.options { -2.0 } else { 2.0 };
+        let chevron = [o.at(c.x + 480.0, c.y + 12.0 - tip), o.at(c.x + 484.0, c.y + 12.0 + tip), o.at(c.x + 488.0, c.y + 12.0 - tip)];
+        self.stroke_path(&chevron, 1.6 * s, muted, a * 0.8);
+
+        for control in layout::Button::ALL.into_iter().filter(|b| !b.in_dock()) {
             let (cx, cy, _) = control.spot();
             let on = media.active
                 && match control {
-                    layout::Control::Previous => media.can_previous,
-                    layout::Control::PlayPause => media.can_toggle,
-                    layout::Control::Next => media.can_next,
+                    layout::Button::Previous => media.can_previous,
+                    layout::Button::PlayPause => media.can_toggle,
+                    _ => media.can_next,
                 };
             let alpha = a * if on { 1.0 } else { 0.3 };
             let pt = |dx: f32, dy: f32| o.at(cx + dx, cy + dy);
             let bar = |x: f32, w: f32| (pt(x, -7.0), (w * s, 14.0 * s));
             match control {
-                layout::Control::Previous => {
+                layout::Button::Previous => {
                     let (at, size) = bar(-9.0, 2.4);
                     self.fill_round(at, size, 1.0 * s, white, alpha);
                     self.fill_poly(&[pt(8.0, -7.0), pt(8.0, 7.0), pt(-5.0, 0.0)], white, alpha);
                 }
-                layout::Control::Next => {
+                layout::Button::Next => {
                     let (at, size) = bar(6.6, 2.4);
                     self.fill_round(at, size, 1.0 * s, white, alpha);
                     self.fill_poly(&[pt(-8.0, -7.0), pt(-8.0, 7.0), pt(5.0, 0.0)], white, alpha);
                 }
-                layout::Control::PlayPause => {
+                _ => {
                     let disc = 34.0 * s;
                     self.fill_round(pt(-17.0, -17.0), (disc, disc), disc / 2.0, white, alpha);
                     let ink = (0.0, 0.0, 0.0);
@@ -190,6 +197,88 @@ impl Gfx {
                 }
             }
         }
+        self.clear_pose();
+    }
+
+    /// Points along an arc, in the order drawn (angles in degrees, y down).
+    fn arc_points(&self, o: Origin, centre: (f32, f32), radius: f32, from: f32, to: f32) -> Vec<(f32, f32)> {
+        (0..=8)
+            .map(|i| {
+                let a = (from + (to - from) * i as f32 / 8.0).to_radians();
+                o.at(centre.0 + radius * a.cos(), centre.1 + radius * a.sin())
+            })
+            .collect()
+    }
+
+    fn options_dock(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
+        if a <= 0.0 {
+            return;
+        }
+        let c = layout::OPTIONS;
+        self.begin_card(&c, o, a, pose);
+        let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
+        let accent = look.accent;
+        let s = o.scale;
+        let line = 1.8 * s;
+
+        for button in layout::Button::ALL.into_iter().filter(|b| b.in_dock()) {
+            let (cx, cy, _) = button.spot();
+            let (lit, usable) = match button {
+                layout::Button::Shuffle => (media.shuffle, media.active && media.can_shuffle),
+                layout::Button::Repeat => (media.repeat != RepeatMode::Off, media.active && media.can_repeat),
+                layout::Button::Back | layout::Button::Forward => (false, media.active && media.can_seek),
+                _ => (media.muted, true),
+            };
+            let alpha = a * if usable { 1.0 } else { 0.3 };
+            let rgb = if lit { accent } else { (0.85, 0.89, 0.97) };
+            let pt = |dx: f32, dy: f32| o.at(cx + dx, cy + dy);
+            let path = |points: &[(f32, f32)]| -> Vec<(f32, f32)> { points.iter().map(|p| pt(p.0, p.1)).collect() };
+            match button {
+                layout::Button::Shuffle => {
+                    self.stroke_path(&path(&[(-8.0, 5.0), (-3.0, 5.0), (3.0, -5.0), (6.0, -5.0)]), line, rgb, alpha);
+                    self.stroke_path(&path(&[(-8.0, -5.0), (-3.0, -5.0), (3.0, 5.0), (6.0, 5.0)]), line, rgb, alpha);
+                    self.fill_poly(&[pt(5.0, -8.5), pt(10.0, -5.0), pt(5.0, -1.5)], rgb, alpha);
+                    self.fill_poly(&[pt(5.0, 1.5), pt(10.0, 5.0), pt(5.0, 8.5)], rgb, alpha);
+                }
+                layout::Button::Repeat => {
+                    let ring = [(-4.0, -5.0), (5.0, -5.0), (8.0, -3.0), (8.0, 3.0), (5.0, 5.0), (-5.0, 5.0), (-8.0, 3.0), (-8.0, -3.0), (-5.0, -5.0)];
+                    self.stroke_path(&path(&ring), line, rgb, alpha);
+                    self.fill_poly(&[pt(0.0, -8.5), pt(5.0, -5.0), pt(0.0, -1.5)], rgb, alpha);
+                    if media.repeat == RepeatMode::One {
+                        self.text_at(&utf16("1"), &fonts.side_text, rgb, alpha, pt(0.0, 3.6), Align::Center);
+                    }
+                }
+                layout::Button::Back | layout::Button::Forward => {
+                    let forward = button == layout::Button::Forward;
+                    let side = if forward { 1.0 } else { -1.0 };
+                    self.fill_poly(&[pt(side * 13.0, 0.0), pt(side * 7.5, -5.0), pt(side * 7.5, 5.0)], rgb, alpha);
+                    self.text_at(&utf16("10"), &fonts.side_num, rgb, alpha, pt(-side * 5.0, 4.4), Align::Center);
+                }
+                _ => {
+                    self.fill_poly(&[pt(-8.0, -3.0), pt(-4.0, -3.0), pt(1.0, -7.0), pt(1.0, 7.0), pt(-4.0, 3.0), pt(-8.0, 3.0)], rgb, alpha);
+                    if media.muted {
+                        self.stroke_path(&path(&[(4.0, -3.0), (9.0, 3.0)]), line, rgb, alpha);
+                        self.stroke_path(&path(&[(9.0, -3.0), (4.0, 3.0)]), line, rgb, alpha);
+                    } else {
+                        let centre = (cx + 1.0, cy);
+                        self.stroke_path(&self.arc_points(o, centre, 4.5, -50.0, 50.0), line, rgb, alpha);
+                        self.stroke_path(&self.arc_points(o, centre, 8.0, -50.0, 50.0), line, rgb, alpha);
+                    }
+                }
+            }
+        }
+
+        // System volume: a straight slider with a thumb, dimmed while muted.
+        let v = layout::VOLUME;
+        let level = media.volume.clamp(0.0, 1.0);
+        let at = v.x0 + (v.x1 - v.x0) * level;
+        let strength = if media.muted { 0.4 } else { 1.0 };
+        let width = 3.4 * s;
+        self.stroke_path(&[o.at(v.x0, v.y), o.at(v.x1, v.y)], width, TRACK, a);
+        if level > 0.0 {
+            self.stroke_path(&[o.at(v.x0, v.y), o.at(at, v.y)], width, accent, a * strength);
+        }
+        self.fill_round(o.at(at - 2.0, v.y - 8.0), (4.0 * s, 16.0 * s), 2.0 * s, accent, a * strength);
         self.clear_pose();
     }
 

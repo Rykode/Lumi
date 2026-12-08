@@ -1,18 +1,19 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::{
     Foundation::TypedEventHandler,
-    Media::Control::*,
+    Media::{Control::*, MediaPlaybackAutoRepeatMode},
     Storage::Streams::{DataReader, IRandomAccessStreamReference},
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
         Graphics::Imaging::*,
+        Media::Audio::{Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eMultimedia, eRender},
         System::{
-            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+            Com::{CLSCTX_ALL, CLSCTX_INPROC_SERVER, CoCreateInstance},
             WinRT::{RO_INIT_MULTITHREADED, RoInitialize},
         },
         UI::WindowsAndMessaging::{PostMessageW, WM_APP},
@@ -33,6 +34,14 @@ pub struct Art {
     pub bgra: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum RepeatMode {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Media {
     /// False when no app is publishing a media session.
@@ -46,6 +55,14 @@ pub struct Media {
     pub can_previous: bool,
     pub can_next: bool,
     pub can_toggle: bool,
+    pub shuffle: bool,
+    pub repeat: RepeatMode,
+    pub can_shuffle: bool,
+    pub can_repeat: bool,
+    pub can_seek: bool,
+    /// The system volume (0.0 to 1.0) and whether it is muted; read even when nothing is playing.
+    pub volume: f32,
+    pub muted: bool,
     pub art: Option<Arc<Art>>,
     pub read_at: Option<Instant>,
 }
@@ -72,6 +89,15 @@ pub enum Command {
     Previous,
     PlayPause,
     Next,
+    Shuffle,
+    /// Cycles off, all, one.
+    Repeat,
+    SeekMs(u64),
+    /// Moves the position by this many milliseconds.
+    SkipMs(i64),
+    /// The system volume, 0.0 to 1.0.
+    Volume(f32),
+    Mute,
 }
 
 /// "3:07", or "1:02:03" for long tracks.
@@ -89,10 +115,16 @@ pub fn current() -> Media {
 }
 
 /// Which buttons the playing app accepts: previous, play/pause, next.
-static ENABLED: AtomicU8 = AtomicU8::new(0);
+static ENABLED: AtomicU16 = AtomicU16::new(0);
 
 fn publish_controls(media: &Media) {
-    let bits = u8::from(media.active && media.can_previous) | u8::from(media.active && media.can_toggle) << 1 | u8::from(media.active && media.can_next) << 2;
+    let on = |allowed: bool| u16::from(media.active && allowed);
+    let bits = on(media.can_previous)
+        | on(media.can_toggle) << 1
+        | on(media.can_next) << 2
+        | on(media.can_shuffle) << 3
+        | on(media.can_repeat) << 4
+        | on(media.can_seek) << 5;
     ENABLED.store(bits, Ordering::Relaxed);
 }
 
@@ -101,8 +133,20 @@ pub fn enabled(command: Command) -> bool {
         Command::Previous => 0,
         Command::PlayPause => 1,
         Command::Next => 2,
+        Command::Shuffle => 3,
+        Command::Repeat => 4,
+        Command::SeekMs(_) | Command::SkipMs(_) => 5,
+        // The system volume does not need a player.
+        Command::Volume(_) | Command::Mute => return true,
     };
     ENABLED.load(Ordering::Relaxed) >> bit & 1 == 1
+}
+
+/// Asks the worker to read again, for things that change without an event (the volume).
+pub fn poll() {
+    if let Some(tx) = TX.get() {
+        let _ = tx.send(Msg::Changed);
+    }
 }
 
 /// Sends a button press to the app that is playing.
@@ -187,10 +231,11 @@ pub fn start(hwnd: HWND) {
                 attached = session.and_then(|session| attach(session, &tx));
             }
 
-            let media = match &attached {
+            let mut media = match &attached {
                 Some(a) => read(&a.session, &mut art_cache, &mut art_id).unwrap_or_default(),
                 None => Media::default(),
             };
+            (media.volume, media.muted) = read_volume();
             // A cover that has not arrived yet is looked for again for a few seconds.
             misses = if media.active && media.art.is_none() { misses + 1 } else { 0 };
             publish_controls(&media);
@@ -205,19 +250,15 @@ pub fn start(hwnd: HWND) {
                 rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
             };
             match next {
-                Ok(Msg::Command(command)) => {
-                    if let Some(a) = &attached {
-                        let _ = run(&a.session, command);
-                    }
-                }
+                Ok(Msg::Command(command)) => perform(attached.as_ref(), command),
                 Ok(Msg::Changed) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
             // Players fire several events at once; handle them in one pass.
             std::thread::sleep(Duration::from_millis(40));
             while let Ok(msg) = rx.try_recv() {
-                if let (Msg::Command(command), Some(a)) = (msg, &attached) {
-                    let _ = run(&a.session, command);
+                if let Msg::Command(command) = msg {
+                    perform(attached.as_ref(), command);
                 }
             }
         }
@@ -255,11 +296,84 @@ fn attach(session: GlobalSystemMediaTransportControlsSession, tx: &Sender<Msg>) 
     Some(Attached { session, tokens })
 }
 
+fn perform(attached: Option<&Attached>, command: Command) {
+    match command {
+        Command::Volume(level) => set_volume(level),
+        Command::Mute => toggle_mute(),
+        other => {
+            if let Some(a) = attached {
+                let _ = run(&a.session, other);
+            }
+        }
+    }
+}
+
 fn run(session: &GlobalSystemMediaTransportControlsSession, command: Command) -> Result<bool> {
     match command {
         Command::Previous => session.TrySkipPreviousAsync()?.join(),
         Command::PlayPause => session.TryTogglePlayPauseAsync()?.join(),
         Command::Next => session.TrySkipNextAsync()?.join(),
+        Command::Shuffle => {
+            let on = session.GetPlaybackInfo()?.IsShuffleActive().and_then(|r| r.Value()).unwrap_or(false);
+            session.TryChangeShuffleActiveAsync(!on)?.join()
+        }
+        Command::Repeat => {
+            let now = session.GetPlaybackInfo()?.AutoRepeatMode().and_then(|r| r.Value()).unwrap_or(MediaPlaybackAutoRepeatMode::None);
+            let next = if now == MediaPlaybackAutoRepeatMode::None {
+                MediaPlaybackAutoRepeatMode::List
+            } else if now == MediaPlaybackAutoRepeatMode::List {
+                MediaPlaybackAutoRepeatMode::Track
+            } else {
+                MediaPlaybackAutoRepeatMode::None
+            };
+            session.TryChangeAutoRepeatModeAsync(next)?.join()
+        }
+        Command::SeekMs(ms) => seek(session, ms),
+        Command::SkipMs(delta) => {
+            let now = current();
+            seek(session, now.position_now().saturating_add_signed(delta).min(now.duration_ms))
+        }
+        Command::Volume(_) | Command::Mute => Ok(false),
+    }
+}
+
+fn seek(session: &GlobalSystemMediaTransportControlsSession, ms: u64) -> Result<bool> {
+    let start = session.GetTimelineProperties()?.StartTime()?.duration;
+    session.TryChangePlaybackPositionAsync(start + ms as i64 * 10_000)?.join()
+}
+
+fn endpoint() -> Option<IAudioEndpointVolume> {
+    unsafe {
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        devices.GetDefaultAudioEndpoint(eRender, eMultimedia).ok()?.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()
+    }
+}
+
+fn read_volume() -> (f32, bool) {
+    let Some(volume) = endpoint() else {
+        return (0.0, false);
+    };
+    unsafe { (volume.GetMasterVolumeLevelScalar().unwrap_or(0.0), volume.GetMute().is_ok_and(|m| m.as_bool())) }
+}
+
+fn set_volume(level: f32) {
+    if let Some(volume) = endpoint() {
+        unsafe {
+            let _ = volume.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null());
+            // Dragging the slider up from a muted state means the user wants to hear it.
+            if level > 0.0 {
+                let _ = volume.SetMute(false, std::ptr::null());
+            }
+        }
+    }
+}
+
+fn toggle_mute() {
+    if let Some(volume) = endpoint() {
+        unsafe {
+            let muted = volume.GetMute().is_ok_and(|m| m.as_bool());
+            let _ = volume.SetMute(!muted, std::ptr::null());
+        }
     }
 }
 
@@ -283,6 +397,12 @@ fn read(
 
     let info = session.GetPlaybackInfo().ok()?;
     let playing = info.PlaybackStatus().ok()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+    let shuffle = info.IsShuffleActive().and_then(|r| r.Value()).unwrap_or(false);
+    let repeat = match info.AutoRepeatMode().and_then(|r| r.Value()) {
+        Ok(m) if m == MediaPlaybackAutoRepeatMode::List => RepeatMode::All,
+        Ok(m) if m == MediaPlaybackAutoRepeatMode::Track => RepeatMode::One,
+        _ => RepeatMode::Off,
+    };
     let controls = info.Controls().ok();
     let enabled = |f: fn(&GlobalSystemMediaTransportControlsSessionPlaybackControls) -> Result<bool>| {
         controls.as_ref().is_some_and(|c| f(c).unwrap_or(false))
@@ -323,6 +443,13 @@ fn read(
         can_previous: enabled(|c| c.IsPreviousEnabled()),
         can_next: enabled(|c| c.IsNextEnabled()),
         can_toggle: enabled(|c| c.IsPlayPauseToggleEnabled()),
+        volume: 0.0,
+        muted: false,
+        shuffle,
+        repeat,
+        can_shuffle: enabled(|c| c.IsShuffleEnabled()),
+        can_repeat: enabled(|c| c.IsRepeatEnabled()),
+        can_seek: enabled(|c| c.IsPlaybackPositionEnabled()),
         art,
         read_at: Some(Instant::now()),
     })

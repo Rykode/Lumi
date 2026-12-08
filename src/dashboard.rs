@@ -12,33 +12,109 @@ pub const WEATHER: Card = Card { x: -42.0, y: 14.0, w: 150.0, h: 142.0 };
 pub const SYSTEM: Card = Card { x: 116.0, y: 14.0, w: 130.0, h: 142.0 };
 /// The music player, a full-width row under the other cards.
 pub const MEDIA: Card = Card { x: -246.0, y: 164.0, w: 492.0, h: 66.0 };
+/// More music options, shown under the player when it is clicked.
+pub const OPTIONS: Card = Card { x: -246.0, y: 238.0, w: 492.0, h: 58.0 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Control {
+pub enum Button {
     Previous,
     PlayPause,
     Next,
+    Shuffle,
+    Repeat,
+    Back,
+    Forward,
+    Mute,
 }
 
-impl Control {
-    pub const ALL: [Control; 3] = [Control::Previous, Control::PlayPause, Control::Next];
+impl Button {
+    pub const ALL: [Button; 8] = [
+        Button::Previous,
+        Button::PlayPause,
+        Button::Next,
+        Button::Shuffle,
+        Button::Repeat,
+        Button::Back,
+        Button::Forward,
+        Button::Mute,
+    ];
 
     /// Centre of the button and the radius that hits it, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
-        let y = MEDIA.y + 33.0;
+        let (player, dock) = (MEDIA.y + 33.0, OPTIONS.y + 29.0);
         match self {
-            Control::Previous => (MEDIA.x + 372.0, y, 15.0),
-            Control::PlayPause => (MEDIA.x + 418.0, y, 19.0),
-            Control::Next => (MEDIA.x + 464.0, y, 15.0),
+            Button::Previous => (MEDIA.x + 372.0, player, 15.0),
+            Button::PlayPause => (MEDIA.x + 418.0, player, 19.0),
+            Button::Next => (MEDIA.x + 464.0, player, 15.0),
+            Button::Shuffle => (OPTIONS.x + 34.0, dock, 16.0),
+            Button::Repeat => (OPTIONS.x + 78.0, dock, 16.0),
+            Button::Back => (OPTIONS.x + 136.0, dock, 17.0),
+            Button::Forward => (OPTIONS.x + 192.0, dock, 17.0),
+            Button::Mute => (OPTIONS.x + 246.0, dock, 16.0),
         }
     }
 
-    pub fn at(dx: f32, dy: f32) -> Option<Control> {
-        Control::ALL.into_iter().find(|c| {
-            let (cx, cy, r) = c.spot();
-            (dx - cx).powi(2) + (dy - cy).powi(2) <= r * r
-        })
+    pub fn in_dock(self) -> bool {
+        matches!(self, Button::Shuffle | Button::Repeat | Button::Back | Button::Forward | Button::Mute)
     }
+}
+
+/// A horizontal slider: its ends and its line, in DIPs from the notch's centre.
+#[derive(Clone, Copy)]
+pub struct Slider {
+    pub x0: f32,
+    pub x1: f32,
+    pub y: f32,
+}
+
+impl Slider {
+    /// 0.0 to 1.0 for a pointer at `dx`, clamped to the ends.
+    pub fn value_at(&self, dx: f32) -> f32 {
+        ((dx - self.x0) / (self.x1 - self.x0)).clamp(0.0, 1.0)
+    }
+
+    fn hit(&self, dx: f32, dy: f32) -> bool {
+        dx >= self.x0 - 8.0 && dx <= self.x1 + 8.0 && (dy - self.y).abs() <= 11.0
+    }
+}
+
+/// The music progress line in the player.
+pub const SEEK: Slider = Slider { x0: MEDIA.x + 72.0, x1: MEDIA.x + 292.0, y: MEDIA.y + 52.0 };
+/// The system volume line in the dock.
+pub const VOLUME: Slider = Slider { x0: OPTIONS.x + 272.0, x1: OPTIONS.x + 466.0, y: OPTIONS.y + 29.0 };
+
+/// What a pointer is over.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Hit {
+    Button(Button),
+    Seek,
+    Volume,
+    /// The rest of the player row, which opens and closes the dock.
+    Player,
+}
+
+/// Which parts of the open notch are drawn, and so can be hit.
+#[derive(Clone, Copy)]
+pub struct Shown {
+    pub player: bool,
+    pub dock: bool,
+}
+
+pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
+    let buttons = Button::ALL.into_iter().filter(|b| if b.in_dock() { shown.dock } else { shown.player });
+    for button in buttons {
+        let (cx, cy, r) = button.spot();
+        if (dx - cx).powi(2) + (dy - cy).powi(2) <= r * r {
+            return Some(Hit::Button(button));
+        }
+    }
+    if shown.dock && VOLUME.hit(dx, dy) {
+        return Some(Hit::Volume);
+    }
+    if shown.player && SEEK.hit(dx, dy) {
+        return Some(Hit::Seek);
+    }
+    (shown.player && MEDIA.contains(dx, dy)).then_some(Hit::Player)
 }
 
 impl Card {
@@ -125,6 +201,9 @@ mod tests {
             assert!(c.x >= -260.0 + 14.0 - 0.01 && c.x + c.w <= 260.0 - 14.0 + 0.01);
             assert!(c.y >= 12.0 && c.y + c.h <= 242.0 - 12.0);
         }
+        let dock_bottom = OPTIONS.y + OPTIONS.h;
+        assert!(dock_bottom <= 308.0 - 12.0);
+        assert!((OPTIONS.y - (MEDIA.y + MEDIA.h) - 8.0).abs() < 0.01);
         for pair in cards.windows(2) {
             let gap = pair[1].x - (pair[0].x + pair[0].w);
             assert!((gap - 8.0).abs() < 0.01, "gap {gap}");
@@ -134,15 +213,39 @@ mod tests {
         assert!(!WEATHER.contains(-100.0, 60.0));
     }
 
+    const BOTH: Shown = Shown { player: true, dock: true };
+
     #[test]
-    fn buttons_sit_inside_the_player_and_do_not_overlap() {
-        for c in Control::ALL {
-            let (cx, cy, r) = c.spot();
-            assert!(MEDIA.contains(cx - r, cy - r) && MEDIA.contains(cx + r, cy + r), "{c:?}");
-            assert_eq!(Control::at(cx, cy), Some(c));
+    fn buttons_sit_inside_their_row_and_do_not_overlap() {
+        for b in Button::ALL {
+            let (cx, cy, r) = b.spot();
+            let row = if b.in_dock() { OPTIONS } else { MEDIA };
+            assert!(row.contains(cx - r, cy - r) && row.contains(cx + r, cy + r), "{b:?}");
+            assert_eq!(hit(cx, cy, BOTH), Some(Hit::Button(b)), "{b:?}");
         }
-        let (px, py, _) = Control::PlayPause.spot();
-        assert_eq!(Control::at(px, py + 40.0), None);
-        assert_eq!(Control::at(0.0, 0.0), None);
+        for pair in Button::ALL.iter().enumerate().flat_map(|(i, a)| Button::ALL[i + 1..].iter().map(move |b| (a, b))) {
+            let (a, b) = (pair.0.spot(), pair.1.spot());
+            let gap = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+            assert!(gap >= a.2 + b.2, "{:?} overlaps {:?}", pair.0, pair.1);
+        }
+    }
+
+    #[test]
+    fn sliders_and_the_player_row_are_hit_in_order() {
+        let mid = |s: Slider| (s.x0 + s.x1) / 2.0;
+        assert_eq!(hit(mid(SEEK), SEEK.y, BOTH), Some(Hit::Seek));
+        assert_eq!(hit(mid(VOLUME), VOLUME.y, BOTH), Some(Hit::Volume));
+        assert_eq!(hit(MEDIA.x + 40.0, MEDIA.y + 33.0, BOTH), Some(Hit::Player));
+        // Parts that are not drawn cannot be hit.
+        assert_eq!(hit(mid(VOLUME), VOLUME.y, Shown { player: true, dock: false }), None);
+        assert_eq!(hit(mid(SEEK), SEEK.y, Shown { player: false, dock: false }), None);
+        assert_eq!(hit(0.0, 0.0, BOTH), None);
+    }
+
+    #[test]
+    fn a_slider_clamps_to_its_ends() {
+        assert_eq!(VOLUME.value_at(VOLUME.x0 - 50.0), 0.0);
+        assert_eq!(VOLUME.value_at(VOLUME.x1 + 50.0), 1.0);
+        assert!((VOLUME.value_at((VOLUME.x0 + VOLUME.x1) / 2.0) - 0.5).abs() < 1e-5);
     }
 }

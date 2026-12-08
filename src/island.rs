@@ -6,9 +6,11 @@ use crate::spring::Spring;
 
 /// Fixed size of the window the island is drawn inside.
 pub const CANVAS_W: f32 = 600.0;
-pub const CANVAS_H: f32 = 285.0;
+pub const CANVAS_H: f32 = 350.0;
 
 const EXPANDED: (f32, f32) = (520.0, 242.0);
+/// The same with the music options dock underneath.
+const EXPANDED_MORE: (f32, f32) = (520.0, 308.0);
 const ARC_STEPS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,6 +43,8 @@ pub struct Island {
     pub h: Spring,
     pub hovered: bool,
     pub pinned: bool,
+    /// Whether the music options dock is open. Only meaningful while the island is open.
+    pub options: bool,
 }
 
 impl Island {
@@ -53,6 +57,7 @@ impl Island {
             h: Spring::new(h, 380.0, 24.0),
             hovered: false,
             pinned: false,
+            options: false,
         }
     }
 
@@ -65,7 +70,15 @@ impl Island {
     }
 
     pub fn retarget(&mut self) {
-        let (w, h) = if self.expanded() { EXPANDED } else { self.style.collapsed() };
+        // The dock closes with the island, so the next hover opens the plain dashboard.
+        if !self.expanded() {
+            self.options = false;
+        }
+        let (w, h) = match (self.expanded(), self.options) {
+            (true, true) => EXPANDED_MORE,
+            (true, false) => EXPANDED,
+            _ => self.style.collapsed(),
+        };
         self.w.target = w;
         self.h.target = h;
     }
@@ -193,8 +206,9 @@ mod tests {
     fn stays_inside_canvas_while_animating() {
         for style in [Style::Notch, Style::Pill] {
             let mut island = Island::new(style);
-            for open in [true, false, true] {
+            for (open, options) in [(true, false), (true, true), (true, false), (false, true), (true, true)] {
                 island.hovered = open;
+                island.options = options;
                 island.retarget();
                 for _ in 0..240 {
                     island.step(1.0 / 120.0);

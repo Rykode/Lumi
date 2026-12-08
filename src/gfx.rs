@@ -743,6 +743,13 @@ mod preview {
             can_next: true,
             can_toggle: true,
             art: Some(std::sync::Arc::new(Art { id: 1, size, bgra })),
+            shuffle: true,
+            repeat: crate::media::RepeatMode::All,
+            can_shuffle: true,
+            can_repeat: true,
+            can_seek: true,
+            volume: 0.62,
+            muted: false,
             read_at: None,
         }
     }
@@ -752,8 +759,13 @@ mod preview {
     }
 
     fn island(style: Style, open: bool) -> Island {
+        island_with(style, open, false)
+    }
+
+    fn island_with(style: Style, open: bool, options: bool) -> Island {
         let mut island = Island::new(style);
         island.hovered = open;
+        island.options = options;
         island.retarget();
         island.w.snap();
         island.h.snap();
@@ -788,7 +800,11 @@ mod preview {
     }
 
     pub fn render_with(style: Style, open: bool, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
-        let (island, clock, motion) = (island(style, open), Clock::fixed(time), settled(open, time));
+        render_dock(style, open, false, scale, time, report, media)
+    }
+
+    pub fn render_dock(style: Style, open: bool, options: bool, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
+        let (island, clock, motion) = (island_with(style, open, options), Clock::fixed(time), settled(open, time));
         shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, time: 0.4 })
     }
 
@@ -851,6 +867,8 @@ mod preview {
             ("open", render_state(Style::Notch, true, 2.0, "12:44", &ready)),
             ("open_1x", render_state(Style::Notch, true, 1.0, "12:44", &ready)),
             ("open_wide", render_state(Style::Notch, true, 2.0, "12:44 PM", &ready)),
+            ("open_dock", render_dock(Style::Notch, true, true, 2.0, "12:44", &ready, &media(true))),
+            ("open_dock_1x", render_dock(Style::Notch, true, true, 1.0, "12:44", &ready, &media(true))),
             ("open_nocity", render_state(Style::Notch, true, 2.0, "12:44", &Report::NoCity)),
             ("open_nomusic", render_with(Style::Notch, true, 2.0, "12:44", &ready, &media(false))),
             ("pill", render_state(Style::Pill, false, 3.0, "12:44", &ready)),

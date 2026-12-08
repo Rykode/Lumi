@@ -159,6 +159,10 @@ fn main() -> Result<()> {
             }
             if STATS_TICK.replace(false) && stats_on {
                 stats = sampler.sample();
+                // The volume can change from the keyboard while the dock is open.
+                if with_island(|i| i.options) {
+                    media::poll();
+                }
                 redraw = true;
             }
             let moving = motion.animating();

@@ -12,7 +12,7 @@ use windows::{
 
 use crate::clock::ms_until_next_minute;
 use crate::island::{CANVAS_H, CANVAS_W, Island, Style};
-use crate::dashboard::{self, Control};
+use crate::dashboard::{self, Button, Hit, Shown};
 use crate::media::{self, Command, WM_MEDIA};
 use crate::weather::WM_WEATHER;
 
@@ -30,6 +30,9 @@ thread_local! {
     pub static WAVE_TICK: Cell<bool> = const { Cell::new(false) };
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
+    /// The slider being dragged (seek or volume), with the mouse captured.
+    static DRAG: Cell<Option<Hit>> = const { Cell::new(None) };
+    static LAST_VOLUME: Cell<f32> = const { Cell::new(-1.0) };
 }
 
 const CLOCK_TIMER: usize = 1;
@@ -58,29 +61,64 @@ pub fn set_scale(scale: f32) {
     SCALE.set(scale);
 }
 
-/// A window pixel as DIPs from the notch's centre, if the body has grown past `card` (which is when it is drawn).
-fn on_card(x: i32, y: i32, card: &dashboard::Card) -> Option<(f32, f32)> {
-    let s = SCALE.get();
-    let grown = with_island(|i| i.rect().3 - i.rect().1 >= card.y + card.h + 8.0);
-    grown.then(|| (x as f32 / s - CANVAS_W / 2.0, y as f32 / s))
+/// A window pixel as DIPs from the notch's centre (x) and from its top (y).
+fn point(x: i32) -> f32 {
+    x as f32 / SCALE.get() - CANVAS_W / 2.0
+}
+
+/// What the pointer is over. Parts only count once the body has grown past them, which is when
+/// they are drawn; buttons the playing app does not accept do not count.
+fn live_hit(x: i32, y: i32) -> Option<Hit> {
+    let (dx, dy) = (point(x), y as f32 / SCALE.get());
+    let shown = with_island(|i| {
+        let height = i.rect().3 - i.rect().1;
+        Shown {
+            player: height >= dashboard::MEDIA.y + dashboard::MEDIA.h + 8.0,
+            dock: i.options && height >= dashboard::OPTIONS.y + dashboard::OPTIONS.h + 8.0,
+        }
+    });
+    let hit = dashboard::hit(dx, dy, shown)?;
+    let live = match hit {
+        Hit::Button(button) => media::enabled(command_for(button)),
+        Hit::Seek => media::enabled(Command::SeekMs(0)),
+        Hit::Volume | Hit::Player => true,
+    };
+    live.then_some(hit)
 }
 
 fn over_weather(x: i32, y: i32) -> bool {
-    on_card(x, y, &dashboard::WEATHER).is_some_and(|(dx, dy)| dashboard::WEATHER.contains(dx, dy))
+    let grown = with_island(|i| i.rect().3 - i.rect().1 >= dashboard::WEATHER.y + dashboard::WEATHER.h + 8.0);
+    grown && dashboard::WEATHER.contains(point(x), y as f32 / SCALE.get())
 }
 
-fn command_of(control: Control) -> Command {
-    match control {
-        Control::Previous => Command::Previous,
-        Control::PlayPause => Command::PlayPause,
-        Control::Next => Command::Next,
+fn command_for(button: Button) -> Command {
+    match button {
+        Button::Previous => Command::Previous,
+        Button::PlayPause => Command::PlayPause,
+        Button::Next => Command::Next,
+        Button::Shuffle => Command::Shuffle,
+        Button::Repeat => Command::Repeat,
+        Button::Back => Command::SkipMs(-10_000),
+        Button::Forward => Command::SkipMs(10_000),
+        Button::Mute => Command::Mute,
     }
 }
 
-/// The button under a window pixel, if the playing app accepts it.
-fn control_at(x: i32, y: i32) -> Option<Control> {
-    let control = on_card(x, y, &dashboard::MEDIA).and_then(|(dx, dy)| Control::at(dx, dy))?;
-    media::enabled(command_of(control)).then_some(control)
+/// Sends the volume for a pointer at window pixel `x`, if it moved enough to matter.
+fn set_volume_from(x: i32) {
+    let level = dashboard::VOLUME.value_at(point(x));
+    if (level - LAST_VOLUME.get()).abs() >= 0.01 || level == 0.0 || level == 1.0 {
+        LAST_VOLUME.set(level);
+        media::send(Command::Volume(level));
+    }
+}
+
+fn track_leave(hwnd: HWND) {
+    let mut tme =
+        TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+    if unsafe { TrackMouseEvent(&mut tme) }.is_ok() {
+        TRACKING_LEAVE.set(true);
+    }
 }
 
 /// A one-second timer for the dashboard's live numbers, running only while the notch is open.
@@ -184,32 +222,54 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_MOUSEMOVE => {
                 if !TRACKING_LEAVE.get() {
-                    let mut tme = TRACKMOUSEEVENT {
-                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: hwnd,
-                        dwHoverTime: 0,
-                    };
-                    if TrackMouseEvent(&mut tme).is_ok() {
-                        TRACKING_LEAVE.set(true);
-                    }
+                    track_leave(hwnd);
                 }
                 with_island(|i| i.hovered = true);
+                if DRAG.get() == Some(Hit::Volume) {
+                    set_volume_from(lparam.0 as i16 as i32);
+                }
                 LRESULT(0)
             }
             WM_MOUSELEAVE => {
                 TRACKING_LEAVE.set(false);
-                with_island(|i| i.hovered = false);
+                // The pointer may leave the notch while a slider is dragged; it stays open until release.
+                if DRAG.get().is_none() {
+                    with_island(|i| i.hovered = false);
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+                if let Some(hit @ (Hit::Seek | Hit::Volume)) = live_hit(x, y) {
+                    DRAG.set(Some(hit));
+                    SetCapture(hwnd);
+                    if hit == Hit::Volume {
+                        set_volume_from(x);
+                    }
+                }
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
                 let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
-                if let Some(control) = control_at(x, y) {
-                    media::send(command_of(control));
-                } else if over_weather(x, y) {
-                    crate::city_dialog::open();
-                } else {
-                    with_island(|i| i.pinned = !i.pinned);
+                match DRAG.take() {
+                    Some(drag) => {
+                        let _ = ReleaseCapture();
+                        match drag {
+                            Hit::Seek => {
+                                let length = media::current().duration_ms as f32;
+                                media::send(Command::SeekMs((dashboard::SEEK.value_at(point(x)) * length) as u64));
+                            }
+                            _ => set_volume_from(x),
+                        }
+                        // If the drag ended outside the notch, let it close now.
+                        track_leave(hwnd);
+                    }
+                    None => match live_hit(x, y) {
+                        Some(Hit::Button(button)) => media::send(command_for(button)),
+                        Some(Hit::Player) => with_island(|i| i.options = !i.options),
+                        _ if over_weather(x, y) => crate::city_dialog::open(),
+                        _ => with_island(|i| i.pinned = !i.pinned),
+                    },
                 }
                 LRESULT(0)
             }
@@ -217,7 +277,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let mut p = POINT::default();
                 if GetCursorPos(&mut p).is_ok()
                     && ScreenToClient(hwnd, &mut p).as_bool()
-                    && (over_weather(p.x, p.y) || control_at(p.x, p.y).is_some())
+                    && (over_weather(p.x, p.y) || live_hit(p.x, p.y).is_some())
                     && let Ok(hand) = LoadCursorW(None, IDC_HAND)
                 {
                     SetCursor(Some(hand));
