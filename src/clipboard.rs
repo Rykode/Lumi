@@ -249,7 +249,9 @@ pub fn scroll_by(rows: i32) -> bool {
 /// The history position of the list row `row` as drawn.
 pub fn resolve(row: usize) -> Option<usize> {
     let query = query();
-    with_history(|h| h.filtered(&query).get(scroll() + row).copied())
+    // The scroll is worked out first: it looks at the history itself.
+    let first = scroll();
+    with_history(|h| h.filtered(&query).get(first + row).copied())
 }
 
 pub fn toggle_pin(i: usize) {
@@ -756,6 +758,24 @@ mod tests {
         assert_eq!(h.filtered("image").len(), 1);
         assert_eq!(h.filtered("8 \u{d7} 8").len(), 1);
         assert!(h.filtered("zzz").is_empty());
+    }
+
+    #[test]
+    fn a_drawn_row_is_found_in_the_history_even_when_scrolled_and_searched() {
+        with_history(|h| *h = History::default());
+        set_query("");
+        for i in 0..8 {
+            with_history(|h| h.push(&format!("copy {i}"), Instant::now()));
+        }
+        // Newest first: "copy 7" is row 0.
+        let text_at = |row| resolve(row).and_then(|i| with_history(|h| h.get(i).map(|c| c.text.clone())));
+        assert_eq!(text_at(0).as_deref(), Some("copy 7"));
+        scroll_by(2);
+        assert_eq!(text_at(0).as_deref(), Some("copy 5"), "a scrolled list counts from its first drawn row");
+        set_query("copy 1");
+        assert_eq!(text_at(0).as_deref(), Some("copy 1"));
+        assert_eq!(text_at(1), None);
+        set_query("");
     }
 
     #[test]

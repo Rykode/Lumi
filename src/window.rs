@@ -984,6 +984,65 @@ mod tests {
         }
     }
 
+    /// Clicks the real island window the way a mouse does: move, press, release at `(dx, dy)` DIPs from the
+    /// notch's middle and top.
+    fn click(hwnd: HWND, dx: f32, dy: f32) {
+        let scale = SCALE.get();
+        let (x, y) = (((CANVAS_W / 2.0 + dx) * scale) as i32, (dy * scale) as i32);
+        let at = LPARAM((x as isize & 0xffff) | ((y as isize & 0xffff) << 16));
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at));
+            SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(at));
+            SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(at));
+        }
+    }
+
+    /// Pins and unpins clipboard rows by clicking their pins in the real window, as a person does:
+    /// `cargo test clicking_the_pin`.
+    #[test]
+    fn clicking_the_pin_of_a_clipboard_row_pins_it_and_does_not_crash() {
+        let _guard = crate::appdata_lock();
+        let dir = std::env::temp_dir().join(format!("lumi-pin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        unsafe { std::env::set_var("APPDATA", &dir) };
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        crate::clipboard::with_history(|h| {
+            *h = crate::clipboard::History::default();
+            for t in ["one", "two", "three", "four", "five", "six"] {
+                h.push(t, Instant::now());
+            }
+        });
+        with_island(|i| {
+            i.hovered = true;
+            i.page = dashboard::Page::Clipboard;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let row = |n: usize| dashboard::clip_row(n);
+        // The pin is at the right end of each row.
+        let pin = |n: usize| (row(n).x + row(n).w - 12.0, row(n).y + 8.0);
+        let texts = || crate::clipboard::snapshot().iter().map(|c| (c.text.clone(), c.pinned)).collect::<Vec<_>>();
+        assert_eq!(texts()[1], ("five".to_string(), false));
+        let (x, y) = pin(1);
+        click(hwnd, x, y);
+        assert_eq!(texts()[0], ("five".to_string(), true), "the pinned one moves to the top: {:?}", texts());
+        let (x, y) = pin(0);
+        click(hwnd, x, y);
+        assert!(!texts()[0].1, "and a second click lets it go: {:?}", texts());
+        // Pin everything one after another, then a row of the list.
+        for _ in 0..6 {
+            let (x, y) = pin(3);
+            click(hwnd, x, y);
+        }
+        assert!(texts().iter().any(|t| t.1));
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_region_covers_the_island_and_its_buttons_only() {
         unsafe {
