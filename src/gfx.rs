@@ -459,6 +459,23 @@ impl Gfx {
         cache.as_ref().and_then(|(_, c)| *c).unwrap_or(self.look.accent)
     }
 
+    /// Limits drawing to the inside of `shape` until `PopLayer`. Returns whether it did.
+    fn push_mask(&self, shape: &ID2D1PathGeometry1) -> bool {
+        let everything = D2D_RECT_F { left: f32::MIN, top: f32::MIN, right: f32::MAX, bottom: f32::MAX };
+        let params = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: everything,
+            geometricMask: std::mem::ManuallyDrop::new(shape.cast::<ID2D1Geometry>().ok()),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: 0.0, m32: 0.0 },
+            opacity: 1.0,
+            opacityBrush: std::mem::ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        unsafe { self.ctx.PushLayer(&params, None::<&ID2D1Layer>) };
+        let _ = std::mem::ManuallyDrop::into_inner(params.geometricMask);
+        true
+    }
+
     /// A glow in the cover's colour just inside the island's edge, bright at the edge and fading into
     /// the black, strongest along the bottom and gone towards the top. It rides the wave crests.
     fn wave_line(&self, island: &Island, media: &Media, ripple: f32, wave: crate::island::Wave, scale: f32) {
@@ -467,12 +484,16 @@ impl Gfx {
         let (_, _, _, bottom) = island.rect();
         let bottom = bottom * scale;
         // Layers moving inwards, each fainter, so the line melts into the black.
-        for (depth, strength) in [(0.7, 1.0), (1.7, 0.5), (2.8, 0.25), (4.0, 0.1)] {
+        // Everything is kept inside the body's own shape, so the colour starts exactly at the notch's edge
+        // and spills inwards: wide, overlapping strokes whose strength dies away smoothly with depth.
+        let masked = self.shape(&island.outline_waved(scale, 0.0, Some(wave))).is_ok_and(|shape| self.push_mask(&shape));
+        for depth in [0.0, 0.6, 1.2, 1.9, 2.7, 3.6, 4.6, 5.8, 7.2, 9.0] {
+            let strength = (-depth / 2.6f32).exp();
             let line = island.edge_line_swell(scale, Some(wave), -depth * scale);
-            for c in 0..line.len().div_ceil(6) {
+            for c in 0..line.len().div_ceil(9) {
                 // A chunk shares its neighbour's last point so the line stays whole.
-                let start = c * 6;
-                let end = (start + 7).min(line.len());
+                let start = c * 9;
+                let end = (start + 10).min(line.len());
                 let piece = &line[start..end];
                 if piece.len() < 2 {
                     continue;
@@ -489,8 +510,11 @@ impl Gfx {
                 let lit = (tint.0 + (1.0 - tint.0) * glow * 0.45, tint.1 + (1.0 - tint.1) * glow * 0.45, tint.2 + (1.0 - tint.2) * glow * 0.45);
                 let lit = (lit.0 + (1.0 - lit.0) * beat * 0.35, lit.1 + (1.0 - lit.1) * beat * 0.35, lit.2 + (1.0 - lit.2) * beat * 0.35);
                 let points: Vec<(f32, f32)> = piece.iter().map(|p| p.0).collect();
-                self.stroke_with(&points, (1.5 + 0.9 * glow + 0.6 * beat) * scale, lit, ripple * strength * low * (0.7 + 0.3 * glow.max(beat)), &self.flat);
+                self.stroke_with(&points, (2.4 + 0.8 * glow + 0.6 * beat) * scale, lit, ripple * strength * low * (0.5 + 0.35 * glow.max(beat)), &self.flat);
             }
+        }
+        if masked {
+            unsafe { self.ctx.PopLayer() };
         }
     }
 
