@@ -26,6 +26,7 @@ mod motion;
 mod notes;
 mod notifications;
 mod settings;
+mod spectrum;
 mod shelf;
 mod sqlite;
 mod spring;
@@ -96,6 +97,7 @@ fn main() -> Result<()> {
     agents::set_enabled(&settings::get().agents());
     agents::set_limits(settings::get().claude_limits);
     agents::start(hwnd);
+    spectrum::start();
     calendar::start(hwnd);
     let mut notes = notes::all();
     let mut shelf = shelf::all();
@@ -380,6 +382,8 @@ fn main() -> Result<()> {
             // The wave moves only while it is on screen and music is playing.
             let playing = media.active && media.playing;
             motion.set_music(playing && settings::get().music);
+            // The waves listen to the music only while they are on screen.
+            spectrum::set_active(playing && settings::get().music && !stats_on);
             // The audio sources are read only while the volume glance is open.
             media::watch_audio(with_island(|i| {
                 i.source_rows = media.sources.len().clamp(1, dashboard::MAX_SOURCES);

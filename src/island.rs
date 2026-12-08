@@ -3,6 +3,7 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use crate::dashboard::{self, Card, GLANCE_Y, Glance, Page};
+use crate::spectrum::Spectrum;
 use crate::spring::Spring;
 
 /// Fixed size of the window the island is drawn inside.
@@ -17,7 +18,23 @@ const HOT_ZONE: (f32, f32) = (170.0, 6.0);
 const PEEK_DELAY: std::time::Duration = std::time::Duration::from_millis(350);
 const ARC_STEPS: usize = 16;
 /// How far the bottom ripples reach beyond the body, in DIPs: the window region leaves room for it.
-pub const WAVE_ROOM: f32 = 3.5;
+pub const WAVE_ROOM: f32 = 4.0;
+
+/// How the bottom edge ripples: how high, and the sound it follows (bands along the edge, a pulse
+/// on the beat, and the phase the waves have reached).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wave {
+    pub height: f32,
+    pub sound: Spectrum,
+}
+
+impl Wave {
+    /// Ripples that follow no sound: even all along the edge.
+    #[cfg(test)]
+    pub fn calm(height: f32, phase: f32) -> Self {
+        Self { height, sound: Spectrum { bands: [1.0; crate::spectrum::BANDS], pulse: 0.0, phase, loud: 1.0 } }
+    }
+}
 
 /// The sizes, roundness and springiness the user can change in Settings.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -327,15 +344,22 @@ impl Island {
 
     /// The flat bottom edge as a line from the left corner to the right, in pixels, rippled like the
     /// outline's (`wave` as in `outline_waved`).
-    pub fn bottom_line(&self, scale: f32, wave: Option<(f32, f32)>) -> Vec<(f32, f32)> {
+    pub fn bottom_line(&self, scale: f32, wave: Option<Wave>) -> Vec<(f32, f32)> {
         let (l, _, r, b) = self.rect();
         let (l, r, b) = (l * scale, r * scale, b * scale);
         let (radius, _) = self.corners();
         let radius = (radius * scale).min((r - l) / 2.0).min(b / 2.0);
-        let mut pts = vec![(l + radius, b)];
-        ripple(&mut pts, (l + radius, r - radius, b), wave, scale);
-        pts.push((r - radius, b));
-        pts
+        // Kept off the corners, where the body curves away from the edge, but on the same ripples as
+        // the outline: points are taken at the same places along the whole edge.
+        let (x0, x1) = (l + radius, r - radius);
+        let inset = 8.0 / ((x1 - x0) / scale).max(1.0);
+        let steps = ripple_steps(x1 - x0, scale);
+        let wave = wave.filter(|w| w.height > 0.01);
+        (0..=steps)
+            .map(|i| i as f32 / steps as f32)
+            .filter(|u| *u >= inset && *u <= 1.0 - inset)
+            .map(|u| (x0 + (x1 - x0) * u, b + wave.map_or(0.0, |w| ripple_offset(w, u, scale))))
+            .collect()
     }
 
     /// Outline polygon in pixels. `grow` pads it outwards, used for the hit region.
@@ -345,7 +369,7 @@ impl Island {
 
     /// The outline with the bottom edge rippling: `wave` is the height of the ripples in DIPs and the
     /// phase (radians) they have reached. Whole harmonics only, so the phase can loop without a seam.
-    pub fn outline_waved(&self, scale: f32, grow: f32, wave: Option<(f32, f32)>) -> Vec<(f32, f32)> {
+    pub fn outline_waved(&self, scale: f32, grow: f32, wave: Option<Wave>) -> Vec<(f32, f32)> {
         let (l, _, r, b) = self.rect();
         let (l, r, b) = (l * scale - grow, r * scale + grow, b * scale + grow);
         let (radius, ear) = self.corners();
@@ -381,18 +405,31 @@ impl Island {
     }
 }
 
-/// Points along the flat bottom edge from `x_from` to `x_to` at height `y`, rippled: two travelling
-/// waves that die away to nothing at both corners so the edge joins the arcs smoothly.
-fn ripple(pts: &mut Vec<(f32, f32)>, (x_from, x_to, y): (f32, f32, f32), wave: Option<(f32, f32)>, scale: f32) {
-    let Some((height, phase)) = wave.filter(|(h, _)| *h > 0.01) else {
+/// How far the rippled bottom edge is pushed down at `u` along it (0 left, 1 right): two travelling
+/// waves that die away at both corners, each stretch swelling with its own part of the sound and a
+/// beat pushing the whole edge down.
+fn ripple_offset(wave: Wave, u: f32, scale: f32) -> f32 {
+    let sound = wave.sound;
+    let envelope = (PI * u).sin();
+    let travelling = (2.0 * PI * 3.0 * u - sound.phase).sin() + 0.5 * (2.0 * PI * 5.0 * u + 2.0 * sound.phase).sin();
+    let swell = 0.3 + 0.7 * sound.level_at(u);
+    wave.height * scale * envelope * (travelling / 1.5 * swell + 0.35 * sound.pulse)
+}
+
+/// How many points a bottom edge this wide is rippled with.
+fn ripple_steps(width: f32, scale: f32) -> usize {
+    ((width.abs() / (6.0 * scale)).ceil() as usize).clamp(8, 90)
+}
+
+/// Points along the flat bottom edge from `x_from` to `x_to` at height `y`, rippled.
+fn ripple(pts: &mut Vec<(f32, f32)>, (x_from, x_to, y): (f32, f32, f32), wave: Option<Wave>, scale: f32) {
+    let Some(wave) = wave.filter(|w| w.height > 0.01) else {
         return;
     };
-    let steps = (((x_from - x_to).abs() / (6.0 * scale)).ceil() as usize).clamp(8, 90);
+    let steps = ripple_steps(x_from - x_to, scale);
     for i in 1..steps {
         let u = i as f32 / steps as f32;
-        let envelope = (PI * u).sin();
-        let travelling = (2.0 * PI * 3.0 * u - phase).sin() + 0.5 * (2.0 * PI * 5.0 * u + 2.0 * phase).sin();
-        pts.push((x_from + (x_to - x_from) * u, y + height * scale * envelope * travelling / 1.5));
+        pts.push((x_from + (x_to - x_from) * u, y + ripple_offset(wave, u, scale)));
     }
 }
 
@@ -661,6 +698,28 @@ mod tests {
     }
 
     #[test]
+    fn the_ripples_follow_the_sound_and_never_leave_their_room() {
+        let mut island = Island::new(Style::Notch);
+        island.w.snap();
+        island.h.snap();
+        let flat = bounds(&island.outline(1.0, 0.0));
+        let loud = Spectrum { bands: [1.0; crate::spectrum::BANDS], pulse: 1.0, phase: 0.7, loud: 1.0 };
+        let quiet = Spectrum { bands: [0.0; crate::spectrum::BANDS], pulse: 0.0, phase: 0.7, loud: 0.0 };
+        let reach = |sound| {
+            let line = island.bottom_line(1.0, Some(Wave { height: 2.6, sound }));
+            line.iter().fold(0.0f32, |m, p| m.max((p.1 - flat.3).abs()))
+        };
+        assert!(reach(loud) <= WAVE_ROOM + 0.01, "{}", reach(loud));
+        assert!(reach(quiet) < reach(loud) * 0.6, "quiet {} loud {}", reach(quiet), reach(loud));
+        // The middle follows the bass and the ends the treble.
+        let bass = Spectrum { bands: [1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], pulse: 0.0, phase: 0.0, loud: 0.3 };
+        let line = island.bottom_line(1.0, Some(Wave { height: 2.6, sound: bass }));
+        let busy = |from: usize, to: usize| line[from..to].windows(2).map(|w| (w[1].1 - w[0].1).abs()).sum::<f32>();
+        let n = line.len();
+        assert!(busy(n * 2 / 5, n * 3 / 5) > busy(1, n / 5), "more movement in the middle");
+    }
+
+    #[test]
     fn the_rippled_bottom_stays_within_its_room_and_joins_the_corners() {
         for style in [Style::Notch, Style::Pill] {
             let mut island = Island::new(style);
@@ -668,13 +727,13 @@ mod tests {
             island.h.snap();
             let flat = bounds(&island.outline(1.0, 0.0));
             for phase in [0.0, 1.3, 2.9, 5.0] {
-                let waved = island.outline_waved(1.0, 0.0, Some((2.4, phase)));
+                let waved = island.outline_waved(1.0, 0.0, Some(Wave { height: 2.4, ..Wave::calm(2.4, phase) }));
                 assert!(waved.len() > island.outline(1.0, 0.0).len());
                 let b = bounds(&waved);
                 assert!(b.3 <= flat.3 + WAVE_ROOM && b.3 >= flat.3 - 0.01, "{style:?} {phase}: {b:?} vs {flat:?}");
                 assert!((b.0 - flat.0).abs() < 0.01 && (b.2 - flat.2).abs() < 0.01, "the sides do not move");
             }
-            assert_eq!(island.outline_waved(1.0, 0.0, Some((0.0, 1.0))), island.outline(1.0, 0.0), "no height, no ripple");
+            assert_eq!(island.outline_waved(1.0, 0.0, Some(Wave::calm(0.0, 1.0))), island.outline(1.0, 0.0), "no height, no ripple");
         }
     }
 }

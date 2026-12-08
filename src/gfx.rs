@@ -438,10 +438,12 @@ impl Gfx {
     }
 
     /// A line along the rippled bottom edge in the cover's colour, with a brighter stretch that runs along it.
-    fn wave_line(&self, island: &Island, media: &Media, ripple: f32, phase: f32, time: f32, scale: f32) {
-        let points = island.bottom_line(scale, Some((2.8 * ripple, phase)));
+    fn wave_line(&self, island: &Island, media: &Media, ripple: f32, wave: crate::island::Wave, scale: f32) {
+        let points = island.bottom_line(scale, Some(wave));
         let tint = self.cover_accent(media);
-        let head = (time / crate::dashboard::WAVE_PERIOD).fract();
+        // The bright stretch travels with the waves, and a beat lights the whole line.
+        let head = (wave.sound.phase / std::f32::consts::TAU).fract();
+        let beat = wave.sound.pulse;
         let length = points.len().max(2) - 1;
         for (i, pair) in points.windows(2).enumerate() {
             let u = i as f32 / length as f32;
@@ -451,7 +453,8 @@ impl Gfx {
             let lit = (tint.0 + (1.0 - tint.0) * glow * 0.45, tint.1 + (1.0 - tint.1) * glow * 0.45, tint.2 + (1.0 - tint.2) * glow * 0.45);
             // Pulled up a little so the line sits just inside the body.
             let lift = |p: &(f32, f32)| (p.0, p.1 - 1.4 * scale);
-            self.stroke_path(&[lift(&pair[0]), lift(&pair[1])], (1.6 + 1.0 * glow) * scale, lit, ripple * (0.8 + 0.2 * glow));
+            let lit = (lit.0 + (1.0 - lit.0) * beat * 0.35, lit.1 + (1.0 - lit.1) * beat * 0.35, lit.2 + (1.0 - lit.2) * beat * 0.35);
+            self.stroke_path(&[lift(&pair[0]), lift(&pair[1])], (1.6 + 1.0 * glow + 0.8 * beat) * scale, lit, ripple * (0.75 + 0.25 * glow.max(beat)));
         }
     }
 
@@ -552,11 +555,17 @@ impl Gfx {
             self.brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
             // While music plays the closed island's bottom edge ripples; open, it is flat.
             let ripple = motion.music.value.clamp(0.0, 1.0) * (1.0 - island.progress() * 3.0).clamp(0.0, 1.0) * island.revealed();
-            let phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
-            let shape = self.shape(&island.outline_waved(scale, 0.0, Some((2.8 * ripple, phase))))?;
+            // The ripples follow what is playing: their height, where along the edge they swell, a push on
+            // every beat, and how fast they travel. Without a reading they drift by the clock.
+            let mut sound = crate::spectrum::snapshot();
+            if sound.phase == 0.0 {
+                sound.phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
+            }
+            let wave = crate::island::Wave { height: 2.6 * ripple * (0.35 + 0.65 * sound.loud.clamp(0.0, 1.0)), sound };
+            let shape = self.shape(&island.outline_waved(scale, 0.0, Some(wave)))?;
             self.ctx.FillGeometry(&shape, &self.brush, None);
             if ripple > 0.02 {
-                self.wave_line(island, media, ripple, phase, time, scale);
+                self.wave_line(island, media, ripple, wave, scale);
             }
 
             let p = island.progress();
@@ -978,6 +987,7 @@ mod preview {
     }
 
     fn settled(open: bool, time: &str) -> Motion {
+        crate::spectrum::set_for_preview(crate::spectrum::Spectrum { bands: [0.95, 0.8, 0.55, 0.45, 0.35, 0.3, 0.2, 0.15], pulse: 0.6, phase: 1.1, loud: 0.55 });
         let mut motion = Motion::new();
         motion.on_time(&Clock::fixed(time).time);
         motion.set_open(open);
