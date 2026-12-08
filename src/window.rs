@@ -99,6 +99,10 @@ pub fn apply_region(hwnd: HWND, rect: (f32, f32, f32, f32), radius: f32) {
             (radius * 2.0).ceil() as i32 + PAD * 2,
             (radius * 2.0).ceil() as i32 + PAD * 2,
         );
+        // A null region would make SetWindowRgn *remove* the clip: keep the old one.
+        if rgn.is_invalid() {
+            return;
+        }
         // On success the system owns the region; do not delete it.
         if SetWindowRgn(hwnd, Some(rgn), false) == 0 {
             let _ = DeleteObject(rgn.into());
@@ -143,9 +147,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
                 RELAYOUT.set(true);
+                // These are *sent* messages, so GetMessage would not return for them.
+                // Post a no-op to wake the idle loop so the relayout runs now.
+                let _ = PostMessageW(Some(hwnd), WM_APP, WPARAM(0), LPARAM(0));
                 // DPI messages carry a suggested rect, but we place ourselves.
                 if msg == WM_DPICHANGED { LRESULT(0) } else { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
+            WM_APP => LRESULT(0),
             WM_DESTROY => {
                 PostQuitMessage(0);
                 LRESULT(0)

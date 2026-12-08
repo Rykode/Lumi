@@ -26,8 +26,8 @@ pub struct Gfx {
     swap: IDXGISwapChain1,
     ctx: ID2D1DeviceContext,
     brush: ID2D1SolidColorBrush,
+    dwrite: IDWriteFactory,
     text_format: IDWriteTextFormat,
-    text_scale: f32,
     // DirectComposition objects must stay alive as long as the window shows them.
     _dcomp_device: IDCompositionDevice,
     _dcomp_target: IDCompositionTarget,
@@ -73,17 +73,7 @@ impl Gfx {
             let brush = ctx.CreateSolidColorBrush(&TRANSPARENT, None)?;
 
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let text_format = dwrite.CreateTextFormat(
-                w!("Segoe UI Variable Text"),
-                None,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                18.0 * scale,
-                w!("en-us"),
-            )?;
-            text_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            text_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let text_format = make_text_format(&dwrite, scale)?;
 
             let dcomp_device: IDCompositionDevice = DCompositionCreateDevice(&dxgi_device)?;
             let dcomp_target = dcomp_device.CreateTargetForHwnd(hwnd, true)?;
@@ -96,8 +86,8 @@ impl Gfx {
                 swap,
                 ctx,
                 brush,
+                dwrite,
                 text_format,
-                text_scale: scale,
                 _dcomp_device: dcomp_device,
                 _dcomp_target: dcomp_target,
                 _dcomp_visual: dcomp_visual,
@@ -131,9 +121,12 @@ impl Gfx {
     pub fn resize(&mut self, width: u32, height: u32, scale: f32) -> Result<()> {
         unsafe {
             self.ctx.SetTarget(None::<&ID2D1Image>); // release the old back buffer first
-            self.swap.ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
-            self.text_scale = scale;
-            self.bind_target()
+            let resized = self.swap.ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0));
+            // Always rebind, even if the resize failed, so drawing keeps a target.
+            self.bind_target()?;
+            resized?;
+            self.text_format = make_text_format(&self.dwrite, scale)?;
+            Ok(())
         }
     }
 
@@ -171,5 +164,22 @@ impl Gfx {
             self.ctx.EndDraw(None, None)?;
             self.swap.Present(1, DXGI_PRESENT(0)).ok()
         }
+    }
+}
+
+fn make_text_format(dwrite: &IDWriteFactory, scale: f32) -> Result<IDWriteTextFormat> {
+    unsafe {
+        let format = dwrite.CreateTextFormat(
+            w!("Segoe UI Variable Text"),
+            None,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            18.0 * scale,
+            w!("en-us"),
+        )?;
+        format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        Ok(format)
     }
 }

@@ -9,7 +9,10 @@ mod window;
 use std::time::Instant;
 
 use windows::{
-    Win32::UI::{HiDpi::*, WindowsAndMessaging::*},
+    Win32::{
+        Foundation::HWND,
+        UI::{HiDpi::*, WindowsAndMessaging::*},
+    },
     core::*,
 };
 
@@ -32,7 +35,7 @@ fn main() -> Result<()> {
 
     unsafe {
         // Draw once before showing so there's no blank flash.
-        with_island(|i| apply_region(hwnd, scaled(i.rect(), scale), i.radius() * scale));
+        update_region(hwnd, scale);
         with_island(|i| gfx.draw(i, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
@@ -61,9 +64,9 @@ fn main() -> Result<()> {
 
             if RELAYOUT.replace(false)
                 && let Ok((w, h, s)) = window::layout(hwnd)
+                && gfx.resize(w, h, s).is_ok()
             {
                 scale = s;
-                let _ = gfx.resize(w, h, s);
                 redraw = true;
             }
 
@@ -85,12 +88,19 @@ fn main() -> Result<()> {
             });
 
             if animating || redraw {
-                with_island(|i| apply_region(hwnd, scaled(i.rect(), scale), i.radius() * scale));
+                update_region(hwnd, scale);
                 with_island(|i| gfx.draw(i, scale))?;
             }
         }
     }
     Ok(())
+}
+
+/// Compute the pill shape under the borrow, then call Win32 outside it, because
+/// SetWindowRgn sends messages that re-enter the window procedure.
+fn update_region(hwnd: HWND, scale: f32) {
+    let (rect, radius) = with_island(|i| (scaled(i.rect(), scale), i.radius() * scale));
+    apply_region(hwnd, rect, radius);
 }
 
 fn scaled(r: (f32, f32, f32, f32), s: f32) -> (f32, f32, f32, f32) {

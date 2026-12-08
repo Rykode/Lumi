@@ -44,9 +44,9 @@ Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 
 ## Known gaps / next steps
 
-- Click-through and hover were not hand-tested on a live desktop yet.
+- Click-through, hover and DPI changes were not hand-tested on a live desktop yet.
 - Does not draw above exclusive-fullscreen apps; no fullscreen detection yet.
-- Topmost is only set at start; re-assert it if something covers the island.
+- Topmost is set at start and on each relayout, but not re-asserted when another topmost window covers the island.
 - No device-lost recovery (GPU reset / driver update) yet.
 - No widgets: replace the placeholder "Lumi" label in `Gfx::draw`.
 - Ideas: media (GSMTC), notifications, tray icon, blur/shadow, multi-monitor choice.
