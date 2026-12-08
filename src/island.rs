@@ -246,7 +246,7 @@ impl Island {
         }
         let r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
         // Past the ear of the notch, with a small gap.
-        let x = w / 2.0 + 8.0 + 6.0 + r;
+        let x = w / 2.0 + 8.0 + 2.0 + r;
         Some(([(-x, h / 2.0), (x, h / 2.0)], r))
     }
 
@@ -258,7 +258,7 @@ impl Island {
             return None;
         }
         let r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
-        let first = w / 2.0 + 8.0 + 6.0 + r;
+        let first = w / 2.0 + 8.0 + 2.0 + r;
         let x = if self.live_count >= 2 { first + 2.0 * r + 6.0 } else { first };
         Some(((x, h / 2.0), r))
     }
@@ -270,7 +270,7 @@ impl Island {
         }
         let (w, h) = self.closed_size();
         let r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
-        Some(((w / 2.0 + 8.0 + 6.0 + r, h / 2.0), r))
+        Some(((w / 2.0 + 8.0 + 2.0 + r, h / 2.0), r))
     }
 
     /// Every round button beside the notch now: its id (-1 previous, 1 next, 2 put away, 3 bring back),
