@@ -193,10 +193,10 @@ impl Island {
     }
 
     pub fn retarget(&mut self) {
-        // The glance and page close with the island, so the next hover opens the plain dashboard.
+        // The glance closes with the island; the page waits until the island is shut (see `step`), so
+        // it does not flip to the dashboard while closing.
         if !self.expanded() {
             self.glance = None;
-            self.page = Page::Dashboard;
         }
         if self.page != Page::Dashboard {
             self.glance = None;
@@ -225,6 +225,10 @@ impl Island {
     pub fn step(&mut self, dt: f32) {
         self.w.step(dt);
         self.h.step(dt);
+        // Once it has closed, the next hover opens the plain dashboard.
+        if !self.expanded() && self.page != Page::Dashboard && self.progress() <= 0.001 {
+            self.page = Page::Dashboard;
+        }
     }
 
     pub fn animating(&self) -> bool {
@@ -351,9 +355,16 @@ mod tests {
         assert_eq!(island.glance, None);
         let page_height = dashboard::CLIP_CARD.y + dashboard::CLIP_CARD.h + dashboard::EDGE;
         assert_eq!(island.h.target, page_height, "a page ends right under its card");
+        island.w.snap();
+        island.h.snap();
         island.hovered = false;
         island.retarget();
-        assert_eq!(island.page, Page::Dashboard);
+        island.step(1.0 / 120.0);
+        assert_eq!(island.page, Page::Clipboard, "it stays while the island closes");
+        for _ in 0..600 {
+            island.step(1.0 / 120.0);
+        }
+        assert_eq!(island.page, Page::Dashboard, "and resets once it is shut");
     }
 
     #[test]
