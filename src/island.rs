@@ -125,6 +125,9 @@ pub struct Island {
     /// put away, so a button can bring it back.
     pub live_park: bool,
     pub restore: bool,
+    /// A button beside the notch was just clicked: the pointer may now be over the notch (the chip grew
+    /// under it), and that must not open the island until the pointer has left and come back.
+    pub hover_lock: bool,
     /// How many of the microphone, camera and location are in use: each adds an icon to the closed notch.
     pub sensors: usize,
     /// Whether something is there to play, so the dashboard shows its player row.
@@ -166,6 +169,7 @@ impl Island {
             arrow_hot: 0,
             live_park: false,
             restore: false,
+            hover_lock: false,
             sensors: 0,
             player: true,
             agent: 0,
@@ -334,6 +338,9 @@ impl Island {
     /// The pointer moved over the island. With auto-hide the first move only brings the notch out; it
     /// opens once the pointer has stayed a moment.
     pub fn pointer_moved(&mut self, now: std::time::Instant) {
+        if self.hover_lock {
+            return;
+        }
         if !self.autohide_on() || self.expanded() {
             self.hovered = true;
         } else if let Some(since) = self.peek_since {
@@ -347,6 +354,7 @@ impl Island {
 
     /// The pointer left the island.
     pub fn pointer_left(&mut self) {
+        self.hover_lock = false;
         self.hovered = false;
         self.peek_since = None;
     }

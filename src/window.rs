@@ -594,6 +594,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         let dir = with_island(|i| i.live_arrow_at(point(x), y as f32 / SCALE.get())).unwrap_or(1);
                         LIVE_NAV.set(i32::from(dir));
                         LIVE_HOLD.set(true);
+                        // The chip that appears (or goes) changes what is under the pointer: it must not open the island.
+                        with_island(|i| i.hover_lock = true);
                     }
                     None => match live_hit(x, y) {
                         Some(Hit::Button(button)) => media::send(command_for(button)),
@@ -1105,8 +1107,10 @@ mod tests {
         click(hwnd, right, y);
         assert_eq!(LIVE_NAV.take(), 1);
         assert!(LIVE_HOLD.replace(false));
-        // The middle of the chip is not an arrow: the island opens as ever. One activity has no arrows at all.
+        // The middle of the chip is not an arrow: the island opens as ever (once the pointer has left and
+        // come back). One activity has no arrows at all.
         unsafe {
+            SendMessageW(hwnd, WM_MOUSELEAVE, None, None);
             SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(0.0, 16.0)));
         }
         assert_eq!(with_island(|i| (i.arrow_hot, i.hovered)), (0, true));
@@ -1152,6 +1156,36 @@ mod tests {
         click(hwnd, x, y);
         assert_eq!(LIVE_NAV.take(), 3);
         assert!(!with_island(|i| i.hovered), "and the island did not open");
+        // The chip now grows and the pointer, still where the button was, is over its body: that is not a hover.
+        with_island(|i| {
+            i.restore = false;
+            i.live = Some((360.0, 56.0));
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let at = |dx: f32, dy: f32| {
+            let (px, py) = (((CANVAS_W / 2.0 + dx) * SCALE.get()) as i32, (dy * SCALE.get()) as i32);
+            LPARAM((px as isize & 0xffff) | ((py as isize & 0xffff) << 16))
+        };
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(x, y)));
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(x + 1.0, y)));
+        }
+        assert!(!with_island(|i| i.hovered), "the pointer over the new chip does not open the island");
+        // Once the pointer has left, hovering works as ever.
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSELEAVE, None, None);
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(0.0, 10.0)));
+        }
+        assert!(with_island(|i| i.hovered));
+        with_island(|i| {
+            i.hovered = false;
+            i.live = None;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
         with_island(|i| i.restore = false);
         assert!(with_island(|i| i.restore_spot()).is_none());
         unsafe {
