@@ -1559,7 +1559,7 @@ mod preview {
     /// The closed notch showing a live activity.
     /// A download chip with its put-away arrow, or (`restore`) the plain notch with the button that brings it back.
     pub fn render_download_button(scale: f32, restore: bool) -> (u32, u32, Vec<u8>) {
-        let kind = crate::live::Kind::Download { name: "Windows11_Client_x64_en-us.iso".into(), bytes: 3_100_000_000, total: Some(8_000_000_000), speed: 25_000_000.0, count: 1, paused: false };
+        let kind = crate::live::Kind::Download { name: "Windows11_Client_x64_en-us.iso".into(), bytes: 3_100_000_000, total: Some(8_000_000_000), speed: 25_000_000.0, count: 1, paused: false, idle: 0 };
         let mut island = island(Style::Notch, false);
         if restore {
             island.restore = true;
@@ -1753,19 +1753,19 @@ mod preview {
             }
             shots.push(("live_sensor", render_live(Style::Notch, 3.0, &Kind::Sensor { sensor: crate::privacy::Sensor::Microphone, app: "chrome".into() })));
             shots.push(("live_notice", render_live(Style::Notch, 3.0, &Kind::Notice(crate::notifications::Notice { app: "Messages".into(), title: "Sana".into(), body: "Are you free for a quick call at 3 this afternoon?".into() }))));
-            shots.push(("live_download", render_live(Style::Notch, 3.0, &Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 8_400_000.0, count: 1, paused: false })));
-            let paused = Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 0.0, count: 1, paused: true };
+            shots.push(("live_download", render_live(Style::Notch, 3.0, &Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 8_400_000.0, count: 1, paused: false, idle: 0 })));
+            let paused = Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 0.0, count: 1, paused: true, idle: 0 };
             let mut flat = render_live(Style::Notch, 3.0, &paused);
             for _ in 0..30 {
                 flat = render_live(Style::Notch, 3.0, &paused);
             }
             shots.push(("live_download_paused", flat));
-            shots.push(("live_download_many", render_live(Style::Notch, 3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, total: None, speed: 2_100_000.0, count: 3, paused: false })));
+            shots.push(("live_download_many", render_live(Style::Notch, 3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, total: None, speed: 2_100_000.0, count: 3, paused: false, idle: 0 })));
             shots.push(("live_downloaded", render_live(Style::Notch, 3.0, &Kind::Downloaded { name: "Quarterly report final.pdf".into(), bytes: 2_400_000 })));
             shots.push(("download_park", render_download_button(3.0, false)));
             shots.push(("download_restore", render_download_button(3.0, true)));
             shots.push(("live_multi", render_live_multi(3.0, &Kind::Volume { level: 0.62, muted: false }, 3, 0)));
-            shots.push(("live_multi_hot", render_live_multi(3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, total: Some(200_000_000), speed: 2_100_000.0, count: 1, paused: false }, 2, 1)));
+            shots.push(("live_multi_hot", render_live_multi(3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, total: Some(200_000_000), speed: 2_100_000.0, count: 1, paused: false, idle: 0 }, 2, 1)));
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }

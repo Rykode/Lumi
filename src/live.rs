@@ -32,7 +32,7 @@ pub enum Kind {
     /// An app started using the microphone, camera or location.
     Sensor { sensor: Sensor, app: String },
     /// A file is arriving: its name, what has come so far, how fast, and how many downloads are under way.
-    Download { name: String, bytes: u64, total: Option<u64>, speed: f64, count: usize, paused: bool },
+    Download { name: String, bytes: u64, total: Option<u64>, speed: f64, count: usize, paused: bool, idle: usize },
     /// A download finished.
     Downloaded { name: String, bytes: u64 },
 }
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn a_download_can_be_put_away_and_brought_back() {
         let t0 = Instant::now();
-        let dl = |bytes| Kind::Download { name: "a.iso".into(), bytes, total: None, speed: 1.0, count: 1, paused: false };
+        let dl = |bytes| Kind::Download { name: "a.iso".into(), bytes, total: None, speed: 1.0, count: 1, paused: false, idle: 0 };
         let mut live = Live::default();
         live.show(dl(1), t0);
         assert!(live.download_on_show(t0));

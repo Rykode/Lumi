@@ -121,6 +121,8 @@ struct Track {
     /// When it last really moved: more arrived, or its progress went on.
     moved_at: Instant,
     shown: u64,
+    /// It was paused at the last scan.
+    paused: bool,
     /// The last thing shown for it, and since when its file has not been found.
     last: Option<Item>,
     missing: Option<Instant>,
@@ -164,23 +166,26 @@ impl Tracker {
                 fresh.push(seen);
             }
         }
+        let still: Vec<String> = self.known.iter().filter(|(_, t)| t.paused).map(|(n, _)| n.clone()).collect();
         for seen in &fresh {
             let io = seen.manager.and_then(written);
-            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: if seen.fresh { now } else { now.checked_sub(PAUSE_AFTER).unwrap_or(now) }, shown: 0, last: None, missing: None });
+            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: if seen.fresh { now } else { now.checked_sub(PAUSE_AFTER).unwrap_or(now) }, shown: 0, paused: false, last: None, missing: None });
             let dt = now.duration_since(t.at).as_secs_f64().max(0.05);
             if seen.bytes != t.first_bytes {
                 t.grew = true;
             }
             // Downloads of the same manager share what it writes.
-            let sharing = fresh.iter().filter(|o| o.manager == seen.manager && o.manager.is_some()).count().max(1) as u64;
+            // Only the ones that are going count: a paused one writes nothing.
+            let sharing = fresh.iter().filter(|o| o.manager == seen.manager && o.manager.is_some() && !still.contains(&o.name)).count().max(1) as u64;
+            let was_paused = t.paused;
             let reserved = seen.manager.is_some() && io.is_some() && !t.grew;
             let mut moved = seen.bytes != t.last_bytes;
             let (bytes, total, instant) = if reserved {
                 let now_io = io.unwrap_or(0);
                 // What the manager wrote since the last look, split between its downloads.
-                let delta = now_io.saturating_sub(t.io_last) / sharing;
+                let delta = if was_paused { 0 } else { now_io.saturating_sub(t.io_last) / sharing };
                 // Alone in its manager, whatever the manager writes is this file's.
-                moved |= sharing == 1 && delta > 0;
+                moved |= sharing == 1 && delta > 0 && !was_paused;
                 t.io_last = now_io;
                 // Looking at the file itself tells how far it is whenever Lumi looks, even after a restart;
                 // what the manager writes is the fallback, and always gives the speed.
@@ -204,6 +209,7 @@ impl Tracker {
             if paused {
                 t.speed = 0.0;
             }
+            t.paused = paused;
             t.last_bytes = seen.bytes;
             t.at = now;
             let item = Item { name: seen.name.clone(), bytes, total, speed: t.speed, paused };
@@ -506,7 +512,8 @@ pub fn start(hwnd: HWND) {
             let now = SystemTime::now();
             let seen: Vec<Seen> = dirs.iter().flat_map(|d| scan(d, now)).collect();
             let (mut active, gone) = tracker.update(Instant::now(), &seen, &written_by, &|seen: &Seen| written_fraction(&seen.path, seen.bytes));
-            active.sort_by_key(|i| std::cmp::Reverse(i.bytes));
+            // The ones going come first, the biggest first, then the paused.
+            active.sort_by_key(|i| (i.paused, std::cmp::Reverse(i.bytes)));
             let mut news = !active.is_empty() || was_active;
             for name in gone {
                 // It finished if the real file is there now; otherwise it was cancelled.
@@ -644,6 +651,30 @@ mod tests {
         t.update(t0, &[seen("a.zip", 1_000, true, None)], &none, &no_look);
         let (a, gone) = t.update(t0 + Duration::from_secs(1), &[], &none, &no_look);
         assert!(a.is_empty() && gone == ["a.zip"]);
+    }
+
+    #[test]
+    fn one_paused_download_does_not_hold_back_the_other() {
+        let mut t = Tracker::default();
+        let t0 = Instant::now();
+        let io = std::cell::Cell::new(0u64);
+        let written = |_: &str| Some(io.get());
+        let fill = std::cell::Cell::new(0.20f32);
+        let filled = |s: &Seen| Some(if s.name == "run.iso" { fill.get() } else { 0.50 });
+        let files = [seen("run.iso", 8_000_000_000, false, Some("fdm.exe")), seen("stop.iso", 4_000_000_000, false, Some("fdm.exe"))];
+        let mut last = Vec::new();
+        for sec in 0..12u64 {
+            io.set(sec * 10_000_000);
+            fill.set(0.20 + sec as f32 * 0.02);
+            let (a, _) = t.update(t0 + Duration::from_secs(sec), &files, &written, &filled);
+            last = a;
+        }
+        let run = last.iter().find(|i| i.name == "run.iso").unwrap();
+        let stop = last.iter().find(|i| i.name == "stop.iso").unwrap();
+        assert!(!run.paused, "the one that fills up keeps going");
+        assert!(stop.paused && stop.speed == 0.0, "the one that does not is paused");
+        assert!(run.speed > 7_000_000.0, "it has the manager's whole speed, not half: {}", run.speed);
+        assert_eq!(last[0].name, "run.iso", "the going one comes first");
     }
 
     fn seen(name: &str, bytes: u64, fresh: bool, manager: Option<&'static str>) -> Seen {

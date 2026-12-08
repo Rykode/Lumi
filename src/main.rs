@@ -116,6 +116,7 @@ fn main() -> Result<()> {
     let mut vis = visibility::Visibility::default();
     let mut shown_now = true;
     let mut live = live::Live::default();
+    // The download the user scrolled to; otherwise the first going.
     let mut dl_pick: Option<String> = None;
     let mut dl_started = false;
     let mut volume_seen = live::volume().2;
@@ -540,9 +541,15 @@ fn pick_download(pick: &mut Option<String>, step: i32) -> Option<live::Kind> {
     if count == 0 {
         return None;
     }
-    let at = pick.as_ref().and_then(|n| items.iter().position(|i| &i.name == n)).unwrap_or(0);
-    let to = (at as i32 + step).rem_euclid(count as i32) as usize;
+    let at = pick.as_ref().and_then(|n| items.iter().position(|i| &i.name == n));
+    if at.is_none() {
+        *pick = None;
+    }
+    let idle = items.iter().filter(|i| i.paused).count();
+    let to = if step == 0 { at.unwrap_or(0) } else { (at.unwrap_or(0) as i32 + step).rem_euclid(count as i32) as usize };
     let item = items.into_iter().nth(to)?;
-    *pick = Some(item.name.clone());
-    Some(live::Kind::Download { name: item.name, bytes: item.bytes, total: item.total, speed: item.speed, count, paused: item.paused })
+    if step != 0 {
+        *pick = Some(item.name.clone());
+    }
+    Some(live::Kind::Download { name: item.name, bytes: item.bytes, total: item.total, speed: item.speed, count, paused: item.paused, idle })
 }

@@ -65,12 +65,15 @@ impl Gfx {
                     }
                 }
             }
-            Kind::Download { name, bytes, total, speed, count, paused } => {
+            Kind::Download { name, bytes, total, speed, count, paused, idle } => {
                 self.glyph(icons_data::DOWNLOAD, (p(left + 27.0), p(cy - 2.0)), p(18.0), Ink::new(accent, a));
                 let room = right - 22.0 - (left + 50.0);
                 let label = match (*paused, *count > 1) {
                     (true, true) => format!("Paused \u{b7} {count} files"),
                     (true, false) => "Paused".to_string(),
+                    // Some going, some paused.
+                    (false, _) if *idle > 0 && *count > *idle + 1 => format!("Downloading {} files \u{b7} {idle} paused", count - idle),
+                    (false, _) if *idle > 0 => format!("Downloading \u{b7} {idle} paused"),
                     (false, true) => format!("Downloading {count} files"),
                     (false, false) => "Downloading".to_string(),
                 };
