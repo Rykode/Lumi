@@ -55,6 +55,7 @@ pub enum Control {
     CitySave,
     CityCancel,
     Startup,
+    HideFullscreen,
     Quit,
     Minimize,
     Close,
@@ -153,7 +154,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 37] = [
+    pub const ALL: [Control; 38] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -188,6 +189,7 @@ impl Control {
         Control::CitySave,
         Control::CityCancel,
         Control::Startup,
+        Control::HideFullscreen,
         Control::Quit,
         Control::Minimize,
         Control::Close,
@@ -205,6 +207,7 @@ impl Control {
             | Control::Music
             | Control::Clipboard
             | Control::Startup
+            | Control::HideFullscreen
             | Control::PopVolume
             | Control::PopCopy
             | Control::PopCaps
@@ -276,7 +279,10 @@ const GENERAL: &[(&str, &[RowSpec])] = &[
             ("City", Widget::Button(Control::City, "Change")),
         ],
     ),
-    ("General", &[("Start with Windows", Widget::Toggle(Control::Startup))]),
+    (
+        "General",
+        &[("Start with Windows", Widget::Toggle(Control::Startup)), ("Hide over full-screen apps", Widget::Toggle(Control::HideFullscreen))],
+    ),
 ];
 
 const LOOK: &[(&str, &[RowSpec])] = &[
@@ -532,6 +538,7 @@ impl View {
             Control::Music => s.music,
             Control::Clipboard => s.clipboard,
             Control::Startup => self.startup,
+            Control::HideFullscreen => s.hide_fullscreen,
             Control::PopVolume => s.pop_volume,
             Control::PopCopy => s.pop_copy,
             Control::PopCaps => s.pop_caps,
@@ -546,7 +553,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 8],
+    toggles: [Spring; 9],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on: 0, 1 or 2.
@@ -554,7 +561,8 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 8] = [
+const TOGGLES: [Control; 9] = [
+    Control::HideFullscreen,
     Control::Flanks,
     Control::Music,
     Control::Clipboard,

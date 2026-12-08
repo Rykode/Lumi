@@ -15,6 +15,8 @@ mod settings;
 mod spring;
 mod system;
 mod theme;
+mod tray;
+mod visibility;
 mod weather;
 mod window;
 
@@ -40,7 +42,7 @@ use clock::Clock;
 use island::Style;
 use motion::Motion;
 use window::{
-    CLIP_TICK, CLOCK_TICK, LIVE_TICK, MEDIA_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
+    CLIP_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
     with_island,
 };
 
@@ -76,6 +78,10 @@ fn main() -> Result<()> {
     clipboard::start(hwnd);
     live::start(hwnd);
     window::watch_keyboard(hwnd);
+    tray::add(hwnd);
+    window::arm_fullscreen_timer(hwnd);
+    let mut vis = visibility::Visibility::default();
+    let mut shown_now = true;
     let mut live = live::Live::default();
     let mut volume_seen = live::volume().2;
     let mut usage = privacy::Usage::default();
@@ -111,6 +117,7 @@ fn main() -> Result<()> {
             }
 
             let mut redraw = first;
+            let mut settings_changed = false;
             // The window shape only changes when the island moves or the window is laid out again.
             let mut reshape = first;
             first = false;
@@ -122,6 +129,7 @@ fn main() -> Result<()> {
             }
 
             if SETTINGS_TICK.replace(false) {
+                settings_changed = true;
                 let now = settings::get();
                 let margin = with_island(|i| i.top_margin());
                 with_island(|i| {
@@ -139,6 +147,33 @@ fn main() -> Result<()> {
                     CLIP_TICK.set(true);
                 }
                 redraw = true;
+            }
+
+            if FULLSCREEN_TICK.replace(false) || settings_changed {
+                let on = settings::get().hide_fullscreen && visibility::full_screen_app_in_front(&[hwnd]);
+                if on != vis.fullscreen {
+                    vis.set_fullscreen(on);
+                    window::set_peek_timer(hwnd, on);
+                }
+            }
+            if PEEK_TICK.replace(false) && vis.fullscreen
+                && let Some((cursor, monitor)) = visibility::pointer_and_monitor()
+            {
+                let bottom = with_island(|i| i.rect().3);
+                if !vis.peek && visibility::at_the_top(cursor, monitor, scale) {
+                    vis.peek = true;
+                } else if vis.peek && !visibility::still_near(cursor, monitor, scale, bottom) {
+                    vis.peek = false;
+                }
+            }
+            if VIS_TICK.replace(false) {
+                vis.manual = window::MANUAL_HIDDEN.get();
+            }
+            let want = vis.shown();
+            if want != shown_now {
+                shown_now = want;
+                window::set_visible(hwnd, want);
+                redraw |= want;
             }
 
             if LIVE_TICK.replace(false) {
@@ -291,6 +326,7 @@ fn main() -> Result<()> {
             }
         }
     }
+    tray::remove(hwnd);
     Ok(())
 }
 
