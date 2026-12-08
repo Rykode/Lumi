@@ -18,16 +18,16 @@ pub const WEATHER: Card = Card { x: -40.0, y: 14.0 + BAR, w: 152.0, h: 140.0 };
 pub const SYSTEM: Card = Card { x: 120.0, y: 14.0 + BAR, w: 128.0, h: 140.0 };
 /// The music player, a full-width row under the other cards.
 pub const MEDIA: Card = Card { x: -248.0, y: 162.0 + BAR, w: 496.0, h: 66.0 };
-/// How far the docks (and the bottom of the body) move up when the player row is not shown.
+/// How far the glances (and the bottom of the body) move up when the player row is not shown.
 pub const PLAYER_SHIFT: f32 = MEDIA.h + 8.0;
-/// Where a dock starts: under the player row.
-pub const DOCK_Y: f32 = 298.0 + BAR;
+/// Where a glance starts: under the player row.
+pub const GLANCE_Y: f32 = 298.0 + BAR;
 /// The note, a full-width row under the player.
 pub const NOTES: Card = Card { x: -248.0, y: 236.0 + BAR, w: 496.0, h: 54.0 };
 
 /// More detail for one part of the dashboard, shown under the player when its card is clicked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Dock {
+pub enum Glance {
     Clock,
     Weather,
     System,
@@ -35,26 +35,27 @@ pub enum Dock {
     Music,
 }
 
-impl Dock {
+impl Glance {
     pub fn height(self) -> f32 {
         match self {
-            Dock::Clock => 204.0,
-            Dock::Weather | Dock::System => 84.0,
-            Dock::Music => DOCK_HEADER,
+            Glance::Clock => 204.0,
+            Glance::Weather => 188.0,
+            Glance::System => 84.0,
+            Glance::Music => GLANCE_HEADER,
         }
     }
 
     pub fn card(self) -> Card {
-        Card { x: -248.0, y: DOCK_Y, w: 496.0, h: self.height() }
+        Card { x: -248.0, y: GLANCE_Y, w: 496.0, h: self.height() }
     }
 
-    /// The card that opens this dock, if any.
+    /// The card that opens this glance, if any.
     pub fn source(self) -> Option<Card> {
         match self {
-            Dock::Clock => Some(CLOCK),
-            Dock::Weather => Some(WEATHER),
-            Dock::System => Some(SYSTEM),
-            Dock::Music => None,
+            Glance::Clock => Some(CLOCK),
+            Glance::Weather => Some(WEATHER),
+            Glance::System => Some(SYSTEM),
+            Glance::Music => None,
         }
     }
 }
@@ -101,26 +102,26 @@ impl Slider {
 
 /// The music progress line in the player.
 pub const SEEK: Slider = Slider { x0: MEDIA.x + 72.0, x1: MEDIA.x + 292.0, y: MEDIA.y + 52.0 };
-/// Height of the volume dock's first row; the audio sources open below it.
-pub const DOCK_HEADER: f32 = 44.0;
+/// Height of the volume glance's first row; the audio sources open below it.
+pub const GLANCE_HEADER: f32 = 44.0;
 pub const SOURCE_ROW: f32 = 26.0;
 pub const MAX_SOURCES: usize = 6;
 
-/// Extra dock height for `rows` audio sources.
+/// Extra glance height for `rows` audio sources.
 pub fn sources_height(rows: usize) -> f32 {
     8.0 + rows.clamp(1, MAX_SOURCES) as f32 * SOURCE_ROW + 6.0
 }
 
-/// The music app's volume, in the volume dock's first row.
-pub const VOLUME: Slider = Slider { x0: -248.0 + 58.0, x1: -248.0 + 352.0, y: DOCK_Y + 22.0 };
+/// The music app's volume, in the volume glance's first row.
+pub const VOLUME: Slider = Slider { x0: -248.0 + 58.0, x1: -248.0 + 352.0, y: GLANCE_Y + 22.0 };
 
 /// One audio source's volume, in the list that opens under the first row.
 pub fn source_slider(i: usize) -> Slider {
-    Slider { x0: -248.0 + 130.0, x1: -248.0 + 352.0, y: DOCK_Y + DOCK_HEADER + 8.0 + SOURCE_ROW * (i as f32 + 0.5) }
+    Slider { x0: -248.0 + 130.0, x1: -248.0 + 352.0, y: GLANCE_Y + GLANCE_HEADER + 8.0 + SOURCE_ROW * (i as f32 + 0.5) }
 }
 
 /// The arrow that opens the audio sources: centre and hit radius.
-pub const ARROW: (f32, f32, f32) = (-248.0 + 458.0, DOCK_Y + 22.0, 15.0);
+pub const ARROW: (f32, f32, f32) = (-248.0 + 458.0, GLANCE_Y + 22.0, 15.0);
 
 /// The city name on the weather card: clicking it changes the city.
 pub const CITY_LINE: Card = Card { x: WEATHER.x + 8.0, y: WEATHER.y + 96.0, w: 136.0, h: 24.0 };
@@ -135,10 +136,10 @@ pub enum Hit {
     Source(usize),
     /// The arrow that opens and closes the audio sources.
     Arrow,
-    /// The rest of the player row, which opens and closes the volume dock.
+    /// The rest of the player row, which opens and closes the volume glance.
     Player,
-    /// One of the three top cards, which open and close their dock.
-    Card(Dock),
+    /// One of the three top cards, which open and close their glance.
+    Card(Glance),
     Floating(Floating),
     /// Entry `i` of the clipboard history.
     ClipRow(usize),
@@ -164,7 +165,7 @@ pub enum Target {
     Button(Button),
     Arrow,
     Player,
-    Card(Dock),
+    Card(Glance),
     Seek,
     Volume,
     Source(usize),
@@ -187,10 +188,10 @@ impl Target {
             Target::Button(Button::PlayPause) => 1,
             Target::Button(Button::Next) => 2,
             Target::Arrow => 3,
-            Target::Player | Target::Card(Dock::Music) => 4,
-            Target::Card(Dock::Clock) => 5,
-            Target::Card(Dock::Weather) => 6,
-            Target::Card(Dock::System) => 7,
+            Target::Player | Target::Card(Glance::Music) => 4,
+            Target::Card(Glance::Clock) => 5,
+            Target::Card(Glance::Weather) => 6,
+            Target::Card(Glance::System) => 7,
             Target::Seek => 8,
             Target::Volume => 9,
             Target::Source(i) => 10 + i.min(MAX_SOURCES - 1),
@@ -208,7 +209,7 @@ impl Target {
     }
 
     pub fn all() -> impl Iterator<Item = Target> {
-        [Target::Button(Button::Previous), Target::Button(Button::PlayPause), Target::Button(Button::Next), Target::Arrow, Target::Player, Target::Card(Dock::Clock), Target::Card(Dock::Weather), Target::Card(Dock::System), Target::Seek, Target::Volume]
+        [Target::Button(Button::Previous), Target::Button(Button::PlayPause), Target::Button(Button::Next), Target::Arrow, Target::Player, Target::Card(Glance::Clock), Target::Card(Glance::Weather), Target::Card(Glance::System), Target::Seek, Target::Volume]
             .into_iter()
             .chain((0..MAX_SOURCES).map(Target::Source))
             .chain(Floating::ALL.into_iter().map(Target::Floating))
@@ -384,9 +385,9 @@ pub fn clip_row(i: usize) -> Card {
 pub struct Shown {
     pub player: bool,
     pub cards: bool,
-    /// The dock that is open and drawn, if any.
-    pub dock: Option<Dock>,
-    /// How many audio source rows are drawn under the volume dock's first row.
+    /// The glance that is open and drawn, if any.
+    pub glance: Option<Glance>,
+    /// How many audio source rows are drawn under the volume glance's first row.
     pub sources: usize,
     /// The round buttons beside the notch.
     pub floating: bool,
@@ -464,7 +465,7 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             return Some(Hit::Button(button));
         }
     }
-    if shown.dock == Some(Dock::Music) {
+    if shown.glance == Some(Glance::Music) {
         let (ax, ay, r) = ARROW;
         if (dx - ax).powi(2) + (dy - ay).powi(2) <= r * r {
             return Some(Hit::Arrow);
@@ -486,7 +487,7 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         return Some(Hit::NoteField);
     }
     if shown.cards {
-        return [Dock::Clock, Dock::Weather, Dock::System]
+        return [Glance::Clock, Glance::Weather, Glance::System]
             .into_iter()
             .find(|d| d.source().is_some_and(|c| c.contains(dx, dy)))
             .map(Hit::Card);
@@ -605,9 +606,9 @@ mod tests {
             assert!(c.y >= 12.0 && c.y + c.h <= 302.0 + BAR - EDGE + 0.01);
         }
         assert!((NOTES.y - (MEDIA.y + MEDIA.h) - 8.0).abs() < 0.01);
-        assert!((DOCK_Y - (NOTES.y + NOTES.h) - 8.0).abs() < 0.01);
-        for dock in [Dock::Clock, Dock::Weather, Dock::System, Dock::Music] {
-            let card = dock.card();
+        assert!((GLANCE_Y - (NOTES.y + NOTES.h) - 8.0).abs() < 0.01);
+        for glance in [Glance::Clock, Glance::Weather, Glance::System, Glance::Music] {
+            let card = glance.card();
             assert!(card.x >= -260.0 + EDGE - 0.01 && card.x + card.w <= 260.0 - EDGE + 0.01);
         }
         for pair in cards.windows(2) {
@@ -622,7 +623,7 @@ mod tests {
     const BOTH: Shown = Shown {
         player: true,
         cards: true,
-        dock: Some(Dock::Music),
+        glance: Some(Glance::Music),
         sources: 3,
         floating: true,
         page: Page::Dashboard,
@@ -653,28 +654,28 @@ mod tests {
         assert_eq!(hit(mid(VOLUME), VOLUME.y, BOTH), Some(Hit::Volume));
         assert_eq!(hit(MEDIA.x + 40.0, MEDIA.y + 33.0, BOTH), Some(Hit::Player));
         // Parts that are not drawn cannot be hit.
-        let no_dock = Shown { dock: None, ..BOTH };
-        assert_eq!(hit(mid(VOLUME), VOLUME.y, no_dock), None);
-        // The volume slider belongs to the music dock only.
-        assert_eq!(hit(mid(VOLUME), VOLUME.y, Shown { dock: Some(Dock::Clock), ..BOTH }), None);
+        let no_glance = Shown { glance: None, ..BOTH };
+        assert_eq!(hit(mid(VOLUME), VOLUME.y, no_glance), None);
+        // The volume slider belongs to the music glance only.
+        assert_eq!(hit(mid(VOLUME), VOLUME.y, Shown { glance: Some(Glance::Clock), ..BOTH }), None);
         assert_eq!(hit(mid(SEEK), SEEK.y, Shown { player: false, ..BOTH }), None);
         assert_eq!(hit(0.0, 0.0, BOTH), None);
     }
 
     #[test]
-    fn the_top_cards_open_their_docks() {
-        assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, BOTH), Some(Hit::Card(Dock::Clock)));
-        assert_eq!(hit(WEATHER.x + 20.0, WEATHER.y + 20.0, BOTH), Some(Hit::Card(Dock::Weather)));
-        assert_eq!(hit(SYSTEM.x + 20.0, SYSTEM.y + 20.0, BOTH), Some(Hit::Card(Dock::System)));
+    fn the_top_cards_open_their_glances() {
+        assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, BOTH), Some(Hit::Card(Glance::Clock)));
+        assert_eq!(hit(WEATHER.x + 20.0, WEATHER.y + 20.0, BOTH), Some(Hit::Card(Glance::Weather)));
+        assert_eq!(hit(SYSTEM.x + 20.0, SYSTEM.y + 20.0, BOTH), Some(Hit::Card(Glance::System)));
         assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, Shown { cards: false, ..BOTH }), None);
         assert!(WEATHER.contains(CITY_LINE.x, CITY_LINE.y) && WEATHER.contains(CITY_LINE.x + CITY_LINE.w, CITY_LINE.y + CITY_LINE.h));
     }
 
     #[test]
-    fn the_arrow_and_source_rows_belong_to_the_volume_dock() {
+    fn the_arrow_and_source_rows_belong_to_the_volume_glance() {
         let (ax, ay, _) = ARROW;
         assert_eq!(hit(ax, ay, BOTH), Some(Hit::Arrow));
-        assert_eq!(hit(ax, ay, Shown { dock: Some(Dock::Clock), ..BOTH }), None);
+        assert_eq!(hit(ax, ay, Shown { glance: Some(Glance::Clock), ..BOTH }), None);
         let row = |i: usize| (source_slider(i).x0 + 50.0, source_slider(i).y);
         for i in 0..3 {
             assert_eq!(hit(row(i).0, row(i).1, BOTH), Some(Hit::Source(i)));

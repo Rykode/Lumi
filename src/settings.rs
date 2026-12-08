@@ -267,6 +267,11 @@ pub fn temp(celsius: i32) -> i32 {
     degrees(celsius, get().fahrenheit)
 }
 
+/// A wind speed in km/h as the unit's number and name: km/h, or mph with Fahrenheit.
+pub fn wind(kmh: u32) -> (u32, &'static str) {
+    if get().fahrenheit { ((kmh as f32 * 0.621_371).round() as u32, "mph") } else { (kmh, "km/h") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -827,7 +827,7 @@ mod tests {
 #[cfg(test)]
 mod preview {
     use super::*;
-    use crate::dashboard::Dock;
+    use crate::dashboard::Glance;
     use crate::island::Style;
     use crate::weather::Weather;
 
@@ -843,6 +843,13 @@ mod preview {
             now_index: 0,
             minute: 44,
             hour: 12,
+            feels: 1,
+            humidity: Some(78),
+            wind_kmh: Some(17),
+            wind_from: Some(250),
+            pressure: Some(1016),
+            uv: Some(1.4),
+            rain_chance: Some(40),
             sunrise: Some(8 * 60 + 44),
             sunset: Some(16 * 60 + 56),
             fetched: std::time::Instant::now(),
@@ -918,10 +925,10 @@ mod preview {
         island_with(style, open, None)
     }
 
-    fn island_with(style: Style, open: bool, dock: Option<crate::dashboard::Dock>) -> Island {
+    fn island_with(style: Style, open: bool, glance: Option<crate::dashboard::Glance>) -> Island {
         let mut island = Island::new(style);
         island.hovered = open;
-        island.dock = dock;
+        island.glance = glance;
         island.source_rows = 5;
         island.retarget();
         island.w.snap();
@@ -957,11 +964,11 @@ mod preview {
     }
 
     pub fn render_with(style: Style, open: bool, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
-        render_dock(style, open, None, scale, time, report, media)
+        render_glance(style, open, None, scale, time, report, media)
     }
 
-    pub fn render_dock(style: Style, open: bool, dock: Option<crate::dashboard::Dock>, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
-        let (mut island, clock, motion) = (island_with(style, open, dock), Clock::fixed(time), settled(open, time));
+    pub fn render_glance(style: Style, open: bool, glance: Option<crate::dashboard::Glance>, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
+        let (mut island, clock, motion) = (island_with(style, open, glance), Clock::fixed(time), settled(open, time));
         island.player = media.active;
         island.retarget();
         island.w.snap();
@@ -969,9 +976,9 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.4 })
     }
 
-    /// The volume dock with the audio sources opened.
+    /// The volume glance with the audio sources opened.
     pub fn render_sources(scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
-        let mut island = island_with(Style::Notch, true, Some(crate::dashboard::Dock::Music));
+        let mut island = island_with(Style::Notch, true, Some(crate::dashboard::Glance::Music));
         island.sources_open = true;
         island.retarget();
         island.w.snap();
@@ -1367,26 +1374,26 @@ mod preview {
             ("open", render_state(Style::Notch, true, 2.0, "12:44", &ready)),
             ("open_1x", render_state(Style::Notch, true, 1.0, "12:44", &ready)),
             ("open_wide", render_state(Style::Notch, true, 2.0, "12:44 PM", &ready)),
-            ("dock_music", render_dock(Style::Notch, true, Some(Dock::Music), 2.0, "12:44", &ready, &media(true))),
-            ("dock_sources", render_sources(2.0, &ready)),
-            ("dock_clock", render_dock(Style::Notch, true, Some(Dock::Clock), 2.0, "12:44", &ready, &media(true))),
-            ("dock_weather", render_dock(Style::Notch, true, Some(Dock::Weather), 2.0, "12:44", &ready, &media(true))),
-            ("dock_system", render_dock(Style::Notch, true, Some(Dock::System), 2.0, "12:44", &ready, &media(true))),
-            ("dock_system_1x", render_dock(Style::Notch, true, Some(Dock::System), 1.0, "12:44", &ready, &media(true))),
-            ("dock_weather_nocity", render_dock(Style::Notch, true, Some(Dock::Weather), 2.0, "12:44", &Report::NoCity, &media(true))),
+            ("glance_music", render_glance(Style::Notch, true, Some(Glance::Music), 2.0, "12:44", &ready, &media(true))),
+            ("glance_sources", render_sources(2.0, &ready)),
+            ("glance_clock", render_glance(Style::Notch, true, Some(Glance::Clock), 2.0, "12:44", &ready, &media(true))),
+            ("glance_weather", render_glance(Style::Notch, true, Some(Glance::Weather), 2.0, "12:44", &ready, &media(true))),
+            ("glance_system", render_glance(Style::Notch, true, Some(Glance::System), 2.0, "12:44", &ready, &media(true))),
+            ("glance_system_1x", render_glance(Style::Notch, true, Some(Glance::System), 1.0, "12:44", &ready, &media(true))),
+            ("glance_weather_nocity", render_glance(Style::Notch, true, Some(Glance::Weather), 2.0, "12:44", &Report::NoCity, &media(true))),
             ("open_nocity", render_state(Style::Notch, true, 2.0, "12:44", &Report::NoCity)),
             ("open_nomusic", render_with(Style::Notch, true, 2.0, "12:44", &ready, &media(false))),
-            ("dock_clock_nomusic", render_dock(Style::Notch, true, Some(Dock::Clock), 2.0, "12:44", &ready, &media(false))),
+            ("glance_clock_nomusic", render_glance(Style::Notch, true, Some(Glance::Clock), 2.0, "12:44", &ready, &media(false))),
             ("pill", render_state(Style::Pill, false, 3.0, "12:44", &ready)),
             ("pill_open", render_state(Style::Pill, true, 2.0, "12:44", &ready)),
         ];
         shots.push(("hop", render_hop(3.0, &ready)));
         {
-            use crate::dashboard::{Button, Dock, Target};
+            use crate::dashboard::{Button, Glance, Target};
             let play = Some(Target::Button(Button::PlayPause));
             shots.push(("press_play", render_pointer(2.0, play, play, 8)));
             shots.push(("hover_play", render_pointer(2.0, play, None, 240)));
-            shots.push(("hover_card", render_pointer(2.0, Some(Target::Card(Dock::Clock)), None, 240)));
+            shots.push(("hover_card", render_pointer(2.0, Some(Target::Card(Glance::Clock)), None, 240)));
             shots.push(("press_player", render_pointer(2.0, Some(Target::Player), Some(Target::Player), 240)));
         }
         shots.push(("settings", render_settings(2.0, None)));

@@ -51,7 +51,7 @@ pub struct Media {
     pub can_seek: bool,
     /// The app id of the playing session, as Windows reports it.
     pub app: String,
-    /// Audio sources with their volumes (system first), read only while the volume dock is open.
+    /// Audio sources with their volumes (system first), read only while the volume glance is open.
     pub sources: Vec<Source>,
     /// Which of them is the music app, when it can be told.
     pub app_source: Option<usize>,
@@ -138,7 +138,7 @@ pub fn enabled(command: Command) -> bool {
     ENABLED.load(Ordering::Relaxed) >> bit & 1 == 1
 }
 
-/// Whether the worker should read the audio sources (only while the volume dock is open).
+/// Whether the worker should read the audio sources (only while the volume glance is open).
 static WATCH_AUDIO: AtomicBool = AtomicBool::new(false);
 
 pub fn watch_audio(on: bool) {

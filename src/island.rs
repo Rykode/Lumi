@@ -2,7 +2,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use crate::dashboard::{self, Card, DOCK_Y, Dock, Page};
+use crate::dashboard::{self, Card, GLANCE_Y, Glance, Page};
 use crate::spring::Spring;
 
 /// Fixed size of the window the island is drawn inside.
@@ -70,14 +70,14 @@ pub struct Island {
     pub h: Spring,
     pub hovered: bool,
     pub pinned: bool,
-    /// The dock that is open under the player. Only set while the island is open.
-    pub dock: Option<Dock>,
-    /// The dock that was open last, so its content can fade out while the body shrinks.
-    pub last_dock: Dock,
-    /// Whether the volume dock shows every audio source, and how many there are.
+    /// The glance that is open under the player. Only set while the island is open.
+    pub glance: Option<Glance>,
+    /// The glance that was open last, so its content can fade out while the body shrinks.
+    pub last_glance: Glance,
+    /// Whether the volume glance shows every audio source, and how many there are.
     pub sources_open: bool,
     pub source_rows: usize,
-    /// The open page. Only the dashboard has docks.
+    /// The open page. Only the dashboard has glances.
     pub page: Page,
     /// The size the closed notch grows to while a live activity shows.
     pub live: Option<(f32, f32)>,
@@ -107,8 +107,8 @@ impl Island {
             h: Spring::new(h, 380.0, damping),
             hovered: false,
             pinned: false,
-            dock: None,
-            last_dock: Dock::Music,
+            glance: None,
+            last_glance: Glance::Music,
             sources_open: false,
             source_rows: 1,
             page: Page::Dashboard,
@@ -120,10 +120,10 @@ impl Island {
         }
     }
 
-    /// Where `dock` sits, taller when the audio sources are open under the volume row.
-    pub fn dock_card(&self, dock: Dock) -> Card {
-        let card = dock.card();
-        if dock == Dock::Music && self.sources_open {
+    /// Where `glance` sits, taller when the audio sources are open under the volume row.
+    pub fn glance_card(&self, glance: Glance) -> Card {
+        let card = glance.card();
+        if glance == Glance::Music && self.sources_open {
             Card { h: card.h + dashboard::sources_height(self.source_rows), ..card }
         } else {
             card
@@ -193,26 +193,26 @@ impl Island {
     }
 
     pub fn retarget(&mut self) {
-        // The dock and page close with the island, so the next hover opens the plain dashboard.
+        // The glance and page close with the island, so the next hover opens the plain dashboard.
         if !self.expanded() {
-            self.dock = None;
+            self.glance = None;
             self.page = Page::Dashboard;
         }
         if self.page != Page::Dashboard {
-            self.dock = None;
+            self.glance = None;
         }
-        // The volume dock belongs to the player.
-        if !self.player && self.dock == Some(Dock::Music) {
-            self.dock = None;
+        // The volume glance belongs to the player.
+        if !self.player && self.glance == Some(Glance::Music) {
+            self.glance = None;
         }
-        if self.dock != Some(Dock::Music) {
+        if self.glance != Some(Glance::Music) {
             self.sources_open = false;
         }
-        if let Some(dock) = self.dock {
-            self.last_dock = dock;
+        if let Some(glance) = self.glance {
+            self.last_glance = glance;
         }
-        let (w, h) = match (self.expanded(), self.dock) {
-            (true, Some(dock)) => (520.0, DOCK_Y + self.dock_card(dock).h + 12.0 - self.shift()),
+        let (w, h) = match (self.expanded(), self.glance) {
+            (true, Some(glance)) => (520.0, GLANCE_Y + self.glance_card(glance).h + 12.0 - self.shift()),
             (true, None) => (EXPANDED.0, EXPANDED.1 - self.shift() - self.trim()),
             _ => self.live.unwrap_or_else(|| {
                 self.closed_size()
@@ -342,13 +342,13 @@ mod tests {
     }
 
     #[test]
-    fn pages_close_their_docks_and_collapse_to_the_dashboard() {
+    fn pages_close_their_glances_and_collapse_to_the_dashboard() {
         let mut island = Island::new(Style::Notch);
         island.hovered = true;
-        island.dock = Some(Dock::Clock);
+        island.glance = Some(Glance::Clock);
         island.page = Page::Clipboard;
         island.retarget();
-        assert_eq!(island.dock, None);
+        assert_eq!(island.glance, None);
         let page_height = dashboard::CLIP_CARD.y + dashboard::CLIP_CARD.h + dashboard::EDGE;
         assert_eq!(island.h.target, page_height, "a page ends right under its card");
         island.hovered = false;
@@ -399,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_player_the_dashboard_is_shorter_and_drops_the_volume_dock() {
+    fn without_a_player_the_dashboard_is_shorter_and_drops_the_volume_glance() {
         let mut island = Island::new(Style::Notch);
         island.hovered = true;
         island.retarget();
@@ -407,12 +407,12 @@ mod tests {
         island.player = false;
         island.retarget();
         assert_eq!(island.h.target, full - dashboard::PLAYER_SHIFT);
-        island.dock = Some(Dock::Clock);
+        island.glance = Some(Glance::Clock);
         island.retarget();
-        assert_eq!(island.h.target, DOCK_Y + Dock::Clock.height() + 12.0 - dashboard::PLAYER_SHIFT);
-        island.dock = Some(Dock::Music);
+        assert_eq!(island.h.target, GLANCE_Y + Glance::Clock.height() + 12.0 - dashboard::PLAYER_SHIFT);
+        island.glance = Some(Glance::Music);
         island.retarget();
-        assert_eq!(island.dock, None);
+        assert_eq!(island.glance, None);
         // Other pages have their own height, whether or not there is a player.
         island.page = Page::Clipboard;
         island.retarget();
@@ -448,18 +448,18 @@ mod tests {
     fn stays_inside_canvas_while_animating() {
         for style in [Style::Notch, Style::Pill] {
             let mut island = Island::new(style);
-            for (open, dock, sources) in [
+            for (open, glance, sources) in [
                 (true, None, false),
-                (true, Some(Dock::Weather), false),
-                (true, Some(Dock::Music), false),
-                (true, Some(Dock::Music), true),
-                (true, Some(Dock::Clock), false),
+                (true, Some(Glance::Weather), false),
+                (true, Some(Glance::Music), false),
+                (true, Some(Glance::Music), true),
+                (true, Some(Glance::Clock), false),
                 (true, None, false),
-                (false, Some(Dock::System), false),
-                (true, Some(Dock::Music), true),
+                (false, Some(Glance::System), false),
+                (true, Some(Glance::Music), true),
             ] {
                 island.hovered = open;
-                island.dock = dock;
+                island.glance = glance;
                 island.sources_open = sources;
                 island.source_rows = 6;
                 island.retarget();

@@ -12,7 +12,7 @@ use windows::{
 
 use crate::clock::ms_until_next_minute;
 use crate::island::{CANVAS_H, CANVAS_W, Island, Style};
-use crate::dashboard::{self, Button, Dock, Floating, Hit, Shown, Target};
+use crate::dashboard::{self, Button, Glance, Floating, Hit, Shown, Target};
 use crate::media::{self, Command, WM_MEDIA};
 use crate::weather::{self, Report, WM_WEATHER};
 
@@ -293,14 +293,14 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
         let shift = i.shift();
         let height = i.rect().3 - i.rect().1 + shift;
         let past = |c: &dashboard::Card| height >= c.y + c.h + 8.0;
-        // The dock itself counts as soon as its first row is inside the body; its list only once it has grown.
-        let dock = i.dock.filter(|d| past(&d.card()));
-        let list = dock == Some(Dock::Music) && i.sources_open && past(&i.dock_card(Dock::Music));
+        // The glance itself counts as soon as its first row is inside the body; its list only once it has grown.
+        let glance = i.glance.filter(|d| past(&d.card()));
+        let list = glance == Some(Glance::Music) && i.sources_open && past(&i.glance_card(Glance::Music));
         let rows = if list { i.source_rows.min(dashboard::MAX_SOURCES).min(media::source_count()) } else { 0 };
         let shown = Shown {
             player: i.player && past(&dashboard::MEDIA),
             cards: past(&dashboard::CLOCK),
-            dock,
+            glance,
             sources: rows,
             floating: i.floating() > 0.6,
             page: i.page,
@@ -328,9 +328,9 @@ pub fn pointer_targets() -> (Option<Target>, Option<Target>) {
     (hover, PRESSED.get())
 }
 
-/// Opens `dock`, or closes it if it is already the open one.
-fn toggle_dock(dock: Dock) {
-    with_island(|i| i.dock = if i.dock == Some(dock) { None } else { Some(dock) });
+/// Opens `glance`, or closes it if it is already the open one.
+fn toggle_glance(glance: Glance) {
+    with_island(|i| i.glance = if i.glance == Some(glance) { None } else { Some(glance) });
 }
 
 fn command_for(button: Button) -> Command {
@@ -565,21 +565,21 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             media::poll();
                         }
                         Some(Hit::Player) => {
-                            toggle_dock(Dock::Music);
+                            toggle_glance(Glance::Music);
                             // The volume may have changed since the last read.
                             media::poll();
                         }
-                        Some(Hit::Card(Dock::Weather)) => {
+                        Some(Hit::Card(Glance::Weather)) => {
                             // Without a forecast there is nothing to show, so the card asks for a city.
                             let ready = matches!(weather::current(), Report::Ready(_));
                             let on_city = dashboard::CITY_LINE.contains(point(x), y as f32 / SCALE.get());
                             if ready && !on_city {
-                                toggle_dock(Dock::Weather);
+                                toggle_glance(Glance::Weather);
                             } else {
                                 crate::settings::open_city();
                             }
                         }
-                        Some(Hit::Card(dock)) => toggle_dock(dock),
+                        Some(Hit::Card(glance)) => toggle_glance(glance),
                         Some(Hit::Floating(Floating::Page(page))) => {
                             end_typing(hwnd);
                             with_island(|i| i.page = page);

@@ -373,10 +373,10 @@ fn main() -> Result<()> {
             // The wave moves only while it is on screen and music is playing.
             let playing = media.active && media.playing;
             motion.set_music(playing && settings::get().music);
-            // The audio sources are read only while the volume dock is open.
+            // The audio sources are read only while the volume glance is open.
             media::watch_audio(with_island(|i| {
                 i.source_rows = media.sources.len().clamp(1, dashboard::MAX_SOURCES);
-                i.dock == Some(dashboard::Dock::Music)
+                i.glance == Some(dashboard::Glance::Music)
             }));
             if stats_on {
                 motion.set_playing(playing);
@@ -395,8 +395,8 @@ fn main() -> Result<()> {
             }
             if STATS_TICK.replace(false) && stats_on {
                 stats = sampler.sample();
-                // The volume can change from the keyboard while the dock is open.
-                if with_island(|i| i.dock == Some(dashboard::Dock::Music)) {
+                // The volume can change from the keyboard while the glance is open.
+                if with_island(|i| i.glance == Some(dashboard::Glance::Music)) {
                     media::poll();
                 }
                 redraw = true;

@@ -34,6 +34,18 @@ pub struct Weather {
     /// Today's sunrise and sunset, in minutes after the city's midnight (none in polar day or night).
     pub sunrise: Option<u32>,
     pub sunset: Option<u32>,
+    /// What it feels like, in Celsius.
+    pub feels: i32,
+    /// Relative humidity, percent.
+    pub humidity: Option<u32>,
+    /// Wind speed in km/h and the direction it blows from, in degrees.
+    pub wind_kmh: Option<u32>,
+    pub wind_from: Option<u32>,
+    /// Sea level pressure, hPa.
+    pub pressure: Option<u32>,
+    /// Today's highest UV index and chance of rain, percent.
+    pub uv: Option<f32>,
+    pub rain_chance: Option<u32>,
     pub fetched: Instant,
 }
 
@@ -264,7 +276,7 @@ fn fetch_city(query: &str, place: &mut Option<Place>) -> std::result::Result<Wea
     }
     let p = place.as_ref().ok_or(FetchError::NotFound)?;
     let path = format!(
-        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&hourly=temperature_2m,weather_code,is_day&forecast_days=2&timezone=auto&temperature_unit=celsius",
+        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,pressure_msl&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&hourly=temperature_2m,weather_code,is_day&forecast_days=2&timezone=auto&temperature_unit=celsius",
         p.lat, p.lon
     );
     let body = get("api.open-meteo.com", &path)?;
@@ -294,6 +306,13 @@ fn parse_current(body: &str, city: &str) -> Option<Weather> {
         now_index,
         minute,
         hour: reported.get(11..13).and_then(|h| h.parse().ok()).unwrap_or(0),
+        feels: number_after(current, "apparent_temperature").map_or(temp, |v| v.round() as i32),
+        humidity: number_after(current, "relative_humidity_2m").map(|v| v.round().max(0.0) as u32),
+        wind_kmh: number_after(current, "wind_speed_10m").map(|v| v.round().max(0.0) as u32),
+        wind_from: number_after(current, "wind_direction_10m").map(|v| v.round().rem_euclid(360.0) as u32),
+        pressure: number_after(current, "pressure_msl").map(|v| v.round().max(0.0) as u32),
+        uv: daily.and_then(|d| first_of_array(d, "uv_index_max")).map(|v| v as f32),
+        rain_chance: daily.and_then(|d| first_of_array(d, "precipitation_probability_max")).map(|v| v.round().clamp(0.0, 100.0) as u32),
         sunrise: daily.and_then(|d| clock_in_array(d, "sunrise")),
         sunset: daily.and_then(|d| clock_in_array(d, "sunset")),
         fetched: Instant::now(),
@@ -305,6 +324,23 @@ fn clock_in_array(json: &str, key: &str) -> Option<u32> {
     let first = array_after(json, key)?.split(',').next()?.trim().trim_matches('"');
     let (h, m) = (first.get(11..13)?.parse::<u32>().ok()?, first.get(14..16)?.parse::<u32>().ok()?);
     (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// The compass point (N, NE, ...) the wind blows from.
+pub fn compass(degrees: u32) -> &'static str {
+    const POINTS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    POINTS[((degrees % 360 + 22) / 45 % 8) as usize]
+}
+
+/// The UV index in words.
+pub fn uv_label(uv: f32) -> &'static str {
+    match uv {
+        v if v < 3.0 => "Low",
+        v if v < 6.0 => "Moderate",
+        v if v < 8.0 => "High",
+        v if v < 11.0 => "Very high",
+        _ => "Extreme",
+    }
 }
 
 /// How high the sun is at `minute` of the day, as a wave: 0 at sunrise and sunset, 1 at solar noon,
@@ -615,5 +651,21 @@ mod tests {
         assert_eq!(clock_in_array(daily, "sunset"), Some(15 * 60 + 53));
         assert_eq!(clock_in_array(daily, "moonrise"), None);
         assert_eq!(clock_in_array(r#""sunrise":[null]"#, "sunrise"), None);
+    }
+
+    #[test]
+    fn the_details_are_read_and_missing_ones_stay_empty() {
+        let body = r#"{"current":{"time":"2026-12-08T15:00","temperature_2m":9.4,"weather_code":3,"is_day":1,"apparent_temperature":7.6,"relative_humidity_2m":81,"wind_speed_10m":14.4,"wind_direction_10m":315,"pressure_msl":1016.3},"daily":{"time":["2026-12-08"],"temperature_2m_max":[10.6],"temperature_2m_min":[5.8],"uv_index_max":[1.9],"precipitation_probability_max":[40]}}"#;
+        let w = parse_current(body, "x").unwrap();
+        assert_eq!((w.feels, w.humidity, w.wind_kmh, w.wind_from, w.pressure), (8, Some(81), Some(14), Some(315), Some(1016)));
+        assert_eq!((w.uv, w.rain_chance), (Some(1.9), Some(40)));
+        let bare = parse_current(r#"{"current":{"temperature_2m":4.0,"weather_code":1,"is_day":1}}"#, "x").unwrap();
+        assert_eq!((bare.feels, bare.humidity, bare.wind_kmh, bare.uv, bare.rain_chance), (4, None, None, None, None));
+    }
+
+    #[test]
+    fn compass_points_and_uv_words() {
+        assert_eq!([compass(0), compass(22), compass(23), compass(90), compass(180), compass(315), compass(350), compass(359)], ["N", "N", "NE", "E", "S", "NW", "N", "N"]);
+        assert_eq!([uv_label(0.0), uv_label(2.9), uv_label(3.0), uv_label(7.9), uv_label(10.0), uv_label(12.0)], ["Low", "Low", "Moderate", "High", "Very high", "Extreme"]);
     }
 }

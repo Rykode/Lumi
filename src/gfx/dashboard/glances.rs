@@ -1,28 +1,28 @@
 use super::*;
-use crate::dashboard::Dock;
+use crate::dashboard::Glance;
 
 impl Gfx {
-    /// The dock under the player: what is open, or what was open while it fades out.
-    /// `a` is how visible the dock's first row is; `full` is the same for the whole card, which
-    /// differs only when the volume dock's list is opening or closing.
-    pub(super) fn dock_panel(&self, scene: &Scene, o: Origin, a: f32, full: f32, pose: Pose) {
-        match scene.island.dock.unwrap_or(scene.island.last_dock) {
-            Dock::Music => self.volume_dock(scene, o, a, full, pose),
-            Dock::Clock => self.clock_dock(scene, o, a, pose),
-            Dock::Weather => self.weather_dock(scene, o, a, pose),
-            Dock::System => self.system_dock(scene, o, a, pose),
+    /// The glance under the player: what is open, or what was open while it fades out.
+    /// `a` is how visible the glance's first row is; `full` is the same for the whole card, which
+    /// differs only when the volume glance's list is opening or closing.
+    pub(super) fn glance_panel(&self, scene: &Scene, o: Origin, a: f32, full: f32, pose: Pose) {
+        match scene.island.glance.unwrap_or(scene.island.last_glance) {
+            Glance::Music => self.volume_glance(scene, o, a, full, pose),
+            Glance::Clock => self.clock_glance(scene, o, a, pose),
+            Glance::Weather => self.weather_glance(scene, o, a, pose),
+            Glance::System => self.system_glance(scene, o, a, pose),
         }
     }
 
     /// The music app's volume with an arrow that opens every audio source's volume under it.
-    fn volume_dock(&self, scene: &Scene, o: Origin, a: f32, full: f32, pose: Pose) {
+    fn volume_glance(&self, scene: &Scene, o: Origin, a: f32, full: f32, pose: Pose) {
         if a <= 0.0 {
             return;
         }
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
-        let c = scene.island.dock_card(Dock::Music);
+        let c = scene.island.glance_card(Glance::Music);
         // The first row's own background, then the taller one (which fades in as the body grows).
-        self.begin_card(&Dock::Music.card(), o, a, pose);
+        self.begin_card(&Glance::Music.card(), o, a, pose);
         let m = self.begin_card(&c, o, full.min(a), pose);
         let (white, accent) = (look.hour, look.accent);
         let s = o.scale;
@@ -96,11 +96,11 @@ impl Gfx {
 
     /// The time here and in UTC, the date, and the sun's path across the day as a wave with the
     /// sunrise and sunset marked.
-    fn clock_dock(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
+    fn clock_glance(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
         if a <= 0.0 {
             return;
         }
-        let c = Dock::Clock.card();
+        let c = Glance::Clock.card();
         self.begin_card(&c, o, a, pose);
         let (clock, look, fonts) = (scene.clock, &self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
@@ -163,11 +163,11 @@ impl Gfx {
     }
 
     /// The current hour and the next seven.
-    fn weather_dock(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
+    fn weather_glance(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
         if a <= 0.0 {
             return;
         }
-        let c = Dock::Weather.card();
+        let c = Glance::Weather.card();
         self.begin_card(&c, o, a, pose);
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
@@ -192,15 +192,43 @@ impl Gfx {
             self.draw_icon(weather::kind(hour.code), hour.is_day, o.at(x, c.y + 43.0), 26.0 * s, a);
             self.text_at(&utf16(&format!("{}\u{b0}", crate::settings::temp(hour.temp))), &fonts.side_num, white, a, o.at(x, c.y + 74.0), Align::Center);
         }
+
+        // The details of the moment, six to a grid.
+        let none = || "\u{2013}".to_string();
+        let wind = match (w.wind_kmh, w.wind_from) {
+            (Some(kmh), Some(from)) => {
+                let (speed, unit) = crate::settings::wind(kmh);
+                format!("{speed} {unit} {}", weather::compass(from))
+            }
+            _ => none(),
+        };
+        let stats = [
+            ("Feels like", format!("{}\u{b0}", crate::settings::temp(w.feels))),
+            ("Humidity", w.humidity.map_or_else(none, |h| format!("{h}%"))),
+            ("Wind", wind),
+            ("Chance of rain", w.rain_chance.map_or_else(none, |r| format!("{r}%"))),
+            ("UV index", w.uv.map_or_else(none, |u| format!("{} {}", u.round() as u32, weather::uv_label(u)))),
+            ("Pressure", w.pressure.map_or_else(none, |p| format!("{p} hPa"))),
+        ];
+        let divider = o.at(c.x + 16.0, c.y + 92.0);
+        self.fill_round(divider, ((c.w - 32.0) * s, 1.0 * s), 0.5 * s, look.track, a * 0.8);
+        let column = (c.w - 32.0) / 3.0;
+        for (i, (name, value)) in stats.iter().enumerate() {
+            let (col, row) = ((i % 3) as f32, (i / 3) as f32);
+            let x = c.x + 16.0 + column * col;
+            let top = c.y + 108.0 + 40.0 * row;
+            self.text_at(&utf16(name), &fonts.label, muted, a, o.at(x, top), Align::Left);
+            self.text_at(&utf16(value), &fonts.date, white, a, o.at(x, top + 21.0), Align::Left);
+        }
         self.clear_pose();
     }
 
     /// Network speed on the left, the fixed drives on the right.
-    fn system_dock(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
+    fn system_glance(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
         if a <= 0.0 {
             return;
         }
-        let c = Dock::System.card();
+        let c = Glance::System.card();
         self.begin_card(&c, o, a, pose);
         let (look, fonts, stats) = (&self.look, &self.fonts, scene.stats);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);

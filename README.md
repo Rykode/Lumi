@@ -40,7 +40,7 @@ Set your city from the settings window, or put it on the first line of `%APPDATA
 - Note: a row on the Home page under the player. Click it and type, Enter or clicking away saves, Esc keeps the old text. It is one line, kept in `%APPDATA%\Lumi
 ote.txt` (the first line of an older `quicknotes.txt` seeds it), so it survives restarts of the app and the PC. Pinned clipboard text is kept the same way in `%APPDATA%\Lumi\pins.txt`. While you type the island takes the keyboard, and gives it back when you press Esc or click away
 - Files page: drag files or folders onto the notch and they are parked (just their paths, in `%APPDATA%\Lumi\shelf.txt`); drag a row out to drop it in another app, which takes it off the shelf, or click a row to open it. With six tabs only the one you are on shows its name
-- Click the clock, weather or system card: a dock opens under the music player (the clock: local time, UTC, the date and a sun wave with sunrise and sunset for your weather city; the weather: the next hours; the system: network and drives). Click again to close it. On the weather card, click the city name to change the city (it opens the settings window with the city ready to type)
+- Widgets are the tiles on the Home page: clock, weather, system, music player and the note. Click the clock, weather or system widget and a glance opens under the music player (clock: local time, UTC, the date and a sun wave with sunrise and sunset for your weather city; weather: the next eight hours plus feels like, humidity, wind, chance of rain, UV index and pressure; system: network and drives). Click again to close it. On the weather widget, click the city name to change the city (it opens the settings window with the city ready to type)
 
 ## Source
 

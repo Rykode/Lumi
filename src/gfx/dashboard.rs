@@ -4,7 +4,7 @@ mod calendar_ui;
 mod files_ui;
 mod notes_ui;
 mod clipboard;
-mod docks;
+mod glances;
 pub mod settings_ui;
 
 use crate::dashboard::{self as layout, Card};
@@ -73,17 +73,17 @@ impl Gfx {
         let bubble = |t: layout::Target| scene.motion.bubbles.scale(t);
 
         let motion = scene.motion;
-        self.clock_card(scene, o, dash(&layout::CLOCK), pop(motion.open_time.value, bubble(layout::Target::Card(layout::Dock::Clock))));
+        self.clock_card(scene, o, dash(&layout::CLOCK), pop(motion.open_time.value, bubble(layout::Target::Card(layout::Glance::Clock))));
         // The weather and system cards trail the clock.
-        self.weather_card(scene, o, dash(&layout::WEATHER), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::Weather))));
-        self.system_card(scene, o, dash(&layout::SYSTEM), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::System))));
+        self.weather_card(scene, o, dash(&layout::WEATHER), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Glance::Weather))));
+        self.system_card(scene, o, dash(&layout::SYSTEM), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Glance::System))));
         self.media_panel(scene, o, if scene.island.player { dash(&layout::MEDIA) } else { 0.0 }, pop(motion.open_date.value, bubble(layout::Target::Player)));
-        let docks = Origin { top: o.top - shift, ..o };
-        self.notes_widget(scene, docks, dash(&layout::NOTES), pop(motion.open_date.value, bubble(layout::Target::NoteCard)));
-        let dock = scene.island.dock.unwrap_or(scene.island.last_dock);
+        let glances = Origin { top: o.top - shift, ..o };
+        self.notes_widget(scene, glances, dash(&layout::NOTES), pop(motion.open_date.value, bubble(layout::Target::NoteCard)));
+        let glance = scene.island.glance.unwrap_or(scene.island.last_glance);
         // The first row shows as soon as it is inside the body; the list under it as the body grows.
-        let (first, full) = (dash(&dock.card()), dash(&scene.island.dock_card(dock)));
-        self.dock_panel(scene, docks, first, full, pop(motion.open_date.value, 1.0));
+        let (first, full) = (dash(&glance.card()), dash(&scene.island.glance_card(glance)));
+        self.glance_panel(scene, glances, first, full, pop(motion.open_date.value, 1.0));
         let incoming = Origin { mid: mid + (1.0 - page) * layout::SLIDE, ..home };
         self.clipboard_page(scene, incoming, if near(1.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
         let agents = Origin { mid: mid + (2.0 - page) * layout::SLIDE, ..home };
@@ -243,7 +243,7 @@ impl Gfx {
             return;
         }
         let c = layout::CLOCK;
-        let lit = scene.island.dock == Some(layout::Dock::Clock);
+        let lit = scene.island.glance == Some(layout::Glance::Clock);
         let m = self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
         let (clock, look, fonts) = (scene.clock, &self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
@@ -284,7 +284,7 @@ impl Gfx {
             return;
         }
         let c = layout::WEATHER;
-        let lit = scene.island.dock == Some(layout::Dock::Weather);
+        let lit = scene.island.glance == Some(layout::Glance::Weather);
         self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, muted) = (look.hour, look.suffix);
@@ -321,7 +321,7 @@ impl Gfx {
             return;
         }
         let c = layout::SYSTEM;
-        let lit = scene.island.dock == Some(layout::Dock::System);
+        let lit = scene.island.glance == Some(layout::Glance::System);
         self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
         let (look, fonts, stats) = (&self.look, &self.fonts, scene.stats);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
