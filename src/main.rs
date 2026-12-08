@@ -45,7 +45,7 @@ use windows::{
     core::*,
 };
 
-use gfx::{Gfx, Scene};
+use gfx::{Gfx, Look, Scene};
 use clock::Clock;
 use island::Style;
 use motion::Motion;
@@ -70,7 +70,7 @@ fn main() -> Result<()> {
     let (w, h, mut scale) = window::layout(hwnd, top_margin())?;
     window::set_scale(scale);
     let mut gfx = Gfx::new(Some(hwnd), w, h, scale)?;
-    gfx.set_look(theme::look(settings::get().theme));
+    gfx.set_look(Look { corner: settings::get().appearance().corner, ..theme::look(settings::get().theme) });
     window::arm_clock_timer(hwnd);
     let mut clock = Clock::now();
     let mut motion = Motion::new();
@@ -154,7 +154,7 @@ fn main() -> Result<()> {
                 if with_island(|i| i.top_margin()) != margin || with_island(|i| i.style) != now.style {
                     RELAYOUT.set(true);
                 }
-                gfx.set_look(theme::look(now.theme));
+                gfx.set_look(Look { corner: now.appearance().corner, ..theme::look(now.theme) });
                 // Turning the history off also forgets what it held.
                 if !settings::get().clipboard && clipboard::count() > 0 {
                     clipboard::clear();

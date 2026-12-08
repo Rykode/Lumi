@@ -517,7 +517,8 @@ impl Gfx {
             }
             // Only the notch is wide enough; the pill keeps just the time.
             if let (true, true, Style::Notch, Report::Ready(w)) = (self.look.flanks && crate::settings::get().flanks, music < 0.99, island.style, report) {
-                let (base, offset) = (idle_base - 0.3, 58.0);
+                // The date and weather keep their place relative to the notch's width.
+                let (base, offset) = (idle_base - 0.3, (58.0 + (island.collapsed_size().0 - 180.0) * 0.5).max(52.0));
                 let dim = idle_alpha * 0.9 * (1.0 - music);
                 let day_w = wide(&clock.day, &self.fonts.side_text);
                 let a = dim.min(fade_side(-offset, day_w));
@@ -645,6 +646,8 @@ pub struct Look {
     pub card: (f32, f32, f32),
     pub card_active: (f32, f32, f32),
     pub track: (f32, f32, f32),
+    /// Multiplies the corner radii of the cards and rows in the open notch, like the notch's own.
+    pub corner: f32,
 }
 
 impl Default for Look {
@@ -663,6 +666,7 @@ impl Default for Look {
             card: (0.075, 0.085, 0.105),
             card_active: (0.105, 0.13, 0.18),
             track: (0.16, 0.18, 0.23),
+            corner: 1.0,
         }
     }
 }
@@ -1015,6 +1019,21 @@ mod preview {
         shoot(scale, &scene)
     }
 
+    /// The notch with a chosen look: closed or open, at `scale`.
+    pub fn render_look(open: bool, scale: f32, appearance: crate::island::Appearance) -> (u32, u32, Vec<u8>) {
+        let mut island = Island::with_look(Style::Notch, appearance);
+        island.hovered = open;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let (clock, motion) = (Clock::fixed("12:44"), settled(open, "12:44"));
+        let (w, h) = size(scale);
+        let mut gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.set_look(Look { corner: appearance.corner, ..Look::default() });
+        gfx.render(&Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, time: 0.3 }, scale).expect("render");
+        (w, h, gfx.snapshot(w, h).expect("snapshot"))
+    }
+
     /// The pages part-way through sliding: `t` is 0 for the dashboard, 1 for the clipboard.
     pub fn render_slide(scale: f32, t: f32) -> (u32, u32, Vec<u8>) {
         let mut island = island(Style::Notch, true);
@@ -1247,6 +1266,11 @@ mod preview {
         shots.push(("agents", render_agents(2.0, false)));
         shots.push(("agents_loading", render_agents(2.0, true)));
         shots.push(("settings_agents", render_settings_tab(2.0, None, crate::settings::ui::Tab::Agents, 0)));
+        {
+            let look = crate::island::Appearance { notch: (250.0, 34.0), corner: 0.3, ..Default::default() };
+            shots.push(("look_closed", render_look(false, 3.0, look)));
+            shots.push(("look_open", render_look(true, 2.0, look)));
+        }
         shots.push(("slide_40", render_slide(2.0, 0.4)));
         shots.push(("slide_75", render_slide(2.0, 0.75)));
         shots.push(("clipboard", render_clipboard(2.0, 7, None)));

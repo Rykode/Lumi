@@ -96,7 +96,7 @@ impl Gfx {
         let size = (c.w * o.scale, c.h * o.scale);
         let m = pose_matrix((x + size.0 / 2.0, y + size.1 / 2.0), pose);
         self.set_matrix(m);
-        self.fill_round((x, y), size, 14.0 * o.scale, fill, alpha);
+        self.fill_round((x, y), size, 14.0 * o.scale * self.look.corner, fill, alpha);
         m
     }
 
@@ -170,7 +170,7 @@ impl Gfx {
         let left = c.x + 72.0;
 
         // Cover art, or a placeholder when nothing is playing or the app sends none.
-        self.draw_art(media.art.as_deref(), o.at(c.x + 10.0, c.y + 8.0), 50.0 * s, 8.0 * s, a);
+        self.draw_art(media.art.as_deref(), o.at(c.x + 10.0, c.y + 8.0), 50.0 * s, 8.0 * s * self.look.corner, a);
 
         let (title, artist) = match (media.active, media.title.as_str(), media.artist.as_str()) {
             (false, _, _) => ("Nothing playing", "Start music in any app"),

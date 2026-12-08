@@ -33,7 +33,7 @@ impl Gfx {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
         for (i, row) in rows.iter().take(4).enumerate() {
             let y = c.y + 40.0 + 42.0 * i as f32;
-            self.fill_round(o.at(c.x + 10.0, y), (472.0 * o.scale, 38.0 * o.scale), 10.0 * o.scale, look.card_active, a);
+            self.fill_round(o.at(c.x + 10.0, y), (472.0 * o.scale, 38.0 * o.scale), 10.0 * o.scale * look.corner, look.card_active, a);
 
             let u = &row.usage;
             let (dot, sub) = match &row.state {
