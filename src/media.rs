@@ -1,4 +1,5 @@
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -87,6 +88,23 @@ pub fn current() -> Media {
     LATEST.lock().ok().and_then(|m| m.clone()).unwrap_or_default()
 }
 
+/// Which buttons the playing app accepts: previous, play/pause, next.
+static ENABLED: AtomicU8 = AtomicU8::new(0);
+
+fn publish_controls(media: &Media) {
+    let bits = u8::from(media.active && media.can_previous) | u8::from(media.active && media.can_toggle) << 1 | u8::from(media.active && media.can_next) << 2;
+    ENABLED.store(bits, Ordering::Relaxed);
+}
+
+pub fn enabled(command: Command) -> bool {
+    let bit = match command {
+        Command::Previous => 0,
+        Command::PlayPause => 1,
+        Command::Next => 2,
+    };
+    ENABLED.load(Ordering::Relaxed) >> bit & 1 == 1
+}
+
 /// Sends a button press to the app that is playing.
 pub fn send(command: Command) {
     if let Some(tx) = TX.get() {
@@ -99,12 +117,12 @@ enum Msg {
     Command(Command),
 }
 
-/// The last track's title and artist, with the art decoded for it.
-type ArtCache = Option<((String, String), Option<Arc<Art>>)>;
+/// The picture decoded for the last track (title, artist, album). A missing picture is never
+/// remembered: many players send the cover a moment after the title.
+type ArtCache = Option<((String, String, String), Arc<Art>)>;
 
 struct Attached {
     session: GlobalSystemMediaTransportControlsSession,
-    app: String,
     tokens: [i64; 3],
 }
 
@@ -158,33 +176,42 @@ pub fn start(hwnd: HWND) {
         let mut attached: Option<Attached> = None;
         let mut art_cache: ArtCache = None;
         let mut art_id = 0u64;
+        let mut misses = 0u32;
         loop {
             let session = manager.GetCurrentSession().ok();
-            let app = session.as_ref().and_then(|s| s.SourceAppUserModelId().ok()).map(text);
-            if attached.as_ref().map(|a| &a.app) != app.as_ref() {
+            // The same app can hand over to another session (a second tab, a restart), so compare sessions.
+            if attached.as_ref().map(|a| &a.session) != session.as_ref() {
                 if let Some(old) = attached.take() {
                     old.detach();
                 }
-                attached = session.clone().zip(app).and_then(|(session, app)| attach(session, app, &tx));
+                attached = session.and_then(|session| attach(session, &tx));
             }
 
             let media = match &attached {
                 Some(a) => read(&a.session, &mut art_cache, &mut art_id).unwrap_or_default(),
                 None => Media::default(),
             };
+            // A cover that has not arrived yet is looked for again for a few seconds.
+            misses = if media.active && media.art.is_none() { misses + 1 } else { 0 };
+            publish_controls(&media);
             if let Ok(mut latest) = LATEST.lock() {
                 *latest = Some(media);
             }
             notify();
 
-            match rx.recv() {
+            let next = if misses > 0 && misses <= 6 {
+                rx.recv_timeout(Duration::from_millis(1500))
+            } else {
+                rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            };
+            match next {
                 Ok(Msg::Command(command)) => {
                     if let Some(a) = &attached {
                         let _ = run(&a.session, command);
                     }
                 }
-                Ok(Msg::Changed) => {}
-                Err(_) => break,
+                Ok(Msg::Changed) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
             // Players fire several events at once; handle them in one pass.
             std::thread::sleep(Duration::from_millis(40));
@@ -197,7 +224,7 @@ pub fn start(hwnd: HWND) {
     });
 }
 
-fn attach(session: GlobalSystemMediaTransportControlsSession, app: String, tx: &Sender<Msg>) -> Option<Attached> {
+fn attach(session: GlobalSystemMediaTransportControlsSession, tx: &Sender<Msg>) -> Option<Attached> {
     let ping = |tx: &Sender<Msg>| {
         let tx = tx.clone();
         move || {
@@ -225,7 +252,7 @@ fn attach(session: GlobalSystemMediaTransportControlsSession, app: String, tx: &
             }))
             .ok()?,
     ];
-    Some(Attached { session, app, tokens })
+    Some(Attached { session, tokens })
 }
 
 fn run(session: &GlobalSystemMediaTransportControlsSession, command: Command) -> Result<bool> {
@@ -238,6 +265,12 @@ fn run(session: &GlobalSystemMediaTransportControlsSession, command: Command) ->
 
 /// 100 ns ticks between 1601 and 1970, which is where Windows media timestamps start.
 const EPOCH_GAP_TICKS: i64 = 116_444_736_000_000_000;
+
+/// How far to move a reported position on. A gap longer than the track means the player's
+/// timestamp is wrong (or zero), so it is ignored.
+fn catch_up_ms(gap_ms: u64, duration_ms: u64) -> u64 {
+    if duration_ms > 0 && gap_ms <= duration_ms + 5_000 { gap_ms } else { 0 }
+}
 
 fn read(
     session: &GlobalSystemMediaTransportControlsSession,
@@ -265,18 +298,18 @@ fn read(
         // The position was true when the player last reported it; catch up to now.
         if let (true, Ok(updated)) = (playing, timeline.LastUpdatedTime()) {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| (d.as_nanos() / 100) as i64);
-            position_ms += ms(now + EPOCH_GAP_TICKS - updated.universal_time).min(6 * 3_600_000);
+            position_ms += catch_up_ms(ms(now + EPOCH_GAP_TICKS - updated.universal_time), duration_ms);
         }
     }
 
-    let key = (title.clone(), artist.clone());
+    let key = (title.clone(), artist.clone(), props.AlbumTitle().map(text).unwrap_or_default());
     let art = match art_cache {
-        Some((k, art)) if *k == key => art.clone(),
+        Some((k, art)) if *k == key => Some(art.clone()),
         _ => {
             *art_id += 1;
-            let art = props.Thumbnail().ok().and_then(|t| decode_art(&t, *art_id)).map(Arc::new);
-            *art_cache = Some((key, art.clone()));
-            art
+            let found = props.Thumbnail().ok().and_then(|t| decode_art(&t, *art_id)).map(Arc::new);
+            *art_cache = found.clone().map(|art| (key, art));
+            found
         }
     };
 
@@ -355,6 +388,15 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_timestamp_is_not_caught_up_to() {
+        assert_eq!(catch_up_ms(4_000, 200_000), 4_000);
+        assert_eq!(catch_up_ms(150_000, 200_000), 150_000);
+        // A zero timestamp makes the gap decades long; a live stream has no length to check against.
+        assert_eq!(catch_up_ms(1_700_000_000_000, 200_000), 0);
+        assert_eq!(catch_up_ms(4_000, 0), 0);
+    }
+
+    #[test]
     fn progress_stops_at_the_end_and_needs_a_length() {
         let mut m = Media { duration_ms: 200_000, position_ms: 50_000, ..Default::default() };
         assert_eq!(m.progress(), Some(0.25));
@@ -402,6 +444,42 @@ mod tests {
     fn garbage_is_not_art() {
         unsafe { RoInitialize(RO_INIT_MULTITHREADED).ok() };
         assert!(decode_square(&[1, 2, 3, 4], 1).is_none());
+    }
+
+    /// Step-by-step look at the thumbnail of the current session: `cargo test art_diagnosis -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn art_diagnosis() {
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED).ok() };
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().unwrap().join().unwrap();
+        let Ok(session) = manager.GetCurrentSession() else {
+            println!("no media session right now");
+            return;
+        };
+        println!("app: {:?}", session.SourceAppUserModelId().map(text));
+        let props = session.TryGetMediaPropertiesAsync().unwrap().join().unwrap();
+        println!("title: {:?} artist: {:?}", props.Title().map(text), props.Artist().map(text));
+        let thumb = props.Thumbnail();
+        println!("thumbnail: {:?}", thumb.as_ref().map(|_| "present").map_err(|e| e.message()));
+        let Ok(reference) = thumb else { return };
+        let stream = reference.OpenReadAsync().and_then(|o| o.join());
+        println!("open: {:?}", stream.as_ref().map(|_| "ok").map_err(|e| e.message()));
+        let Ok(stream) = stream else { return };
+        println!("size: {:?} content type: {:?}", stream.Size(), stream.ContentType().map(text));
+        let art = decode_art(&reference, 1);
+        println!("decoded: {:?}", art.as_ref().map(|a| (a.size, a.bgra.len(), a.bgra.iter().any(|&b| b != 0))));
+    }
+
+    /// Runs the real worker thread for a few seconds: `cargo test live_flow -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_flow() {
+        start(HWND::default());
+        for second in 0..6 {
+            std::thread::sleep(Duration::from_millis(1000));
+            let m = current();
+            println!("t={second}s active={} title={:?} playing={} art={:?}", m.active, m.title, m.playing, m.art.as_ref().map(|a| (a.id, a.size)));
+        }
     }
 
     /// Reads whatever this PC is playing: `cargo test live_media -- --ignored --nocapture`.

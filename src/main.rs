@@ -85,7 +85,8 @@ fn main() -> Result<()> {
 
             if MEDIA_TICK.replace(false) {
                 media = media::current();
-                redraw = true;
+                // The collapsed notch shows no media, so only an open one needs the redraw.
+                redraw |= stats_on;
             }
 
             if WEATHER_TICK.replace(false) {

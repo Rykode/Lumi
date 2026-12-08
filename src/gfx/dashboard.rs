@@ -106,13 +106,15 @@ impl Gfx {
         };
         let title = self.cached_fit(1, title, &fonts.track, 220.0, s);
         self.text_at(&title, &fonts.track, white, a, o.at(left, c.y + 24.0), Align::Left);
-        let artist = self.cached_fit(2, artist, &fonts.label, 140.0, s);
-        self.text_at(&artist, &fonts.label, accent, a, o.at(left, c.y + 41.0), Align::Left);
-
+        // The times take the right end of the artist's line; the artist gets what is left.
+        let mut artist_room = 220.0;
         if media.active && media.duration_ms > 0 {
-            let times = format!("{} / {}", crate::media::clock_text(media.position_now()), crate::media::clock_text(media.duration_ms));
-            self.text_at(&utf16(&times), &fonts.side_num, muted, a, o.at(left + 220.0, c.y + 41.0), Align::Right);
+            let times = utf16(&format!("{} / {}", crate::media::clock_text(media.position_now()), crate::media::clock_text(media.duration_ms)));
+            artist_room -= self.measure(&times, &fonts.side_num) / s + 10.0;
+            self.text_at(&times, &fonts.side_num, muted, a, o.at(left + 220.0, c.y + 41.0), Align::Right);
         }
+        let artist = self.cached_fit(2, artist, &fonts.label, artist_room.max(40.0), s);
+        self.text_at(&artist, &fonts.label, accent, a, o.at(left, c.y + 41.0), Align::Left);
         let bar = (220.0 * s, 4.0 * s);
         let origin = o.at(left, c.y + 49.0);
         self.fill_round(origin, bar, bar.1 / 2.0, TRACK, a);

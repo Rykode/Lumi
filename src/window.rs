@@ -67,8 +67,18 @@ fn over_weather(x: i32, y: i32) -> bool {
     on_card(x, y, &dashboard::WEATHER).is_some_and(|(dx, dy)| dashboard::WEATHER.contains(dx, dy))
 }
 
+fn command_of(control: Control) -> Command {
+    match control {
+        Control::Previous => Command::Previous,
+        Control::PlayPause => Command::PlayPause,
+        Control::Next => Command::Next,
+    }
+}
+
+/// The button under a window pixel, if the playing app accepts it.
 fn control_at(x: i32, y: i32) -> Option<Control> {
-    on_card(x, y, &dashboard::MEDIA).and_then(|(dx, dy)| Control::at(dx, dy))
+    let control = on_card(x, y, &dashboard::MEDIA).and_then(|(dx, dy)| Control::at(dx, dy))?;
+    media::enabled(command_of(control)).then_some(control)
 }
 
 /// A one-second timer for the dashboard's live numbers, running only while the notch is open.
@@ -182,11 +192,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_LBUTTONUP => {
                 let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
                 if let Some(control) = control_at(x, y) {
-                    media::send(match control {
-                        Control::Previous => Command::Previous,
-                        Control::PlayPause => Command::PlayPause,
-                        Control::Next => Command::Next,
-                    });
+                    media::send(command_of(control));
                 } else if over_weather(x, y) {
                     crate::city_dialog::open();
                 } else {

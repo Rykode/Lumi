@@ -17,7 +17,8 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 
 ## Controls
 
-- Hover: expand into the dashboard (clock and week, weather, CPU and memory)
+- Hover: expand into the dashboard (clock and week, weather, CPU and memory, music)
+- Music buttons: previous, play/pause, next for whatever app is playing (any app that shows in Windows' media controls)
 - Left click: pin open or closed; on the weather card, set your city
 - Right click: quit
 
@@ -30,6 +31,7 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 - `clock.rs`: formatted time and date, week number, minute timer maths
 - `dashboard.rs`: where the three cards sit, greeting, uptime text
 - `system.rs`: CPU, memory and uptime readings
+- `media.rs`: what's playing (Windows media session), cover art, button presses
 - `motion.rs`: the bouncy clock animation
 - `weather.rs`: Open-Meteo weather on a background thread (WinHTTP)
 - `gfx/icons.rs`: the weather icons
@@ -41,5 +43,5 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 - Doesn't draw over exclusive-fullscreen apps
 - Doesn't re-assert topmost when another topmost window covers it
 - No recovery after a GPU reset
-- Only the dashboard's three cards: clock, weather, system
+- Only the dashboard's cards: clock, weather, system, music
 - Style is only picked with `--pill`; no settings yet

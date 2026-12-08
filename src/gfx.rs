@@ -28,8 +28,8 @@ use crate::system::Stats;
 
 const TRANSPARENT: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
-/// A string, the scale it was cut for, and the cut text.
-type Fitted = (String, u32, Vec<u16>);
+/// A string, the scale and width it was cut for, and the cut text.
+type Fitted = (String, (u32, u32), Vec<u16>);
 
 pub struct Gfx {
     swap: IDXGISwapChain1,
@@ -329,7 +329,7 @@ impl Gfx {
 
     /// `fit_text`, remembered per `slot` so an unchanged string is not re-measured every frame.
     fn cached_fit(&self, slot: usize, text: &str, font: &Font, max: f32, scale: f32) -> Vec<u16> {
-        let key = scale.to_bits();
+        let key = (scale.to_bits(), max.to_bits());
         if let Some((cached, k, line)) = &self.fit_cache.borrow()[slot]
             && cached == text
             && *k == key
@@ -757,6 +757,21 @@ mod preview {
             motion.step(1.0 / 120.0);
         }
         shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion })
+    }
+
+    /// Draws whatever this PC is playing, with its real cover: `LUMI_PREVIEW_DIR=<dir> cargo test live_music -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_music() {
+        let Some(dir) = std::env::var_os("LUMI_PREVIEW_DIR") else {
+            return;
+        };
+        crate::media::start(HWND::default());
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        let live = crate::media::current();
+        println!("active={} title={:?} art={:?}", live.active, live.title, live.art.as_ref().map(|a| a.size));
+        let (w, h, pixels) = render_with(Style::Notch, true, 2.0, "12:44", &weather(), &live);
+        std::fs::write(std::path::PathBuf::from(dir).join(format!("live_{w}x{h}.bgra")), pixels).unwrap();
     }
 
     /// `LUMI_PREVIEW_DIR=<dir> cargo test preview -- --ignored` writes raw BGRA files to look at.
