@@ -43,11 +43,15 @@ fn u32_at(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?))
 }
 
-/// A quick fingerprint of the pixels' bytes (FNV-1a over a spread of them).
+/// A fingerprint of every byte (FNV-1a, eight bytes at a time), so pictures that differ anywhere get different keys.
 fn fingerprint(bytes: &[u8]) -> u64 {
-    let step = (bytes.len() / 4096).max(1);
     let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ bytes.len() as u64;
-    for &b in bytes.iter().step_by(step) {
+    let (words, rest) = bytes.as_chunks::<8>();
+    for w in words {
+        h = (h ^ u64::from_le_bytes(*w)).wrapping_mul(0x0000_0100_0000_01b3);
+        h ^= h >> 29;
+    }
+    for &b in rest {
         h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
@@ -159,6 +163,16 @@ mod tests {
         let a2 = from_dib(&test_dib(8, 8, 32, false, |x, _| [x as u8, 0, 0])).unwrap();
         assert_ne!(a.key, b.key);
         assert_eq!(a.key, a2.key);
+    }
+
+    #[test]
+    fn a_change_anywhere_changes_the_key() {
+        let base = test_dib(64, 64, 32, false, |_, _| [9, 9, 9]);
+        let a = from_dib(&base).unwrap();
+        let mut moved = base.clone();
+        let last = moved.len() - 5;
+        moved[last] ^= 1;
+        assert_ne!(a.key, from_dib(&moved).unwrap().key);
     }
 
     #[test]

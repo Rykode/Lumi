@@ -170,7 +170,7 @@ fn main() -> Result<()> {
                 gfx.set_look(Look { corner: now.appearance().corner, ..theme::look(now.theme) });
                 // Turning the history off also forgets what it held.
                 if !settings::get().clipboard && clipboard::count() > 0 {
-                    clipboard::clear();
+                    clipboard::forget_all();
                     CLIP_TICK.set(true);
                 }
                 redraw = true;

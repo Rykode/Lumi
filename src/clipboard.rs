@@ -61,10 +61,11 @@ impl History {
             self.clips.remove(last);
         }
         while self.clips.iter().filter(|c| c.image.is_some()).count() > MAX_IMAGES {
-            match self.clips.iter().rposition(|c| c.image.is_some() && !c.pinned) {
-                Some(last) => self.clips.remove(last),
-                None => break,
-            };
+            // Unpinned pictures go first; once only pinned ones are left, the oldest of those.
+            let last = self.clips.iter().rposition(|c| c.image.is_some() && !c.pinned).or_else(|| self.clips.iter().rposition(|c| c.image.is_some()));
+            if let Some(last) = last {
+                self.clips.remove(last);
+            }
         }
     }
 
@@ -222,7 +223,7 @@ pub fn set_query(text: &str) {
 }
 
 pub fn scroll() -> usize {
-    SCROLL.get()
+    SCROLL.get().min(visible_count().saturating_sub(crate::dashboard::CLIP_ROWS))
 }
 
 /// How many entries match the search.
@@ -239,7 +240,7 @@ pub fn visible_rows() -> usize {
 /// Scrolls the list by `rows`, staying inside it.
 pub fn scroll_by(rows: i32) {
     let most = visible_count().saturating_sub(crate::dashboard::CLIP_ROWS);
-    SCROLL.set((SCROLL.get() as i32 + rows).clamp(0, most as i32) as usize);
+    SCROLL.set((scroll() as i32 + rows).clamp(0, most as i32) as usize);
 }
 
 /// The history position of the list row `row` as drawn.
@@ -261,7 +262,7 @@ fn pins_path() -> Option<std::path::PathBuf> {
 
 /// One pin per line, with backslash and line breaks escaped.
 fn encode_pins(texts: &[String]) -> String {
-    texts.iter().map(|t| t.replace('\\', "\\\\").replace('\r', "").replace('\n', "\\n") + "\n").collect()
+    texts.iter().map(|t| t.replace('\\', "\\\\").replace('\r', "\\r").replace('\n', "\\n") + "\n").collect()
 }
 
 fn decode_pins(file: &str) -> Vec<String> {
@@ -275,7 +276,11 @@ fn decode_pins(file: &str) -> Vec<String> {
                 if c != '\\' {
                     out.push(c);
                 } else if let Some(next) = chars.next() {
-                    out.push(if next == 'n' { '\n' } else { next });
+                    out.push(match next {
+                        'n' => '\n',
+                        'r' => '\r',
+                        other => other,
+                    });
                 }
             }
             out
@@ -302,10 +307,26 @@ pub fn clear() {
     with_history(History::clear);
 }
 
+/// Forgets everything, pinned entries too (history turned off).
+pub fn forget_all() {
+    with_history(|h| {
+        *h = History::default();
+        if !pins_file_empty() {
+            save_pins(&[]);
+        }
+    });
+}
+
+fn pins_file_empty() -> bool {
+    pins_path().and_then(|p| std::fs::metadata(p).ok()).is_none_or(|m| m.len() == 0)
+}
+
 /// Starts listening: `hwnd` gets WM_CLIPBOARDUPDATE after every change. The first copy that
 /// was already on the clipboard is taken in too.
 pub fn start(hwnd: HWND) {
-    if let Some(file) = pins_path().and_then(|p| std::fs::read_to_string(p).ok()) {
+    if crate::settings::get().clipboard
+        && let Some(file) = pins_path().and_then(|p| std::fs::read_to_string(p).ok())
+    {
         with_history(|h| h.load_pins(&decode_pins(&file)));
     }
     unsafe {
@@ -681,17 +702,17 @@ mod tests {
 
     #[test]
     fn pins_are_saved_and_loaded_with_line_breaks_and_backslashes_intact() {
-        let pinned = vec!["plain".to_string(), "two\nlines".into(), r"C:\temp\new".into(), "ends with \\".into()];
+        let pinned = vec!["plain".to_string(), "two\nlines".into(), "crlf\r\nbreak".into(), r"C:\temp\new".into(), "ends with \\".into()];
         let file = encode_pins(&pinned);
-        assert_eq!(file.lines().count(), 4, "one line each");
+        assert_eq!(file.lines().count(), 5, "one line each");
         assert_eq!(decode_pins(&file), pinned);
         let mut h = History::default();
         h.push("already here", at());
         h.load_pins(&pinned);
         assert_eq!(h.pinned_texts(), pinned);
-        assert_eq!(h.get(4).unwrap().text, "already here");
+        assert_eq!(h.get(5).unwrap().text, "already here");
         h.load_pins(&pinned);
-        assert_eq!(h.len(), 5, "loading twice does not double them");
+        assert_eq!(h.len(), 6, "loading twice does not double them");
     }
 
     #[test]
@@ -728,6 +749,22 @@ mod tests {
         assert_eq!(h.filtered("image").len(), 1);
         assert_eq!(h.filtered("8 \u{d7} 8").len(), 1);
         assert!(h.filtered("zzz").is_empty());
+    }
+
+    #[test]
+    fn the_scroll_follows_the_list_when_it_shrinks() {
+        let rows = crate::dashboard::CLIP_ROWS;
+        with_history(|h| *h = History::default());
+        set_query("");
+        for i in 0..rows + 6 {
+            with_history(|h| h.push(&format!("copy {i}"), Instant::now()));
+        }
+        scroll_by(100);
+        assert_eq!(scroll(), 6);
+        with_history(History::clear);
+        assert_eq!((scroll(), visible_rows()), (0, 0));
+        with_history(|h| h.push("only", Instant::now()));
+        assert_eq!((scroll(), visible_rows()), (0, 1));
     }
 
     #[test]
