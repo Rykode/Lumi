@@ -61,7 +61,7 @@ impl Gfx {
             let (m, c) = (look.suffix, look.accent);
             (m.0 + (c.0 - m.0) * w, m.1 + (c.1 - m.1) * w, m.2 + (c.2 - m.2) * w)
         };
-        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::CALENDAR, icons_data::NOTE, icons_data::FOLDER];
+        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::CALENDAR, icons_data::FOLDER];
         for page in Page::ALL {
             let (label, glyph) = (page.label(), glyphs[page.index()]);
             let weight = (1.0 - (t - page.index() as f32).abs()).clamp(0.0, 1.0);
@@ -191,11 +191,12 @@ impl Gfx {
         self.fill_round(o.at(f.x, f.y), (f.w * scale, f.h * scale), radius, look.card_active, a);
         let ink_y = f.y + f.h / 2.0 + 4.5;
         let query = clipboard::query();
-        let lit = if scene.typing.is_some() { accent } else { muted };
+        let typing = scene.typing.filter(|_| crate::window::searching());
+        let lit = if typing.is_some() { accent } else { muted };
         self.glyph(icons_data::SEARCH, o.at(f.x + 16.0, f.y + f.h / 2.0), 13.0 * scale, Ink::new(lit, a * 0.9));
         let left = f.x + 30.0;
         let clip = D2D_RECT_F { left: o.at(left, 0.0).0, top: o.at(0.0, f.y).1, right: o.at(f.x + f.w - 12.0, 0.0).0, bottom: o.at(0.0, f.y + f.h).1 };
-        match scene.typing {
+        match typing {
             Some(edit) => {
                 self.color(accent, a * 0.7);
                 let rim = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: o.at(f.x, 0.0).0 + 0.5, top: o.at(0.0, f.y).1 + 0.5, right: o.at(f.x + f.w, 0.0).0 - 0.5, bottom: o.at(0.0, f.y + f.h).1 - 0.5 }, radiusX: radius, radiusY: radius };

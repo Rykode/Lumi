@@ -140,6 +140,18 @@ enum Field {
     Search,
 }
 
+/// Whether the keyboard is typing into the clipboard's search field.
+pub fn searching() -> bool {
+    typing() && FIELD.get() == Field::Search
+}
+
+/// Pretends the search field has the keyboard, for previews.
+#[cfg(test)]
+pub fn preview_search(on: bool) {
+    FIELD.set(if on { Field::Search } else { Field::Note });
+    TYPING.with(|t| *t.borrow_mut() = on.then(|| crate::settings::TextEdit::new("")));
+}
+
 fn typing() -> bool {
     TYPING.with(|t| t.borrow().is_some())
 }
@@ -153,7 +165,7 @@ fn begin_typing(hwnd: HWND, field: Field) {
     unsafe {
         RETURN_TO.set(GetForegroundWindow());
         FIELD.set(field);
-        let start = if field == Field::Search { crate::clipboard::query() } else { String::new() };
+        let start = if field == Field::Search { crate::clipboard::query() } else { crate::notes::get() };
         TYPING.with(|t| *t.borrow_mut() = Some(crate::settings::TextEdit::new(&start)));
         with_island(|i| i.typing = true);
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -167,6 +179,12 @@ fn begin_typing(hwnd: HWND, field: Field) {
 fn end_typing(hwnd: HWND) {
     if !typing() {
         return;
+    }
+    if FIELD.get() == Field::Note
+        && let Some(edit) = typing_snapshot()
+    {
+        crate::notes::set(&edit.text());
+        NOTES_TICK.set(true);
     }
     unsafe {
         TYPING.with(|t| *t.borrow_mut() = None);
@@ -287,7 +305,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             floating: i.floating() > 0.6,
             page: i.page,
             clip_rows: crate::clipboard::visible_rows(),
-            note_rows: crate::notes::all().len().min(dashboard::NOTE_ROWS),
+            note: past(&dashboard::NOTES),
             shelf_rows: crate::shelf::all().len().min(dashboard::SHELF_ROWS),
             calendar_connect: matches!(crate::calendar::snapshot().status, crate::calendar::Status::NoLink | crate::calendar::Status::Failed(_)),
         };
@@ -602,15 +620,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             CALENDAR_TICK.set(true);
                         }
                         Some(Hit::NoteField) => begin_typing(hwnd, Field::Note),
-                        Some(Hit::NoteRow(i)) => {
-                            if let Some(note) = crate::notes::all().get(i) {
-                                crate::clipboard::put_text(hwnd, note);
-                            }
-                        }
-                        Some(Hit::NoteDelete(i)) => {
-                            crate::notes::remove(i);
-                            NOTES_TICK.set(true);
-                        }
                         Some(Hit::AgentNext) => {
                             let tools = crate::agents::snapshot().map_or(0, |s| s.visible().len());
                             with_island(|i| i.agent = if tools > 0 { (i.agent + 1) % tools } else { 0 });
@@ -684,17 +693,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         if FIELD.get() == Field::Search {
                             crate::clipboard::set_query("");
                             CLIP_TICK.set(true);
+                        } else {
+                            // Leaving a note with Esc keeps what was saved; every other way out saves the edit.
+                            type_with(|e| *e = TextEdit::new(&crate::notes::get()));
                         }
                         end_typing(hwnd);
                     }
-                    VK_RETURN if FIELD.get() == Field::Search => end_typing(hwnd),
-                    VK_RETURN => {
-                        let text = typing_snapshot().map(|e| e.text()).unwrap_or_default();
-                        if crate::notes::add(&text) {
-                            type_with(|e| *e = TextEdit::new(""));
-                            NOTES_TICK.set(true);
-                        }
-                    }
+                    VK_RETURN => end_typing(hwnd),
                     VK_BACK => type_with(TextEdit::backspace),
                     VK_DELETE => type_with(TextEdit::delete),
                     VK_LEFT => type_with(TextEdit::left),

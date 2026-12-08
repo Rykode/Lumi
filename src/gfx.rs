@@ -1053,10 +1053,12 @@ mod preview {
             motion.step(1.0 / 120.0);
         }
         crate::clipboard::set_query(query);
+        crate::window::preview_search(true);
         let list: Vec<_> = sample_clips(7).into_iter().filter(|c| c.title().to_lowercase().contains(&query.to_lowercase())).collect();
         let edit = crate::settings::TextEdit::new(query);
         let shot = shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: Some(&edit), time: 0.3 });
         crate::clipboard::set_query("");
+        crate::window::preview_search(false);
         shot
     }
 
@@ -1120,22 +1122,18 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &shelf, dropping, typing: None, time: 0.3 })
     }
 
-    /// The Notes page, typing or not.
-    pub fn render_notes(scale: f32, typing: bool) -> (u32, u32, Vec<u8>) {
-        let notes: Vec<String> = ["Renew the car insurance before Friday", "Ask Sana about the release notes", "https://doc.rust-lang.org/std/", "Pick up the parcel"].map(String::from).to_vec();
+    /// The dashboard with the note row: empty, filled, or being edited.
+    pub fn render_note(scale: f32, text: &str, typing: bool) -> (u32, u32, Vec<u8>) {
+        let notes: Vec<String> = Some(text).filter(|t| !t.is_empty()).map(String::from).into_iter().collect();
         let mut edit = crate::settings::TextEdit::new("");
-        for c in "Call the bank".chars() {
+        for c in text.chars() {
             edit.insert(c);
         }
-        let mut island = island(Style::Notch, true);
-        island.page = crate::dashboard::Page::Notes;
+        let mut island = island_with(Style::Notch, true, None);
         island.retarget();
-        let clock = Clock::fixed("12:44");
-        let mut motion = settled(true, "12:44");
-        motion.set_page(crate::dashboard::Page::Notes);
-        for _ in 0..600 {
-            motion.step(1.0 / 120.0);
-        }
+        island.w.snap();
+        island.h.snap();
+        let (clock, motion) = (Clock::fixed("12:44"), settled(true, "12:44"));
         shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &notes, shelf: &[], dropping: false, typing: if typing { Some(&edit) } else { None }, time: 0.3 })
     }
 
@@ -1407,8 +1405,9 @@ mod preview {
         }
         shots.push(("files", render_files(2.0, true, false)));
         shots.push(("files_empty", render_files(2.0, false, true)));
-        shots.push(("notes", render_notes(2.0, false)));
-        shots.push(("notes_typing", render_notes(2.0, true)));
+        shots.push(("note_empty", render_note(2.0, "", false)));
+        shots.push(("note", render_note(2.0, "Renew the car insurance before Friday", false)));
+        shots.push(("note_typing", render_note(2.0, "Call the bank about the card", true)));
         shots.push(("calendar", render_calendar(2.0, true)));
         shots.push(("calendar_empty", render_calendar(2.0, false)));
         shots.push(("slide_40", render_slide(2.0, 0.4)));

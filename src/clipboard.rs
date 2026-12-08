@@ -295,7 +295,11 @@ fn save_pins(texts: &[String]) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(path, encode_pins(texts));
+    // Written whole, then moved into place, so a shutdown mid-save cannot cut the pins short.
+    let scratch = path.with_extension("txt.tmp");
+    if std::fs::write(&scratch, encode_pins(texts)).is_ok() {
+        let _ = std::fs::rename(scratch, path);
+    }
 }
 
 /// Whether the last copy-back is recent enough to say so.
