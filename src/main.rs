@@ -1,11 +1,15 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(test)]
+mod notification_spike;
 mod audio;
+mod calendar_feed;
 mod clipboard;
 mod clock;
 mod dashboard;
 mod gfx;
+mod ics;
 mod island;
 mod live;
 mod privacy;

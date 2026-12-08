@@ -29,6 +29,7 @@ Set your city from the settings window, or put it on the first line of `%APPDATA
 - Buttons, cards and the player answer the pointer with a springy swell on hover and squash on press
 - Hover: expand into the dashboard (clock and week, weather, CPU and memory, music)
 - Music: previous, play/pause, next, click or drag the wave to seek; click the player row for the music app's own volume, with an arrow that opens a volume slider for every app making sound
+- Live activities: the closed notch briefly grows to show the volume (a bar and the percentage), a Copied chip with a preview of what you copied, Caps Lock on or off, and a chip when an app starts using the microphone, camera or location. While one is in use its icon (orange, green, blue) stays in the closed notch. Each can be turned off in Settings, under Pop-ups
 - Right click, anywhere on the notch: pin it open, or let it go
 - Open notch: the Dashboard and Clipboard tabs across its top switch pages (the page slides); the gear beside it on the right opens the settings window
 - Clipboard page: the text you copy while Lumi runs, newest first. Click an entry to copy it again, Clear to empty the list. It is kept in memory only, and anything a password manager marks private is skipped
@@ -48,6 +49,7 @@ Set your city from the settings window, or put it on the first line of `%APPDATA
 - `media.rs`: what's playing (Windows media session), cover art, button presses
 - `clipboard.rs`: clipboard history and the clipboard listener
 - `settings.rs`: the settings and their file; `settings/ui.rs` lays out the settings window, `settings/window.rs` runs it (a borderless window with its own title bar, drawn like the island by `gfx/dashboard/settings_ui.rs`)
+- `live.rs`: live activities and the thread that watches the volume and the sensors; `privacy.rs`: which apps use the microphone, camera and location
 - `motion.rs`: the bouncy clock animation
 - `weather.rs`: Open-Meteo weather on a background thread (WinHTTP)
 - `gfx/icons.rs`: draws the solid icons (weather, buttons, speaker) from `gfx/icons_data.rs`, which `tools/gen_icons.py` generates from [Phosphor](https://phosphoricons.com) fill SVGs (MIT licence, notice in the file)

@@ -8,7 +8,11 @@ description = "Lumi: a Dynamic Island for Windows"
 version = "0.101"
 features = [
   "Foundation",
+  "Foundation_Collections",
   "Foundation_Numerics",
+  "ApplicationModel",
+  "UI_Notifications",
+  "UI_Notifications_Management",
   "Media_Control",
   "Storage_Streams",
   "Win32_Foundation",
