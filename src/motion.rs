@@ -82,7 +82,7 @@ impl Motion {
     }
 
     pub fn set_page(&mut self, page: crate::dashboard::Page) {
-        self.page.target = if page == crate::dashboard::Page::Dashboard { 0.0 } else { 1.0 };
+        self.page.target = page.index() as f32;
     }
 
     pub fn set_music(&mut self, playing: bool) {

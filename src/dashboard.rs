@@ -154,7 +154,7 @@ pub enum Target {
 }
 
 impl Target {
-    pub const COUNT: usize = 20 + CLIP_ROWS;
+    pub const COUNT: usize = 21 + CLIP_ROWS;
 
     pub fn index(self) -> usize {
         match self {
@@ -174,6 +174,7 @@ impl Target {
             Target::Floating(Floating::Settings) => 18,
             Target::ClipClear => 19,
             Target::ClipRow(i) => 20 + i.min(CLIP_ROWS - 1),
+            Target::Floating(Floating::Page(Page::Agents)) => 20 + CLIP_ROWS,
         }
     }
 
@@ -236,6 +237,24 @@ pub enum Page {
     #[default]
     Dashboard,
     Clipboard,
+    Agents,
+}
+
+impl Page {
+    pub const ALL: [Page; 3] = [Page::Dashboard, Page::Clipboard, Page::Agents];
+
+    /// The position of the page in the row of tabs, which is also where it sits while sliding.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Page::Dashboard => "Home",
+            Page::Clipboard => "Clipboard",
+            Page::Agents => "Agents",
+        }
+    }
 }
 
 /// A round button: the page buttons sit in the open notch's top strip, settings floats beside it.
@@ -245,20 +264,18 @@ pub enum Floating {
     Settings,
 }
 
-/// A page button: the two tabs share the width of the top strip.
+/// A page button: the tabs share the width of the top strip.
 pub fn tab(page: Page) -> Card {
-    let x = match page {
-        Page::Dashboard => -246.0,
-        Page::Clipboard => 3.0,
-    };
-    Card { x, y: 3.0, w: 243.0, h: 30.0 }
+    let (gap, count) = (6.0, Page::ALL.len() as f32);
+    let w = (492.0 - gap * (count - 1.0)) / count;
+    Card { x: -246.0 + page.index() as f32 * (w + gap), y: 3.0, w, h: 30.0 }
 }
 
 /// How far the pages slide when they change: the width of the body.
 pub const SLIDE: f32 = 520.0;
 
 impl Floating {
-    pub const ALL: [Floating; 3] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Settings];
+    pub const ALL: [Floating; 4] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Settings];
 
     /// Centre and radius, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
@@ -337,6 +354,9 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
                 return Some(Hit::Floating(f));
             }
         }
+    }
+    if shown.page == Page::Agents {
+        return None;
     }
     if shown.page == Page::Clipboard {
         if shown.clip_rows > 0 && CLIP_CLEAR.contains(dx, dy) {
@@ -619,9 +639,9 @@ mod tests {
                 }
             }
         }
-        let (a, b) = (tab(Page::Dashboard), tab(Page::Clipboard));
-        assert!(a.x + a.w < b.x, "the tabs do not overlap");
-        assert!((b.x + b.w) - a.x >= 480.0, "and together they span the width");
+        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Agents));
+        assert!(a.x + a.w < b.x && b.x + b.w < c.x, "the tabs do not overlap");
+        assert!((c.x + c.w) - a.x >= 480.0, "and together they span the width");
         // A click anywhere along a tab, not only its middle, switches page.
         assert_eq!(hit(a.x + 5.0, a.y + 2.0, BOTH), Some(Hit::Floating(Floating::Page(Page::Dashboard))));
         assert_eq!(hit(b.x + b.w - 5.0, b.y + b.h - 2.0, BOTH), Some(Hit::Floating(Floating::Page(Page::Clipboard))));

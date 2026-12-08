@@ -36,7 +36,7 @@ impl Gfx {
 
     /// Two tabs that share the width of the strip. A highlight slides from one to the other with the page.
     fn tabs(&self, scene: &Scene, o: Origin, a: f32) {
-        let t = scene.motion.page.value.clamp(0.0, 1.0);
+        let t = scene.motion.page.value.clamp(0.0, (Page::ALL.len() - 1) as f32);
         let (first, second) = (layout::tab(Page::Dashboard), layout::tab(Page::Clipboard));
         let (look, fonts) = (&self.look, &self.fonts);
         let grow = 0.9 + 0.1 * a;
@@ -45,13 +45,13 @@ impl Gfx {
         let size = (first.w * o.scale, first.h * o.scale);
         let radius = size.1 / 2.0;
 
-        for page in [Page::Dashboard, Page::Clipboard] {
+        for page in Page::ALL {
             let card = layout::tab(page);
             self.set_matrix(pose_matrix(about(&card), Pose { scale: (grow * swell(page)).max(0.2), dy: 0.0 }));
             self.fill_round(o.at(card.x, card.y), size, radius, self.look.card, a);
         }
 
-        let near = if t < 0.5 { Page::Dashboard } else { Page::Clipboard };
+        let near = Page::ALL[(t.round() as usize).min(Page::ALL.len() - 1)];
         let lit_x = first.x + (second.x - first.x) * t;
         let lit = Card { x: lit_x, ..first };
         self.set_matrix(pose_matrix(about(&lit), Pose { scale: (grow * swell(near)).max(0.2), dy: 0.0 }));
@@ -61,11 +61,10 @@ impl Gfx {
             let (m, c) = (look.suffix, look.accent);
             (m.0 + (c.0 - m.0) * w, m.1 + (c.1 - m.1) * w, m.2 + (c.2 - m.2) * w)
         };
-        let tabs = [
-            (Page::Dashboard, "Dashboard", icons_data::GRID, 1.0 - t),
-            (Page::Clipboard, "Clipboard", icons_data::CLIPBOARD, t),
-        ];
-        for (page, label, glyph, weight) in tabs {
+        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT];
+        for page in Page::ALL {
+            let (label, glyph) = (page.label(), glyphs[page.index()]);
+            let weight = (1.0 - (t - page.index() as f32).abs()).clamp(0.0, 1.0);
             let card = layout::tab(page);
             let centre = about(&card);
             self.set_matrix(pose_matrix(centre, Pose { scale: (grow * swell(page)).max(0.2), dy: 0.0 }));

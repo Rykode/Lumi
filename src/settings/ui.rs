@@ -63,6 +63,11 @@ pub enum Control {
     TabGeneral,
     TabLook,
     TabPopups,
+    TabAgents,
+    AgentClaude,
+    AgentOpenCode,
+    AgentCodex,
+    AgentAntigravity,
     NotchW,
     NotchH,
     PillW,
@@ -93,16 +98,18 @@ pub enum Tab {
     General,
     Look,
     Popups,
+    Agents,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::General, Tab::Look, Tab::Popups];
+    pub const ALL: [Tab; 4] = [Tab::General, Tab::Look, Tab::Popups, Tab::Agents];
 
     pub fn control(self) -> Control {
         match self {
             Tab::General => Control::TabGeneral,
             Tab::Look => Control::TabLook,
             Tab::Popups => Control::TabPopups,
+            Tab::Agents => Control::TabAgents,
         }
     }
 
@@ -111,6 +118,7 @@ impl Tab {
             Tab::General => "General",
             Tab::Look => "Look",
             Tab::Popups => "Pop-ups",
+            Tab::Agents => "Agents",
         }
     }
 
@@ -155,10 +163,15 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 39] = [
+    pub const ALL: [Control; 44] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
+        Control::TabAgents,
+        Control::AgentClaude,
+        Control::AgentOpenCode,
+        Control::AgentCodex,
+        Control::AgentAntigravity,
         Control::NotchW,
         Control::NotchH,
         Control::PillW,
@@ -214,9 +227,13 @@ impl Control {
             | Control::PopCopy
             | Control::PopCaps
             | Control::PopPrivacy
-            | Control::PopInsert => (0.06, -0.1),
+            | Control::PopInsert
+            | Control::AgentClaude
+            | Control::AgentOpenCode
+            | Control::AgentCodex
+            | Control::AgentAntigravity => (0.06, -0.1),
             Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
-            Control::TabGeneral | Control::TabLook | Control::TabPopups => (0.0, -0.03),
+            Control::TabGeneral | Control::TabLook | Control::TabPopups | Control::TabAgents => (0.0, -0.03),
             // The thumb of a slider.
             Control::NotchW | Control::NotchH | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce => (0.18, 0.35),
             c if c.theme_index().is_some() => (0.14, -0.12),
@@ -254,7 +271,7 @@ pub struct Group {
 
 pub struct Layout {
     /// The three page tabs, side by side under the title bar.
-    pub tabs: [Rect; 3],
+    pub tabs: [Rect; 4],
     pub groups: Vec<Group>,
     /// The row that holds the city, which turns into a text field while it is edited.
     pub city_row: Rect,
@@ -313,11 +330,22 @@ const POPUPS: &[(&str, &[RowSpec])] = &[
     ),
 ];
 
+const AGENTS: &[(&str, &[RowSpec])] = &[(
+    "Watch these tools",
+    &[
+        ("Claude Code", Widget::Toggle(Control::AgentClaude)),
+        ("OpenCode", Widget::Toggle(Control::AgentOpenCode)),
+        ("Codex", Widget::Toggle(Control::AgentCodex)),
+        ("Antigravity", Widget::Toggle(Control::AgentAntigravity)),
+    ],
+)];
+
 fn groups_of(tab: Tab) -> &'static [(&'static str, &'static [RowSpec])] {
     match tab {
         Tab::General => GENERAL,
         Tab::Look => LOOK,
         Tab::Popups => POPUPS,
+        Tab::Agents => AGENTS,
     }
 }
 
@@ -392,8 +420,8 @@ impl Layout {
             .map_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, |r| r.rect);
         let quit = Rect { x: MARGIN, y: height - MARGIN - QUIT_H, w: inner, h: QUIT_H };
         let button = |from_right: f32| Rect { x: W - 12.0 - from_right, y: 10.0, w: 32.0, h: 32.0 };
-        let third = inner / 3.0;
-        let tabs = std::array::from_fn(|i| Rect { x: MARGIN + third * i as f32, y: TITLE_H + 2.0, w: third, h: 30.0 });
+        let quarter = inner / 4.0;
+        let tabs = std::array::from_fn(|i| Rect { x: MARGIN + quarter * i as f32, y: TITLE_H + 2.0, w: quarter, h: 30.0 });
         Self { tabs, groups, city_row, quit, minimize: button(68.0), close: button(32.0), height }
     }
 
@@ -548,6 +576,10 @@ impl View {
             Control::PopCaps => s.pop_caps,
             Control::PopPrivacy => s.pop_privacy,
             Control::PopInsert => s.pop_insert,
+            Control::AgentClaude => s.agent_claude,
+            Control::AgentOpenCode => s.agent_opencode,
+            Control::AgentCodex => s.agent_codex,
+            Control::AgentAntigravity => s.agent_antigravity,
             c if c.tab().is_some() => c.tab() == Some(self.tab),
             c if c.theme_index().is_some() => c.theme_index() == Some(s.theme as usize),
             _ => false,
@@ -558,7 +590,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 10],
+    toggles: [Spring; 14],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on: 0, 1 or 2.
@@ -566,7 +598,11 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 10] = [
+const TOGGLES: [Control; 14] = [
+    Control::AgentClaude,
+    Control::AgentOpenCode,
+    Control::AgentCodex,
+    Control::AgentAntigravity,
     Control::PopInsert,
     Control::HideFullscreen,
     Control::Flanks,
@@ -713,8 +749,8 @@ mod tests {
             assert_eq!(look.hit(x, y, false), Some(control));
             assert_eq!(control.theme_index(), Some(i));
         }
-        let (x, y) = look.tabs[Tab::Popups.index()].centre();
-        assert_eq!(look.hit(x, y, false), Some(Control::TabPopups));
+        let (x, y) = look.tabs[Tab::Agents.index()].centre();
+        assert_eq!(look.hit(x, y, false), Some(Control::TabAgents));
         assert_eq!(Control::TabPopups.tab(), Some(Tab::Popups));
     }
 

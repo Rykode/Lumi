@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::missing_transmute_annotations)]
 //! Just enough SQLite to read a tool's database: the copy Windows ships (winsqlite3.dll),
 //! loaded when needed, so the app carries no SQLite of its own.
 

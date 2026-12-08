@@ -261,6 +261,10 @@ fn activate(hwnd: HWND, control: Control) {
         Control::PopCaps => super::update(|s| s.pop_caps = !s.pop_caps),
         Control::PopPrivacy => super::update(|s| s.pop_privacy = !s.pop_privacy),
         Control::PopInsert => super::update(|s| s.pop_insert = !s.pop_insert),
+        Control::AgentClaude => super::update(|s| s.agent_claude = !s.agent_claude),
+        Control::AgentOpenCode => super::update(|s| s.agent_opencode = !s.agent_opencode),
+        Control::AgentCodex => super::update(|s| s.agent_codex = !s.agent_codex),
+        Control::AgentAntigravity => super::update(|s| s.agent_antigravity = !s.agent_antigravity),
         Control::ClearHistory => {
             crate::clipboard::clear();
             crate::window::CLIP_TICK.set(true);

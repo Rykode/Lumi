@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Usage of the AI coding tools on this PC, read from the logs they keep: how many tokens the
 //! last five hours, today and the last week used.
 
@@ -458,5 +457,178 @@ mod tests {
         let again = std::time::Instant::now();
         let n = scanner.scan(&root, now - HISTORY_DAYS * DAY_MS).len();
         println!("second scan {n} events in {:?}", again.elapsed());
+    }
+}
+
+/// What the Agents page shows for one tool.
+#[derive(Clone, Debug, PartialEq)]
+pub enum State {
+    Ready,
+    /// The tool has no logs on this PC.
+    Missing,
+    /// The tool keeps no usage on disk that Lumi can read.
+    Unsupported,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub provider: Provider,
+    pub state: State,
+    pub usage: Usage,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Snapshot {
+    pub rows: Vec<Row>,
+    pub at_ms: i64,
+}
+
+/// "1.2M", "340K", "512".
+pub fn format_tokens(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..10_000 => format!("{:.1}K", n as f64 / 1e3),
+        10_000..1_000_000 => format!("{}K", n / 1_000),
+        1_000_000..10_000_000 => format!("{:.1}M", n as f64 / 1e6),
+        10_000_000..1_000_000_000 => format!("{}M", n / 1_000_000),
+        _ => format!("{:.1}B", n as f64 / 1e9),
+    }
+}
+
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, WPARAM},
+    UI::WindowsAndMessaging::{PostMessageW, WM_APP},
+};
+
+pub const WM_AGENTS: u32 = WM_APP + 5;
+
+static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
+/// Which tools to read, one bit per `Provider`.
+static ENABLED: AtomicU8 = AtomicU8::new(0);
+/// The page is showing, so look more often.
+static WATCHING: AtomicBool = AtomicBool::new(false);
+static NUDGE: AtomicBool = AtomicBool::new(false);
+
+fn bit(p: Provider) -> u8 {
+    1 << Provider::ALL.iter().position(|&q| q == p).unwrap_or(0)
+}
+
+/// Chooses which tools are read and asks for a fresh look.
+pub fn set_enabled(which: &[Provider]) {
+    let mask = which.iter().fold(0, |m, &p| m | bit(p));
+    if ENABLED.swap(mask, Ordering::Relaxed) != mask {
+        NUDGE.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The Agents page is on screen: read every 15 seconds instead of every five minutes.
+pub fn set_watching(on: bool) {
+    if WATCHING.swap(on, Ordering::Relaxed) != on && on {
+        NUDGE.store(true, Ordering::Relaxed);
+    }
+}
+
+pub fn snapshot() -> Option<Snapshot> {
+    SNAPSHOT.lock().ok().and_then(|s| s.clone())
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// How far the PC's local time is ahead of UTC right now.
+fn local_offset_ms() -> i64 {
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    let t = unsafe { GetLocalTime() };
+    let local_of_day = (t.wHour as i64 * 3600 + t.wMinute as i64 * 60 + t.wSecond as i64) * 1000;
+    let utc_of_day = now_ms().rem_euclid(DAY_MS);
+    let mut diff = (local_of_day - utc_of_day).rem_euclid(DAY_MS);
+    if diff > DAY_MS / 2 {
+        diff -= DAY_MS;
+    }
+    // The sub-second part differs between the two readings; offsets are whole quarter hours.
+    (diff as f64 / 900_000.0).round() as i64 * 900_000
+}
+
+fn build(mask: u8, claude: &mut LogScanner, codex: &mut LogScanner) -> Snapshot {
+    let now = now_ms();
+    let since = now - HISTORY_DAYS * DAY_MS;
+    let offset = local_offset_ms();
+    let mut rows = Vec::new();
+    for provider in Provider::ALL {
+        if mask & bit(provider) == 0 {
+            continue;
+        }
+        let (state, events) = match provider {
+            Provider::ClaudeCode => match claude_root().filter(|r| r.is_dir()) {
+                Some(root) => (State::Ready, claude.scan(&root, since)),
+                None => (State::Missing, Vec::new()),
+            },
+            Provider::Codex => match codex_root().filter(|r| r.is_dir()) {
+                Some(root) => (State::Ready, codex.scan(&root, since)),
+                None => (State::Missing, Vec::new()),
+            },
+            Provider::OpenCode => match opencode_db().filter(|p| p.is_file()) {
+                Some(db) => match opencode_events(&db, since) {
+                    Ok(events) => (State::Ready, events),
+                    Err(e) => (State::Failed(e), Vec::new()),
+                },
+                None => (State::Missing, Vec::new()),
+            },
+            Provider::Antigravity => (State::Unsupported, Vec::new()),
+        };
+        rows.push(Row { provider, state, usage: summarize(&events, now, offset) });
+    }
+    Snapshot { rows, at_ms: now }
+}
+
+/// Starts the reader thread. It posts `WM_AGENTS` to `hwnd` after each look.
+pub fn start(hwnd: HWND) {
+    let target = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let (mut claude, mut codex) = (LogScanner::claude(), LogScanner::codex());
+        let mut last = std::time::Instant::now() - Duration::from_secs(3600);
+        loop {
+            let every = if WATCHING.load(Ordering::Relaxed) { Duration::from_secs(15) } else { Duration::from_secs(300) };
+            let mask = ENABLED.load(Ordering::Relaxed);
+            if mask != 0 && (NUDGE.swap(false, Ordering::Relaxed) || last.elapsed() >= every) {
+                let snap = build(mask, &mut claude, &mut codex);
+                if let Ok(mut shared) = SNAPSHOT.lock() {
+                    *shared = Some(snap);
+                }
+                last = std::time::Instant::now();
+                unsafe {
+                    let _ = PostMessageW(Some(HWND(target as *mut _)), WM_AGENTS, WPARAM(0), LPARAM(0));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    #[test]
+    fn token_counts_read_short() {
+        assert_eq!(format_tokens(0), "0");
+        assert_eq!(format_tokens(999), "999");
+        assert_eq!(format_tokens(1_234), "1.2K");
+        assert_eq!(format_tokens(12_345), "12K");
+        assert_eq!(format_tokens(1_234_567), "1.2M");
+        assert_eq!(format_tokens(45_678_901), "45M");
+        assert_eq!(format_tokens(3_200_000_000), "3.2B");
+    }
+
+    #[test]
+    fn the_local_offset_is_a_sane_whole_quarter_hour() {
+        let o = local_offset_ms();
+        assert!(o.abs() <= 14 * HOUR_MS && o % 900_000 == 0, "{o}");
     }
 }

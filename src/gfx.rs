@@ -576,6 +576,8 @@ pub struct Scene<'a> {
     pub live: Option<&'a crate::live::Kind>,
     /// The sensors in use, shown as icons in the closed notch.
     pub sensors: &'a [crate::privacy::Sensor],
+    /// What the AI tools have used, for the Agents page.
+    pub agents: Option<&'a crate::agents::Snapshot>,
     /// Seconds into the wave's cycle (`dashboard::WAVE_PERIOD`), kept small so it stays precise.
     pub time: f32,
 }
@@ -919,7 +921,7 @@ mod preview {
 
     pub fn render_dock(style: Style, open: bool, dock: Option<crate::dashboard::Dock>, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
         let (island, clock, motion) = (island_with(style, open, dock), Clock::fixed(time), settled(open, time));
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, clips: &[], live: None, sensors: &[], time: 0.4 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, clips: &[], live: None, sensors: &[], agents: None, time: 0.4 })
     }
 
     /// The volume dock with the audio sources opened.
@@ -930,7 +932,7 @@ mod preview {
         island.w.snap();
         island.h.snap();
         let (clock, motion) = (Clock::fixed("12:44"), settled(true, "12:44"));
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, time: 0.3 })
     }
 
     /// The open notch with the pointer on something: `hover` and `pressed` are aimed and the springs run `steps` frames.
@@ -942,7 +944,7 @@ mod preview {
         for _ in 0..steps {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, time: 0.3 })
     }
 
     fn sample_clips(n: usize) -> Vec<crate::clipboard::Clip> {
@@ -978,7 +980,35 @@ mod preview {
             motion.step(1.0 / 120.0);
         }
         let list = sample_clips(clips);
-        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], agents: None, time: 0.3 })
+    }
+
+    /// The Agents page with sample usage.
+    pub fn render_agents(scale: f32, empty: bool) -> (u32, u32, Vec<u8>) {
+        use crate::agents::{Provider, Row, State, Snapshot, Totals, Usage};
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let totals = |tokens: u64, cost: f64| Totals { output: tokens, messages: 10, cost, ..Default::default() };
+        let usage = |a: u64, b: u64, c: u64, active: bool, days: [u64; 7]| Usage { last_5h: totals(a, 0.0), today: totals(b, 0.0), week: totals(c, 4.5), days, last_at_ms: Some(if active { now - 30_000 } else { now - 86_400_000 }) };
+        let snap = Snapshot {
+            at_ms: now,
+            rows: vec![
+                Row { provider: Provider::ClaudeCode, state: State::Ready, usage: usage(5_100_000, 6_900_000, 41_000_000, true, [8_900_000, 5_000_000, 360_000, 17_700_000, 19_300_000, 16_300_000, 6_900_000]) },
+                Row { provider: Provider::OpenCode, state: State::Ready, usage: usage(0, 0, 820_000, false, [0, 300_000, 0, 520_000, 0, 0, 0]) },
+                Row { provider: Provider::Codex, state: State::Missing, usage: Usage::default() },
+                Row { provider: Provider::Antigravity, state: State::Unsupported, usage: Usage::default() },
+            ],
+        };
+        let mut island = island(Style::Notch, true);
+        island.page = crate::dashboard::Page::Agents;
+        island.retarget();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(true, "12:44");
+        motion.set_page(crate::dashboard::Page::Agents);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        let scene = Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: if empty { None } else { Some(&snap) }, time: 0.3 };
+        shoot(scale, &scene)
     }
 
     /// The pages part-way through sliding: `t` is 0 for the dashboard, 1 for the clipboard.
@@ -991,7 +1021,7 @@ mod preview {
         motion.page.value = t;
         motion.page.target = t;
         let list = sample_clips(5);
-        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], agents: None, time: 0.3 })
     }
 
     /// The settings window with `hover` under the pointer, as BGRA at `scale`.
@@ -1050,7 +1080,7 @@ mod preview {
         for _ in 0..600 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors, time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors, agents: None, time: 0.3 })
     }
 
     /// The closed notch showing a live activity.
@@ -1066,7 +1096,7 @@ mod preview {
         for _ in 0..600 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(kind), sensors: &[], time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(kind), sensors: &[], agents: None, time: 0.3 })
     }
 
     /// The collapsed notch while music plays.
@@ -1078,7 +1108,7 @@ mod preview {
         for _ in 0..600 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, time: 0.3 })
     }
 
     /// A digit part-way through its hop in the open notch.
@@ -1090,7 +1120,7 @@ mod preview {
         for _ in 0..5 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], time: 0.4 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, time: 0.4 })
     }
 
     /// Draws whatever this PC is playing, with its real cover: `LUMI_PREVIEW_DIR=<dir> cargo test live_music -- --ignored`.
@@ -1119,7 +1149,7 @@ mod preview {
         let (report, media, stats) = (weather(), media(true), stats());
         let started = std::time::Instant::now();
         for i in 0..200 {
-            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &[], live: None, sensors: &[], time: i as f32 / 30.0 };
+            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &[], live: None, sensors: &[], agents: None, time: i as f32 / 30.0 };
             gfx.render(&scene, scale).unwrap();
         }
         println!("open frame: {:.2} ms each", started.elapsed().as_secs_f64() * 1000.0 / 200.0);
@@ -1142,7 +1172,7 @@ mod preview {
         let (report, media, stats) = (weather(), media(true), stats());
         let started = std::time::Instant::now();
         for i in 0..200 {
-            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &[], live: None, sensors: &[], time: i as f32 / 30.0 % 1.6 };
+            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &[], live: None, sensors: &[], agents: None, time: i as f32 / 30.0 % 1.6 };
             gfx.render(&scene, scale).unwrap();
         }
         println!("collapsed frame: {:.2} ms each", started.elapsed().as_secs_f64() * 1000.0 / 200.0);
@@ -1209,6 +1239,9 @@ mod preview {
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
+        shots.push(("agents", render_agents(2.0, false)));
+        shots.push(("agents_loading", render_agents(2.0, true)));
+        shots.push(("settings_agents", render_settings_tab(2.0, None, crate::settings::ui::Tab::Agents, 0)));
         shots.push(("slide_40", render_slide(2.0, 0.4)));
         shots.push(("slide_75", render_slide(2.0, 0.75)));
         shots.push(("clipboard", render_clipboard(2.0, 7, None)));

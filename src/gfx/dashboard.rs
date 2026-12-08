@@ -1,4 +1,5 @@
 use super::*;
+mod agents_ui;
 mod clipboard;
 mod docks;
 pub mod settings_ui;
@@ -40,10 +41,12 @@ impl Gfx {
             vertical.min(horizontal).clamp(0.0, 1.0)
         };
         // The pages slide: the dashboard leaves to the left as the clipboard comes in from the right.
-        let page = scene.motion.page.value.clamp(0.0, 1.0);
+        let page = scene.motion.page.value.clamp(0.0, (layout::Page::ALL.len() - 1) as f32);
         let o = Origin { mid: mid - page * layout::SLIDE, ..home };
-        let dash = |c: &Card| if page >= 0.999 { 0.0 } else { visible(c) };
-        let sliding = page > 0.001 && page < 0.999;
+        // A page is drawn while any of it is on screen.
+        let near = |index: f32| (page - index).abs() < 0.999;
+        let dash = |c: &Card| if near(0.0) { visible(c) } else { 0.0 };
+        let sliding = (page - page.round()).abs() > 0.001;
         if sliding {
             // Keep the sliding pages inside the body, clear of the top strip and the rounded corners.
             let clip = D2D_RECT_F { left: (mid - half + 6.0) * scale, top: (top + layout::BAR) * scale, right: (mid + half - 6.0) * scale, bottom: (top + height - 12.0) * scale };
@@ -64,7 +67,9 @@ impl Gfx {
         let (first, full) = (dash(&dock.card()), dash(&scene.island.dock_card(dock)));
         self.dock_panel(scene, o, first, full, pop(motion.open_date.value, 1.0));
         let incoming = Origin { mid: mid + (1.0 - page) * layout::SLIDE, ..home };
-        self.clipboard_page(scene, incoming, if page <= 0.001 { 0.0 } else { visible(&layout::CLIP_CARD) }, pop(1.0, 1.0));
+        self.clipboard_page(scene, incoming, if near(1.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
+        let agents = Origin { mid: mid + (2.0 - page) * layout::SLIDE, ..home };
+        self.agents_page(scene, agents, if near(2.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
         if sliding {
             unsafe { self.ctx.PopAxisAlignedClip() };
         }

@@ -140,9 +140,9 @@ impl Gfx {
         }
 
         // The page tabs, with a highlight that slides from one to the next.
-        let strip = Rect { x: layout.tabs[0].x, y: layout.tabs[0].y, w: layout.tabs[2].x + layout.tabs[2].w - layout.tabs[0].x, h: layout.tabs[0].h };
+        let strip = Rect { x: layout.tabs[0].x, y: layout.tabs[0].y, w: layout.tabs[3].x + layout.tabs[3].w - layout.tabs[0].x, h: layout.tabs[0].h };
         self.fill_round(at(strip.x, strip.y), size(&strip), p(strip.h / 2.0), WELL, 1.0);
-        let t = motion.tab.value.clamp(0.0, 2.0);
+        let t = motion.tab.value.clamp(0.0, 3.0);
         let lit = Rect { x: layout.tabs[0].x + (layout.tabs[1].x - layout.tabs[0].x) * t + 2.0, y: strip.y + 2.0, w: layout.tabs[0].w - 4.0, h: strip.h - 4.0 };
         self.fill_round(at(lit.x, lit.y), size(&lit), p(lit.h / 2.0), LIT, 1.0);
         for (i, tab) in crate::settings::ui::Tab::ALL.into_iter().enumerate() {
