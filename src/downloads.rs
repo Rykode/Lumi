@@ -20,6 +20,8 @@ pub const WM_DOWNLOAD: u32 = WM_APP + 8;
 const PARTIAL: [&str; 10] = [".crdownload", ".part", ".download", ".opdownload", ".partial", ".fdmdownload", ".!qb", ".!ut", ".td", ".bc!"];
 /// A partial file that has not been written to for this long is a leftover, not a download.
 const STALE_AFTER: Duration = Duration::from_secs(20);
+/// A download that shows no sign of life for this long is over (or stopped).
+const GRACE: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -103,6 +105,10 @@ struct Track {
     progress: u64,
     /// The size has changed since first seen, so it is growing like a browser's file after all.
     grew: bool,
+    /// When something last showed it was alive: written to, grown, or its manager busy writing.
+    active_at: Instant,
+    /// What the manager had written in all at the last scan, whatever the file's state.
+    io_seen: u64,
 }
 
 /// Remembers what was seen, to work out speeds and progress and to notice what has finished.
@@ -116,10 +122,29 @@ impl Tracker {
     /// `written` says how many bytes a program has written in all so far.
     pub fn update(&mut self, now: Instant, scan: &[Seen], written: &dyn Fn(&str) -> Option<u64>) -> (Vec<Item>, Vec<String>) {
         let mut active: Vec<Item> = Vec::new();
-        let fresh: Vec<&Seen> = scan.iter().filter(|s| s.fresh).collect();
+        // A file counts while it shows signs of life: a recent write, a changed size, or its manager
+        // busy writing. A directory listing can lag behind a file that is open for writing, so one
+        // quiet moment does not end it; a leftover from long ago never starts.
+        let mut fresh: Vec<&Seen> = Vec::new();
+        for seen in scan {
+            let io = seen.manager.and_then(written);
+            let alive = match self.known.get_mut(&seen.name) {
+                Some(t) => {
+                    if seen.fresh || seen.bytes != t.last_bytes || io.is_some_and(|i| i > t.io_seen) {
+                        t.active_at = now;
+                    }
+                    t.io_seen = io.unwrap_or(t.io_seen);
+                    now.duration_since(t.active_at) < GRACE
+                }
+                None => seen.fresh,
+            };
+            if alive {
+                fresh.push(seen);
+            }
+        }
         for seen in &fresh {
             let io = seen.manager.and_then(written);
-            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false });
+            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0) });
             let dt = now.duration_since(t.at).as_secs_f64().max(0.05);
             if seen.bytes != t.first_bytes {
                 t.grew = true;
@@ -233,7 +258,8 @@ fn scan(dir: &std::path::Path, now: SystemTime) -> Vec<Seen> {
         .filter_map(|e| {
             let file = e.file_name().to_string_lossy().into_owned();
             let name = final_name(&file)?;
-            let meta = e.metadata().ok().filter(|m| m.is_file())?;
+            // The listing's own size and time lag behind a file that is open for writing, so ask the file.
+            let meta = std::fs::metadata(e.path()).ok().filter(|m| m.is_file())?;
             let fresh = meta.modified().ok().and_then(|t| now.duration_since(t).ok()).is_none_or(|age| age < STALE_AFTER);
             Some(Seen { name, bytes: meta.len(), fresh, manager: manager_of(&file) })
         })
@@ -327,12 +353,15 @@ mod tests {
         assert!(a[0].speed > 700_000.0 && a[0].speed < 2_000_000.0, "{}", a[0].speed);
         let (a, _) = t.update(t0 + Duration::from_secs(2), &file(5_000_000, true), &none);
         assert!(a[0].speed > 1_100_000.0, "it settles towards 2 MB/s: {}", a[0].speed);
-        // A stale leftover is not a download.
-        let (a, gone) = t.update(t0 + Duration::from_secs(3), &file(5_000_000, false), &none);
+        // Once it has shown no sign of life for a while it is over, and that is reported once.
+        let (a, gone) = t.update(t0 + Duration::from_secs(30), &file(5_000_000, false), &none);
         assert!(a.is_empty());
         assert_eq!(gone, ["a.zip"], "and what stopped counts as gone");
-        let (_, gone) = t.update(t0 + Duration::from_secs(4), &[], &none);
+        let (_, gone) = t.update(t0 + Duration::from_secs(31), &[], &none);
         assert!(gone.is_empty(), "gone is reported once");
+        // A leftover that was never fresh does not start.
+        let (a, _) = t.update(t0 + Duration::from_secs(40), &file(5_000_000, false), &none);
+        assert!(a.is_empty());
     }
 
     #[test]
@@ -367,6 +396,34 @@ mod tests {
         t.update(t0, &[seen("x.zip", 1_000, true, Some("fdm.exe"))], &written);
         let (a, _) = t.update(t0 + Duration::from_secs(1), &[seen("x.zip", 5_000, true, Some("fdm.exe"))], &written);
         assert_eq!((a[0].bytes, a[0].total), (5_000, None));
+    }
+
+    #[test]
+    fn a_quiet_moment_does_not_end_a_download_but_a_long_one_does() {
+        let mut t = Tracker::default();
+        let t0 = Instant::now();
+        let none = |_: &str| None;
+        // It starts fresh; then the listing's time goes stale but its size still moves, then nothing moves.
+        let (a, _) = t.update(t0, &[seen("a.zip", 1_000, true, None)], &none);
+        assert_eq!(a.len(), 1);
+        let (a, _) = t.update(t0 + Duration::from_secs(5), &[seen("a.zip", 2_000, false, None)], &none);
+        assert_eq!(a.len(), 1, "a changed size is a sign of life");
+        let (a, _) = t.update(t0 + Duration::from_secs(15), &[seen("a.zip", 2_000, false, None)], &none);
+        assert_eq!(a.len(), 1, "ten quiet seconds are not the end");
+        let (a, gone) = t.update(t0 + Duration::from_secs(30), &[seen("a.zip", 2_000, false, None)], &none);
+        assert!(a.is_empty() && gone == ["a.zip"], "twenty-five are");
+        // A manager that is busy writing keeps its reserved file alive even if the file looks still.
+        let mut t = Tracker::default();
+        let io = std::cell::Cell::new(100u64);
+        let written = |_: &str| Some(io.get());
+        let file = || vec![seen("w.iso", 9_000, true, Some("fdm.exe"))];
+        t.update(t0, &file(), &written);
+        for sec in 1..=6u64 {
+            io.set(io.get() + 50);
+            let quiet = vec![seen("w.iso", 9_000, false, Some("fdm.exe"))];
+            let (a, _) = t.update(t0 + Duration::from_secs(sec * 10), &quiet, &written);
+            assert_eq!(a.len(), 1, "after {} s", sec * 10);
+        }
     }
 
     #[test]
