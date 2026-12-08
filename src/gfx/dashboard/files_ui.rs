@@ -9,13 +9,13 @@ impl Gfx {
             return;
         }
         let c = layout::CLIP_CARD;
-        self.begin_card(&c, o, a, pose);
+        let m = self.begin_card(&c, o, a, pose);
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let scale = o.scale;
-        self.text_at(&utf16("Files shelf"), &fonts.greeting, muted, a, o.at(c.x + 16.0, c.y + 27.0), Align::Left);
+        self.text_at(&utf16("Files shelf"), &fonts.greeting, muted, a, o.at(c.x + 18.0, c.y + 26.5), Align::Left);
         let hint = if scene.dropping { "Drop to park".to_string() } else if scene.shelf.is_empty() { String::new() } else { "Drag a row out to move it".to_string() };
-        self.text_at(&utf16(&hint), &fonts.label, if scene.dropping { accent } else { muted }, a, o.at(c.x + c.w - 16.0, c.y + 27.0), Align::Right);
+        self.text_at(&utf16(&hint), &fonts.label, if scene.dropping { accent } else { muted }, a, o.at(c.x + c.w - 18.0, c.y + 26.5), Align::Right);
 
         if scene.dropping {
             self.color(accent, a * 0.8);
@@ -31,20 +31,39 @@ impl Gfx {
             self.clear_pose();
             return;
         }
-        for (i, path) in scene.shelf.iter().take(SHELF_ROWS).enumerate() {
+        let first = crate::shelf::scroll();
+        for (i, path) in scene.shelf.iter().skip(first).take(SHELF_ROWS).enumerate() {
             let row = shelf_row(i);
             let swell = scene.motion.bubbles.scale(layout::Target::ClipRow(i));
             let lit = ((swell - 1.0) / 0.012).clamp(0.0, 1.0);
             let rgb = (look.card_active.0 + 0.03 * lit, look.card_active.1 + 0.03 * lit, look.card_active.2 + 0.035 * lit);
+            let at = o.at(row.x + row.w / 2.0, row.y + row.h / 2.0);
+            self.set_matrix(then(pose_matrix(at, Pose { scale: swell.max(0.2), dy: 0.0 }), m));
             self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), self.r_row() * scale, rgb, a * 0.85);
+            let centre = row.y + row.h / 2.0;
             let icon = if path.is_dir() { icons_data::FOLDER } else { icons_data::FILE };
-            self.glyph(icon, o.at(row.x + 20.0, row.y + row.h / 2.0), 16.0 * scale, Ink::new(muted, a));
+            self.glyph(icon, o.at(row.x + 24.0, centre), 18.0 * scale, Ink::new(accent, a * 0.9));
             let (name, parent) = crate::shelf::names(path);
-            let fitted = self.fit_text(&name, &fonts.label, 210.0, scale);
-            self.text_at(&fitted, &fonts.label, white, a, o.at(row.x + 38.0, row.y + 18.0), Align::Left);
-            let place = self.fit_text(&parent, &fonts.side_text, 170.0, scale);
-            self.text_at(&place, &fonts.side_text, muted, a * 0.8, o.at(row.x + row.w - 38.0, row.y + 18.0), Align::Right);
-            self.glyph(icons_data::CLOSE, o.at(row.x + row.w - 16.0, row.y + row.h / 2.0), 10.0 * scale, Ink::new(muted, a * 0.8));
+            let ink_y = centre + 4.5;
+            let fitted = self.fit_text(&name, &fonts.label, 190.0, scale);
+            self.text_at(&fitted, &fonts.label, white, a, o.at(row.x + 46.0, ink_y), Align::Left);
+            let place = self.fit_text(&parent, &fonts.side_text, 150.0, scale);
+            self.text_at(&place, &fonts.side_text, muted, a * 0.8, o.at(row.x + row.w - 46.0, ink_y), Align::Right);
+            // The cross sits in a small round button.
+            let button = (row.x + row.w - 22.0, centre);
+            self.disc(o.at(button.0, button.1), 11.0 * scale, look.track, a * (0.5 + 0.3 * lit));
+            for (dx, dy) in [(1.0, 1.0), (1.0, -1.0)] {
+                self.stroke_path(&[o.at(button.0 - 3.2 * dx, button.1 - 3.2 * dy), o.at(button.0 + 3.2 * dx, button.1 + 3.2 * dy)], 1.6 * scale, muted, a);
+            }
+        }
+        if scene.shelf.len() > SHELF_ROWS {
+            self.clear_pose();
+            let (top, bottom) = (shelf_row(0).y + 4.0, shelf_row(SHELF_ROWS - 1).y + 32.0);
+            let (track, share) = (bottom - top, SHELF_ROWS as f32 / scene.shelf.len() as f32);
+            let along = first as f32 / (scene.shelf.len() - SHELF_ROWS) as f32;
+            let x = c.x + c.w - 5.5;
+            self.fill_round(o.at(x, top), (3.0 * scale, track * scale), 1.5 * scale, look.track, a * 0.5);
+            self.fill_round(o.at(x, top + (track - track * share) * along), (3.0 * scale, track * share * scale), 1.5 * scale, muted, a * 0.8);
         }
         self.clear_pose();
     }

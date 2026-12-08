@@ -370,10 +370,11 @@ pub const CAL_OPEN: Card = Card { x: -16.0, y: 14.0 + BAR + 146.0, w: 132.0, h: 
 pub const CAL_PASTE: Card = Card { x: 124.0, y: 14.0 + BAR + 146.0, w: 108.0, h: 28.0 };
 
 /// The Files page: the parked items in rows.
-pub const SHELF_ROWS: usize = 5;
+pub const SHELF_ROWS: usize = 4;
 
+/// The shelf's rows are as roomy as the clipboard's.
 pub fn shelf_row(i: usize) -> Card {
-    Card { x: -236.0, y: 14.0 + BAR + 44.0 + 32.0 * i as f32, w: 472.0, h: 28.0 }
+    clip_row(i)
 }
 
 pub fn clip_row(i: usize) -> Card {
@@ -431,7 +432,7 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             let row = shelf_row(i);
             if !row.contains(dx, dy) {
                 None
-            } else if dx >= row.x + row.w - 30.0 {
+            } else if dx >= row.x + row.w - 40.0 {
                 Some(Hit::ShelfDelete(i))
             } else {
                 Some(Hit::ShelfItem(i))

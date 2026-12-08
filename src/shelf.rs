@@ -60,6 +60,33 @@ pub fn add(paths: &[PathBuf]) -> usize {
     })
 }
 
+thread_local! {
+    /// How many rows the list is scrolled down.
+    static SCROLL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn most_scroll() -> usize {
+    with_items(|i| i.len()).saturating_sub(crate::dashboard::SHELF_ROWS)
+}
+
+pub fn scroll() -> usize {
+    SCROLL.get().min(most_scroll())
+}
+
+pub fn scroll_by(rows: i32) {
+    SCROLL.set((scroll() as i32 + rows).clamp(0, most_scroll() as i32) as usize);
+}
+
+/// The position in the shelf of the row `row` as drawn.
+pub fn resolve(row: usize) -> usize {
+    scroll() + row
+}
+
+/// How many rows are drawn.
+pub fn visible_rows() -> usize {
+    with_items(|i| i.len()).saturating_sub(scroll()).min(crate::dashboard::SHELF_ROWS)
+}
+
 pub fn remove(index: usize) {
     with_items(|items| {
         if index < items.len() {

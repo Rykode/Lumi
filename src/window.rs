@@ -306,7 +306,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             page: i.page,
             clip_rows: crate::clipboard::visible_rows(),
             note: past(&dashboard::NOTES),
-            shelf_rows: crate::shelf::all().len().min(dashboard::SHELF_ROWS),
+            shelf_rows: crate::shelf::visible_rows(),
             calendar_connect: matches!(crate::calendar::snapshot().status, crate::calendar::Status::NoLink | crate::calendar::Status::Failed(_)),
         };
         (shown, shift)
@@ -524,7 +524,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_LBUTTONDOWN => {
                 let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
                 SHELF_PRESS.set(match live_hit(x, y) {
-                    Some(Hit::ShelfItem(i)) => Some((i, x, y)),
+                    Some(Hit::ShelfItem(i)) => Some((crate::shelf::resolve(i), x, y)),
                     _ => None,
                 });
                 PRESSED.set(live_hit(x, y).map(Target::from_hit));
@@ -601,14 +601,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         Some(Hit::ShelfItem(i)) => {
                             // A press that did not turn into a drag opens the item.
                             if SHELF_PRESS.take().is_some()
-                                && let Some(path) = crate::shelf::all().get(i)
+                                && let Some(path) = crate::shelf::all().get(crate::shelf::resolve(i))
                             {
                                 let file = HSTRING::from(path.as_os_str());
                                 windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
                             }
                         }
                         Some(Hit::ShelfDelete(i)) => {
-                            crate::shelf::remove(i);
+                            crate::shelf::remove(crate::shelf::resolve(i));
                             SHELF_TICK.set(true);
                         }
                         Some(Hit::CalendarOpen) => {
@@ -666,6 +666,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 with_island(|i| {
                     if i.page == dashboard::Page::Agents && i.expanded() && tools > 0 && notches != 0 {
                         i.agent = if notches < 0 { (i.agent + 1).min(tools - 1) } else { i.agent.saturating_sub(1) };
+                    }
+                    if i.page == dashboard::Page::Files && i.expanded() && notches != 0 {
+                        crate::shelf::scroll_by(if notches < 0 { 1 } else { -1 });
+                        SHELF_TICK.set(true);
                     }
                     if i.page == dashboard::Page::Clipboard && i.expanded() && notches != 0 {
                         crate::clipboard::scroll_by(if notches < 0 { 1 } else { -1 });

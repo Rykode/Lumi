@@ -1120,10 +1120,12 @@ mod preview {
 
     /// The Files page with parked items, empty, or with a drag over it.
     pub fn render_files(scale: f32, parked: bool, dropping: bool) -> (u32, u32, Vec<u8>) {
-        let shelf: Vec<std::path::PathBuf> = if parked { ["C:/Users/me/Documents/Quarterly report.pdf", "C:/Users/me/Pictures/Holiday", "C:/Projects/Lumi/Cargo.toml"].map(std::path::PathBuf::from).to_vec() } else { vec![] };
+        let shelf: Vec<std::path::PathBuf> = if parked { ["C:/Users/me/Documents/Quarterly report.pdf", "C:/Users/me/Pictures/Holiday", "C:/Projects/Lumi/Cargo.toml", "C:/Users/me/Documents/Guild Wars 2", "C:/Users/me/Downloads/setup.exe"].map(std::path::PathBuf::from).to_vec() } else { vec![] };
         let mut island = island(Style::Notch, true);
         island.page = crate::dashboard::Page::Files;
         island.retarget();
+        island.w.snap();
+        island.h.snap();
         let clock = Clock::fixed("12:44");
         let mut motion = settled(true, "12:44");
         motion.set_page(crate::dashboard::Page::Files);
