@@ -132,8 +132,6 @@ type Exists = Box<dyn Fn(&str) -> bool + Send>;
 #[derive(Default)]
 pub struct Tracker {
     known: HashMap<String, Track>,
-    /// What each manager had written in all at the last scan, to tell when one is busy.
-    managers: HashMap<String, u64>,
     /// Says whether a finished file of that name is there; without it, a file that is gone is finished.
     pub exists: Option<Exists>,
 }
@@ -148,15 +146,6 @@ impl Tracker {
         // busy writing. A directory listing can lag behind a file that is open for writing, so one
         // quiet moment does not end it; a leftover from long ago never starts.
         let mut fresh: Vec<&Seen> = Vec::new();
-        let mut busy: Vec<&str> = Vec::new();
-        for manager in scan.iter().filter_map(|s| s.manager) {
-            if let Some(now_io) = written(manager)
-                && let Some(before) = self.managers.insert(manager.to_string(), now_io)
-                && now_io > before
-            {
-                busy.push(manager);
-            }
-        }
         for seen in scan {
             let io = seen.manager.and_then(written);
             let alive = match self.known.get_mut(&seen.name) {
@@ -168,8 +157,8 @@ impl Tracker {
                     now.duration_since(t.active_at) < GRACE || now.duration_since(t.moved_at) < PAUSE_KEEP
                 }
                 // A file the app has not met (it was just restarted, or a torrent whose file is not touched
-                // on disk) counts when its manager is busy and the file is part-filled.
-                None => seen.fresh || (seen.manager.is_some_and(|m| busy.contains(&m)) && filled(seen).is_some_and(|f| f > 0.0 && f < 0.995)),
+                // on disk) counts when its manager is running and the file is part-filled: under way, or paused.
+                None => seen.fresh || (io.is_some() && filled(seen).is_some_and(|f| f > 0.0 && f < 0.995)),
             };
             if alive {
                 fresh.push(seen);
@@ -177,7 +166,7 @@ impl Tracker {
         }
         for seen in &fresh {
             let io = seen.manager.and_then(written);
-            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: now, shown: 0, last: None, missing: None });
+            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: if seen.fresh { now } else { now.checked_sub(PAUSE_AFTER).unwrap_or(now) }, shown: 0, last: None, missing: None });
             let dt = now.duration_since(t.at).as_secs_f64().max(0.05);
             if seen.bytes != t.first_bytes {
                 t.grew = true;
@@ -617,25 +606,20 @@ mod tests {
     }
 
     #[test]
-    fn a_part_filled_file_of_a_busy_manager_is_found_though_its_time_is_old() {
-        let mut t = Tracker::default();
+    fn a_part_filled_file_of_a_running_manager_is_found_though_its_time_is_old() {
         let t0 = Instant::now();
-        let io = std::cell::Cell::new(100u64);
-        let written = |_: &str| Some(io.get());
+        let written = |_: &str| Some(100u64);
         let filled = |_: &Seen| Some(0.3);
         let files = [seen("arch.iso", 1_000_000, false, Some("fdm.exe")), seen("other.iso", 5_000_000, true, Some("fdm.exe"))];
-        // The first look has nothing to compare with: only the fresh file counts.
+        // After a restart both are there at once, the quiet one paused.
+        let mut t = Tracker::default();
         let (a, _) = t.update(t0, &files, &written, &filled);
-        assert_eq!(a.len(), 1);
-        // The manager has written since: the old-looking file is under way too.
-        io.set(900);
-        let (a, _) = t.update(t0 + std::time::Duration::from_secs(1), &files, &written, &filled);
         assert_eq!(a.len(), 2);
-        // A manager that is idle does not bring a stale file in.
-        let mut idle = Tracker::default();
-        let stale = [seen("arch.iso", 1_000_000, false, Some("fdm.exe"))];
-        idle.update(t0, &stale, &written, &filled);
-        let (a, _) = idle.update(t0 + std::time::Duration::from_secs(1), &stale, &written, &filled);
+        assert!(a.iter().any(|i| i.name == "arch.iso" && i.paused), "and the quiet one reads as paused at once");
+        // A file that is whole, or a manager that is not running, brings nothing in.
+        let (a, _) = Tracker::default().update(t0, &files[..1], &written, &|_: &Seen| Some(1.0));
+        assert!(a.is_empty());
+        let (a, _) = Tracker::default().update(t0, &files[..1], &|_: &str| None, &filled);
         assert!(a.is_empty());
     }
 
