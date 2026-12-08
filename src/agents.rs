@@ -1,0 +1,367 @@
+#![allow(dead_code)]
+//! Usage of the AI coding tools on this PC, read from the logs they keep: how many tokens the
+//! last five hours, today and the last week used.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use crate::json;
+
+pub const HOUR_MS: i64 = 3_600_000;
+pub const DAY_MS: i64 = 24 * HOUR_MS;
+/// How far back the logs are read.
+pub const HISTORY_DAYS: i64 = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Provider {
+    ClaudeCode,
+    OpenCode,
+    Codex,
+    Antigravity,
+}
+
+impl Provider {
+    pub const ALL: [Provider; 4] = [Provider::ClaudeCode, Provider::OpenCode, Provider::Codex, Provider::Antigravity];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Provider::ClaudeCode => "Claude Code",
+            Provider::OpenCode => "OpenCode",
+            Provider::Codex => "Codex",
+            Provider::Antigravity => "Antigravity",
+        }
+    }
+}
+
+/// One answer from a model: when, and what it used.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Event {
+    pub at_ms: i64,
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    /// What the tool says it cost, when it says (0 otherwise).
+    pub cost: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Totals {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub messages: u32,
+    pub cost: f64,
+}
+
+impl Totals {
+    fn add(&mut self, e: &Event) {
+        self.input += e.input;
+        self.output += e.output;
+        self.cache_read += e.cache_read;
+        self.cache_write += e.cache_write;
+        self.cost += e.cost;
+        self.messages += 1;
+    }
+
+    /// Tokens the model read fresh or wrote. Re-reading a cached prompt is far cheaper, so it is left out.
+    pub fn tokens(&self) -> u64 {
+        self.input + self.output + self.cache_write
+    }
+}
+
+/// What one tool has used, ready to show.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Usage {
+    pub last_5h: Totals,
+    pub today: Totals,
+    pub week: Totals,
+    /// Tokens per day for the last seven days, today last.
+    pub days: [u64; 7],
+    pub last_at_ms: Option<i64>,
+}
+
+impl Usage {
+    /// Whether the tool answered in the last five minutes.
+    pub fn active(&self, now_ms: i64) -> bool {
+        self.last_at_ms.is_some_and(|t| now_ms - t < 5 * 60_000)
+    }
+}
+
+/// Adds the events up. `local_offset_ms` turns UTC into the PC's local time, so "today" starts at
+/// local midnight.
+pub fn summarize(events: &[Event], now_ms: i64, local_offset_ms: i64) -> Usage {
+    let today_start = (now_ms + local_offset_ms).div_euclid(DAY_MS) * DAY_MS - local_offset_ms;
+    let mut u = Usage::default();
+    for e in events {
+        if e.at_ms > now_ms {
+            continue;
+        }
+        // How many local days back: 0 is today.
+        let back = if e.at_ms >= today_start { 0 } else { (today_start - e.at_ms + DAY_MS - 1) / DAY_MS };
+        if e.at_ms >= today_start {
+            u.today.add(e);
+        }
+        if now_ms - e.at_ms < 5 * HOUR_MS {
+            u.last_5h.add(e);
+        }
+        if back < 7 {
+            u.days[6 - back as usize] += e.input + e.output + e.cache_write;
+            u.week.add(e);
+        }
+        u.last_at_ms = Some(u.last_at_ms.map_or(e.at_ms, |t| t.max(e.at_ms)));
+    }
+    u
+}
+
+/// Days since 1970-01-01 of a civil date (proleptic Gregorian).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// "2026-12-09T05:12:33.123Z" as milliseconds since 1970 (UTC). Offsets other than Z are applied.
+pub fn parse_iso(text: &str) -> Option<i64> {
+    let b = text.as_bytes();
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b' ') || b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| text.get(r)?.parse::<i64>().ok();
+    let (y, mo, d, h, mi, s) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 60 {
+        return None;
+    }
+    let mut ms = 0;
+    let mut i = 19;
+    if b.get(i) == Some(&b'.') {
+        let digits: String = text[i + 1..].chars().take_while(char::is_ascii_digit).collect();
+        ms = format!("{digits:0<3}")[..3].parse().ok()?;
+        i += 1 + digits.len();
+    }
+    let offset = match b.get(i) {
+        Some(b'+') | Some(b'-') => {
+            let sign = if b[i] == b'+' { 1 } else { -1 };
+            let (oh, om) = (text.get(i + 1..i + 3)?.parse::<i64>().ok()?, text.get(i + 4..i + 6).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0));
+            sign * (oh * 60 + om) * 60_000
+        }
+        _ => 0,
+    };
+    Some(((days_from_civil(y, mo, d) * 24 + h) * 60 + mi) * 60_000 + s * 1000 + ms - offset)
+}
+
+struct FileState {
+    offset: u64,
+    events: Vec<Event>,
+    seen: HashSet<String>,
+}
+
+/// Reads Claude Code's session logs (`~/.claude/projects/**/*.jsonl`), only what was added since
+/// the last time, and only files touched within the history window.
+#[derive(Default)]
+pub struct ClaudeScanner {
+    files: HashMap<PathBuf, FileState>,
+}
+
+pub fn claude_root() -> Option<PathBuf> {
+    let base = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| Path::new(&h).join(".claude")))?;
+    Some(base.join("projects"))
+}
+
+fn jsonl_files(dir: &Path, depth: u32, out: &mut Vec<(PathBuf, u64, std::time::SystemTime)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() && depth < 4 {
+            jsonl_files(&path, depth + 1, out);
+        } else if meta.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
+            out.push((path, meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH)));
+        }
+    }
+}
+
+/// The usage in one log line, if it is an assistant answer that carries some.
+fn claude_event(line: &str) -> Option<(String, Event)> {
+    if !line.contains("\"usage\"") || !line.contains("\"assistant\"") {
+        return None;
+    }
+    let j = json::parse(line)?;
+    let at_ms = parse_iso(j.get("timestamp")?.str()?)?;
+    let message = j.get("message")?;
+    let usage = message.get("usage")?;
+    let n = |k: &str| usage.get(k).and_then(json::Json::num).unwrap_or(0.0).max(0.0) as u64;
+    let e = Event { at_ms, input: n("input_tokens"), output: n("output_tokens"), cache_read: n("cache_read_input_tokens"), cache_write: n("cache_creation_input_tokens"), cost: 0.0 };
+    // A streamed answer is logged once per content block with the same id; count it once.
+    let id = message.get("id").and_then(json::Json::str).unwrap_or_default().to_string();
+    Some((id, e))
+}
+
+impl ClaudeScanner {
+    /// The events since `since_ms` in every log under `root`.
+    pub fn scan(&mut self, root: &Path, since_ms: i64) -> Vec<Event> {
+        let mut found = Vec::new();
+        jsonl_files(root, 0, &mut found);
+        let cutoff = std::time::UNIX_EPOCH + std::time::Duration::from_millis(since_ms.max(0) as u64);
+        let live: HashSet<PathBuf> = found.iter().filter(|(_, _, m)| *m >= cutoff).map(|(p, _, _)| p.clone()).collect();
+        self.files.retain(|p, _| live.contains(p));
+        for (path, _, _) in found.into_iter().filter(|(p, _, _)| live.contains(p)) {
+            let state = self.files.entry(path.clone()).or_insert_with(|| FileState { offset: 0, events: Vec::new(), seen: HashSet::new() });
+            let Ok(mut file) = File::open(&path) else {
+                continue;
+            };
+            // The size from the open handle: a directory listing lags behind a file that is being written.
+            let len = file.metadata().map_or(0, |m| m.len());
+            if len < state.offset {
+                *state = FileState { offset: 0, events: Vec::new(), seen: HashSet::new() };
+            }
+            if len == state.offset || file.seek(SeekFrom::Start(state.offset)).is_err() {
+                continue;
+            }
+            let mut reader = BufReader::with_capacity(1 << 20, file);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                let Ok(n) = reader.read_until(b'\n', &mut buf) else {
+                    break;
+                };
+                // A last line without its newline is still being written: leave it for next time.
+                if n == 0 || buf.last() != Some(&b'\n') {
+                    break;
+                }
+                state.offset += n as u64;
+                if let Some((id, e)) = std::str::from_utf8(&buf).ok().and_then(claude_event)
+                    && e.at_ms >= since_ms
+                    && (id.is_empty() || state.seen.insert(id))
+                {
+                    state.events.push(e);
+                }
+            }
+            state.events.retain(|e| e.at_ms >= since_ms);
+        }
+        self.files.values().flat_map(|s| s.events.iter().copied()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_796_000_000_000; // 2026-11-30T..Z, a point to build the tests around
+
+    fn e(ago_ms: i64, input: u64, output: u64) -> Event {
+        Event { at_ms: NOW - ago_ms, input, output, ..Default::default() }
+    }
+
+    #[test]
+    fn iso_times_become_milliseconds() {
+        assert_eq!(parse_iso("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso("1970-01-01T00:00:01.5Z"), Some(1500));
+        assert_eq!(parse_iso("2000-03-01T00:00:00.123456Z"), Some(951_868_800_123));
+        assert_eq!(parse_iso("2026-12-09T05:00:00+05:00"), parse_iso("2026-12-09T00:00:00Z"));
+        assert_eq!(parse_iso("2026-12-09 05:00:00-01:30"), parse_iso("2026-12-09T06:30:00Z"));
+        for bad in ["", "yesterday", "2026-13-01T00:00:00Z", "2026-12-09T25:00:00Z", "2026/12/09T00:00:00Z"] {
+            assert_eq!(parse_iso(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn totals_cover_five_hours_today_and_the_week() {
+        // Local midnight is exactly 2 h before NOW (offset chosen so).
+        let offset = -((NOW.rem_euclid(DAY_MS)) - 2 * HOUR_MS);
+        let events = [e(HOUR_MS, 10, 5), e(3 * HOUR_MS, 20, 0), e(6 * HOUR_MS, 7, 0), e(2 * DAY_MS, 100, 0), e(10 * DAY_MS, 999, 0)];
+        let u = summarize(&events, NOW, offset);
+        assert_eq!(u.last_5h.tokens(), 35, "the 1 h and 3 h old ones");
+        assert_eq!(u.today.tokens(), 15, "only the one since local midnight");
+        assert_eq!(u.week.messages, 4, "10 days ago is out");
+        assert_eq!(u.days[6], 15);
+        assert_eq!(u.days[4], 100, "two days ago");
+        assert_eq!(u.last_at_ms, Some(NOW - HOUR_MS));
+        assert!(u.active(NOW - HOUR_MS + 60_000) && !u.active(NOW));
+    }
+
+    #[test]
+    fn nothing_in_the_future_counts() {
+        let u = summarize(&[e(-HOUR_MS, 5, 5)], NOW, 0);
+        assert_eq!(u, Usage::default());
+    }
+
+    fn line(id: &str, ts: &str, input: u64, output: u64) -> String {
+        format!(
+            "{{\"type\":\"assistant\",\"timestamp\":\"{ts}\",\"message\":{{\"id\":\"{id}\",\"role\":\"assistant\",\"usage\":{{\"input_tokens\":{input},\"output_tokens\":{output},\"cache_creation_input_tokens\":3,\"cache_read_input_tokens\":1000}}}}}}\n"
+        )
+    }
+
+    #[test]
+    fn claude_logs_are_read_once_per_answer_and_only_what_is_new() {
+        let dir = std::env::temp_dir().join(format!("lumi-agents-{}", std::process::id()));
+        let project = dir.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let log = project.join("a.jsonl");
+        let ts = "2026-12-09T05:00:00.000Z";
+        let at = parse_iso(ts).unwrap();
+        let old = parse_iso("2026-11-01T00:00:00Z").unwrap();
+        let mut text = String::new();
+        // The same streamed answer logged three times, a second answer, a user line, junk, an old answer.
+        text += &line("msg_1", ts, 10, 20);
+        text += &line("msg_1", ts, 10, 20);
+        text += &line("msg_1", ts, 10, 20);
+        text += &line("msg_2", ts, 1, 2);
+        text += "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\nnot json at all \"usage\" \"assistant\"\n";
+        text += &line("msg_0", "2026-11-01T00:00:00Z", 500, 500);
+        std::fs::write(&log, &text).unwrap();
+
+        let mut scanner = ClaudeScanner::default();
+        let since = at - DAY_MS;
+        let events = scanner.scan(&dir, since);
+        assert_eq!(events.len(), 2, "{events:?}");
+        let sum: u64 = events.iter().map(|e| e.input + e.output).sum();
+        assert_eq!(sum, 33);
+        assert!(events.iter().all(|e| e.cache_read == 1000 && e.cache_write == 3 && e.at_ms == at));
+        assert!(old < since);
+
+        // A half-written last line waits; once finished and followed by another answer, both arrive.
+        let mut more = line("msg_3", ts, 4, 4);
+        let half = more.split_off(more.len() / 2);
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        f.write_all(more.as_bytes()).unwrap();
+        assert_eq!(scanner.scan(&dir, since).len(), 2, "an unfinished line is not counted");
+        f.write_all(half.as_bytes()).unwrap();
+        f.write_all(line("msg_4", ts, 6, 6).as_bytes()).unwrap();
+        let now_events = scanner.scan(&dir, since);
+        assert_eq!(now_events.len(), 4, "{now_events:?}");
+
+        // The log shrinking (rewritten) starts it over.
+        std::fs::write(&log, line("msg_9", ts, 1, 1)).unwrap();
+        assert_eq!(scanner.scan(&dir, since).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Reads this PC's real logs: `cargo test live_claude -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_claude() {
+        let root = claude_root().expect("a home folder");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let started = std::time::Instant::now();
+        let mut scanner = ClaudeScanner::default();
+        let events = scanner.scan(&root, now - HISTORY_DAYS * DAY_MS);
+        println!("{} events in {:?}", events.len(), started.elapsed());
+        let u = summarize(&events, now, 5 * HOUR_MS);
+        println!("5h {:?}\ntoday {:?}\ndays {:?}", u.last_5h, u.today, u.days);
+        let again = std::time::Instant::now();
+        let n = scanner.scan(&root, now - HISTORY_DAYS * DAY_MS).len();
+        println!("second scan {n} events in {:?}", again.elapsed());
+    }
+}

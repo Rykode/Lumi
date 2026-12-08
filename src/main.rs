@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 mod notification_spike;
+mod agents;
 mod audio;
 mod calendar_feed;
 mod clipboard;
@@ -11,6 +12,7 @@ mod dashboard;
 mod gfx;
 mod ics;
 mod island;
+mod json;
 mod live;
 mod privacy;
 mod media;
