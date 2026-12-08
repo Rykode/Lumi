@@ -3,18 +3,27 @@
 
 mod city_dialog;
 mod audio;
+mod clipboard;
 mod clock;
 mod dashboard;
 mod gfx;
 mod island;
 mod media;
 mod motion;
+mod settings;
 mod spring;
 mod system;
 mod weather;
 mod window;
 
 use std::time::Instant;
+
+/// Tests that point APPDATA at a scratch folder take this first, since the variable is shared by all of them.
+#[cfg(test)]
+pub fn appdata_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 use windows::{
     Win32::{
@@ -29,7 +38,7 @@ use clock::Clock;
 use island::Style;
 use motion::Motion;
 use window::{
-    CLOCK_TICK, MEDIA_TICK, RELAYOUT, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
+    CLIP_TICK, CLOCK_TICK, MEDIA_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
     with_island,
 };
 
@@ -40,8 +49,10 @@ fn main() -> Result<()> {
     }
 
     if std::env::args().any(|a| a == "--pill") {
-        with_island(|i| *i = island::Island::new(Style::Pill));
+        settings::set_for_session(|s| s.style = Style::Pill);
     }
+    let style = settings::get().style;
+    with_island(|i| *i = island::Island::new(style));
 
     let hwnd = window::create()?;
     let (w, h, mut scale) = window::layout(hwnd, top_margin())?;
@@ -59,6 +70,8 @@ fn main() -> Result<()> {
     weather::start(hwnd);
     let mut media = media::current();
     media::start(hwnd);
+    clipboard::start(hwnd);
+    let mut clips = clipboard::snapshot();
     motion.on_time(&clock.time);
 
     let mut first = true;
@@ -67,7 +80,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -94,6 +107,20 @@ fn main() -> Result<()> {
             if MEDIA_TICK.replace(false) {
                 media = media::current();
                 // A closed notch redraws on the music timer and spring, so only an open one needs this.
+                redraw |= stats_on;
+            }
+
+            if SETTINGS_TICK.replace(false) {
+                let style = settings::get().style;
+                if with_island(|i| i.style != style) {
+                    with_island(|i| i.set_style(style));
+                    RELAYOUT.set(true);
+                }
+                redraw = true;
+            }
+
+            if CLIP_TICK.replace(false) {
+                clips = clipboard::snapshot();
                 redraw |= stats_on;
             }
 
@@ -137,6 +164,7 @@ fn main() -> Result<()> {
 
             let expanded = with_island(|i| i.expanded());
             motion.set_open(expanded);
+            motion.set_page(with_island(|i| i.page));
             let (hover, pressed) = window::pointer_targets();
             motion.bubbles.aim(hover, pressed);
             if expanded != stats_on {
@@ -151,7 +179,7 @@ fn main() -> Result<()> {
             }
             // The wave moves only while it is on screen and music is playing.
             let playing = media.active && media.playing;
-            motion.set_music(playing);
+            motion.set_music(playing && settings::get().music);
             // The audio sources are read only while the volume dock is open.
             media::watch_audio(with_island(|i| {
                 i.source_rows = media.sources.len().clamp(1, dashboard::MAX_SOURCES);
@@ -187,7 +215,7 @@ fn main() -> Result<()> {
                 if animating || reshape {
                     update_region(hwnd, scale);
                 }
-                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
             }
         }
     }
@@ -195,7 +223,7 @@ fn main() -> Result<()> {
 }
 
 fn dispatch(msg: &MSG) {
-    if city_dialog::handles(msg) {
+    if city_dialog::handles(msg) || settings::handles(msg) {
         return;
     }
     unsafe {
@@ -210,6 +238,12 @@ fn top_margin() -> f32 {
 
 /// Builds the outline first so SetWindowRgn runs outside the borrow; it re-enters the window procedure.
 fn update_region(hwnd: HWND, scale: f32) {
-    let outline = with_island(|i| i.outline(scale, 2.0));
-    apply_region(hwnd, &outline);
+    let shapes = with_island(|i| {
+        let mut shapes = vec![i.outline(scale, 2.0)];
+        if i.floating() > 0.6 {
+            shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0));
+        }
+        shapes
+    });
+    apply_region(hwnd, &shapes);
 }

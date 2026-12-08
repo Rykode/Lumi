@@ -13,7 +13,7 @@ Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 
 ## Weather
 
-Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the open notch, in Celsius, and refreshes every 30 minutes.
+Set your city from the settings window, or put it on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the open notch and refreshes every 30 minutes.
 
 ## Controls
 
@@ -22,6 +22,9 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 - Hover: expand into the dashboard (clock and week, weather, CPU and memory, music)
 - Music: previous, play/pause, next, click or drag the wave to seek; click the player row for the music app's own volume, with an arrow that opens a volume slider for every app making sound
 - Right click, anywhere on the notch: pin it open, or let it go
+- Round buttons beside the open notch: the grid and clipboard buttons on the left switch pages, the gear on the right opens the settings window
+- Clipboard page: the text you copy while Lumi runs, newest first. Click an entry to copy it again, Clear to empty the list. It is kept in memory only, and anything a password manager marks private is skipped
+- Settings: notch or pill, Celsius or Fahrenheit, what the closed notch shows, clipboard history on or off, city, start with Windows, and Quit Lumi. Saved in `%APPDATA%\Lumi\settings.txt`
 - Click the clock, weather or system card: a dock opens under the music player (a month calendar, the next hours, network and drives). Click again to close it. On the weather card, click the city name to change the city
 
 ## Source
@@ -35,6 +38,8 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 - `system.rs`: CPU, memory, uptime, network speed and drive space
 - `audio.rs`: per-app volume (audio sessions)
 - `media.rs`: what's playing (Windows media session), cover art, button presses
+- `clipboard.rs`: clipboard history and the clipboard listener
+- `settings.rs`: the settings, their file, and the settings window (`settings/`)
 - `motion.rs`: the bouncy clock animation
 - `weather.rs`: Open-Meteo weather on a background thread (WinHTTP)
 - `gfx/icons.rs`: the weather icons
@@ -46,5 +51,4 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 - Doesn't draw over exclusive-fullscreen apps
 - Doesn't re-assert topmost when another topmost window covers it
 - No recovery after a GPU reset
-- Only the dashboard's cards: clock, weather, system, music
-- Style is only picked with `--pill`; no settings yet
+- Clipboard history is text only

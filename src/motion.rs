@@ -11,6 +11,8 @@ pub struct Motion {
     pub music: Spring,
     /// How tall the music progress wave is: 1 while playing, 0 when paused.
     pub wave: Spring,
+    /// 0 on the dashboard, 1 on the clipboard page: the two fade through each other.
+    pub page: Spring,
     /// How each interactive part answers the pointer.
     pub bubbles: Bubbles,
     /// One spring per character of the time, in fractions of the font size.
@@ -65,10 +67,15 @@ impl Motion {
             closed_time: pop(1.0, 260.0, 12.0),
             wave: pop(0.0, 120.0, 18.0),
             music: pop(0.0, 170.0, 20.0),
+            page: pop(0.0, 260.0, 26.0),
             bubbles: Bubbles::new(),
             hops: Vec::new(),
             last: Vec::new(),
         }
+    }
+
+    pub fn set_page(&mut self, page: crate::dashboard::Page) {
+        self.page.target = if page == crate::dashboard::Page::Dashboard { 0.0 } else { 1.0 };
     }
 
     pub fn set_music(&mut self, playing: bool) {
@@ -111,7 +118,7 @@ impl Motion {
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music]
+        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music, &mut self.page]
             .into_iter()
             .chain(self.bubbles.springs.iter_mut())
             .chain(self.hops.iter_mut())
@@ -132,6 +139,7 @@ impl Motion {
             && self.closed_time.at_rest()
             && self.wave.at_rest()
             && self.music.at_rest()
+            && self.page.at_rest()
             && self.bubbles.springs.iter().all(Spring::at_rest)
             && self.hops.iter().all(Spring::at_rest))
     }

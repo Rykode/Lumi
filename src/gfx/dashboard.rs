@@ -1,4 +1,5 @@
 use super::*;
+mod clipboard;
 mod docks;
 
 use crate::dashboard::{self as layout, Card};
@@ -28,6 +29,10 @@ impl Origin {
 }
 
 impl Gfx {
+    pub(super) fn floating(&self, scene: &Scene, (mid, top): (f32, f32), scale: f32) {
+        self.floating_buttons(scene, Origin { mid, top, scale });
+    }
+
     /// The open notch: a row of cards. A card appears once the body has grown past it, so
     /// the window region never cuts one off, and pops with a spring as it does.
     pub(super) fn dashboard(&self, scene: &Scene, (mid, top, half, height): (f32, f32, f32, f32), scale: f32) {
@@ -37,20 +42,24 @@ impl Gfx {
             let horizontal = (half - c.x.abs().max((c.x + c.w).abs()) - 2.0) / 10.0;
             vertical.min(horizontal).clamp(0.0, 1.0)
         };
+        // The dashboard fades out as the clipboard page fades in.
+        let page = scene.motion.page.value.clamp(0.0, 1.0);
+        let dash = |c: &Card| visible(c) * (1.0 - page);
         // `bubble` is the pointer's swell or squash on top of the pop-in.
         let pop = |spring: f32, bubble: f32| Pose { scale: ((0.85 + 0.15 * spring) * bubble).max(0.2), dy: (1.0 - spring) * -8.0 * scale };
         let bubble = |t: layout::Target| scene.motion.bubbles.scale(t);
 
         let motion = scene.motion;
-        self.clock_card(scene, o, visible(&layout::CLOCK), pop(motion.open_time.value, bubble(layout::Target::Card(layout::Dock::Clock))));
+        self.clock_card(scene, o, dash(&layout::CLOCK), pop(motion.open_time.value, bubble(layout::Target::Card(layout::Dock::Clock))));
         // The weather and system cards trail the clock.
-        self.weather_card(scene, o, visible(&layout::WEATHER), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::Weather))));
-        self.system_card(scene, o, visible(&layout::SYSTEM), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::System))));
-        self.media_panel(scene, o, visible(&layout::MEDIA), pop(motion.open_date.value, bubble(layout::Target::Player)));
+        self.weather_card(scene, o, dash(&layout::WEATHER), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::Weather))));
+        self.system_card(scene, o, dash(&layout::SYSTEM), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::System))));
+        self.media_panel(scene, o, dash(&layout::MEDIA), pop(motion.open_date.value, bubble(layout::Target::Player)));
         let dock = scene.island.dock.unwrap_or(scene.island.last_dock);
         // The first row shows as soon as it is inside the body; the list under it as the body grows.
-        let (first, full) = (visible(&dock.card()), visible(&scene.island.dock_card(dock)));
+        let (first, full) = (dash(&dock.card()), dash(&scene.island.dock_card(dock)));
         self.dock_panel(scene, o, first, full, pop(motion.open_date.value, 1.0));
+        self.clipboard_page(scene, o, visible(&layout::CLIP_CARD) * page, pop(motion.page.value, 1.0));
     }
 
     pub(super) fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
@@ -281,12 +290,12 @@ impl Gfx {
         match scene.report {
             Report::Ready(w) => {
                 self.draw_icon(weather::kind(w.code), w.is_day, o.at(c.x + 36.0, c.y + 45.0), 44.0 * o.scale, a);
-                let temp = utf16(&format!("{}\u{b0}", w.temp));
+                let temp = utf16(&format!("{}\u{b0}", crate::settings::temp(w.temp)));
                 self.text_at(&temp, &fonts.temp, white, a, o.at(c.x + 70.0, c.y + 59.0), Align::Left);
                 self.text_at(&utf16(weather::label(w.code)), &fonts.date, accent, a, o.at(left, c.y + 92.0), Align::Left);
                 let city = self.cached_fit(0, &w.city, &fonts.label, c.w - 28.0, o.scale);
                 self.text_at(&city, &fonts.label, white, a, o.at(left, c.y + 112.0), Align::Left);
-                let range = utf16(&format!("H {}\u{b0}   L {}\u{b0}", w.high, w.low));
+                let range = utf16(&format!("H {}\u{b0}   L {}\u{b0}", crate::settings::temp(w.high), crate::settings::temp(w.low)));
                 self.text_at(&range, &fonts.side_num, muted, a, o.at(left, c.y + 131.0), Align::Left);
             }
             other => {

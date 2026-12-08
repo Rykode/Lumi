@@ -2,11 +2,11 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use crate::dashboard::{self, Card, DOCK_Y, Dock};
+use crate::dashboard::{self, Card, DOCK_Y, Dock, Page};
 use crate::spring::Spring;
 
 /// Fixed size of the window the island is drawn inside.
-pub const CANVAS_W: f32 = 600.0;
+pub const CANVAS_W: f32 = 680.0;
 pub const CANVAS_H: f32 = 505.0;
 
 const EXPANDED: (f32, f32) = (520.0, 242.0);
@@ -49,6 +49,8 @@ pub struct Island {
     /// Whether the volume dock shows every audio source, and how many there are.
     pub sources_open: bool,
     pub source_rows: usize,
+    /// The open page. Only the dashboard has docks.
+    pub page: Page,
 }
 
 impl Island {
@@ -65,6 +67,7 @@ impl Island {
             last_dock: Dock::Music,
             sources_open: false,
             source_rows: 1,
+            page: Page::Dashboard,
         }
     }
 
@@ -78,6 +81,16 @@ impl Island {
         }
     }
 
+    /// Switches between the notch and the pill, keeping hover and pin.
+    pub fn set_style(&mut self, style: Style) {
+        if self.style != style {
+            let (hovered, pinned) = (self.hovered, self.pinned);
+            *self = Island::new(style);
+            self.hovered = hovered;
+            self.pinned = pinned;
+        }
+    }
+
     pub fn collapsed_height(&self) -> f32 {
         self.style.collapsed().1
     }
@@ -86,9 +99,18 @@ impl Island {
         self.hovered || self.pinned
     }
 
+    /// How far the floating buttons have appeared: 0 until the body is nearly open, then 1.
+    pub fn floating(&self) -> f32 {
+        ((self.w.value - 490.0) / 24.0).clamp(0.0, 1.0)
+    }
+
     pub fn retarget(&mut self) {
-        // The dock closes with the island, so the next hover opens the plain dashboard.
+        // The dock and page close with the island, so the next hover opens the plain dashboard.
         if !self.expanded() {
+            self.dock = None;
+            self.page = Page::Dashboard;
+        }
+        if self.page != Page::Dashboard {
             self.dock = None;
         }
         if self.dock != Some(Dock::Music) {
@@ -223,6 +245,30 @@ mod tests {
         let (_, min_y, _, _) = bounds(&island.outline(1.0, 0.0));
         assert!(min_y.abs() < 0.01);
         assert_eq!(Style::Pill.top_margin(), 8.0);
+    }
+
+    #[test]
+    fn pages_close_their_docks_and_collapse_to_the_dashboard() {
+        let mut island = Island::new(Style::Notch);
+        island.hovered = true;
+        island.dock = Some(Dock::Clock);
+        island.page = Page::Clipboard;
+        island.retarget();
+        assert_eq!(island.dock, None);
+        assert_eq!(island.h.target, EXPANDED.1);
+        island.hovered = false;
+        island.retarget();
+        assert_eq!(island.page, Page::Dashboard);
+    }
+
+    #[test]
+    fn floating_buttons_wait_for_the_body_to_open() {
+        let mut island = Island::new(Style::Notch);
+        assert_eq!(island.floating(), 0.0);
+        island.w.value = 520.0;
+        assert_eq!(island.floating(), 1.0);
+        island.w.value = 480.0;
+        assert_eq!(island.floating(), 0.0);
     }
 
     #[test]

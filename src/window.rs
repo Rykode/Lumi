@@ -12,12 +12,13 @@ use windows::{
 
 use crate::clock::ms_until_next_minute;
 use crate::island::{CANVAS_H, CANVAS_W, Island, Style};
-use crate::dashboard::{self, Button, Dock, Hit, Shown, Target};
+use crate::dashboard::{self, Button, Dock, Floating, Hit, Shown, Target};
 use crate::media::{self, Command, WM_MEDIA};
 use crate::weather::{self, Report, WM_WEATHER};
 
 // Not exported by the windows crate's feature set; value from winuser.h.
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_CLIPBOARDUPDATE: u32 = 0x031D;
 
 // Shared by the window procedure and the main loop (same thread, short borrows).
 thread_local! {
@@ -28,6 +29,8 @@ thread_local! {
     pub static STATS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static MEDIA_TICK: Cell<bool> = const { Cell::new(false) };
     pub static WAVE_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static CLIP_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static SETTINGS_TICK: Cell<bool> = const { Cell::new(false) };
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
     /// The slider being dragged (seek or volume), with the mouse captured.
@@ -83,7 +86,15 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
         let dock = i.dock.filter(|d| past(&d.card()));
         let list = dock == Some(Dock::Music) && i.sources_open && past(&i.dock_card(Dock::Music));
         let rows = if list { i.source_rows.min(dashboard::MAX_SOURCES).min(media::source_count()) } else { 0 };
-        Shown { player: past(&dashboard::MEDIA), cards: past(&dashboard::CLOCK), dock, sources: rows }
+        Shown {
+            player: past(&dashboard::MEDIA),
+            cards: past(&dashboard::CLOCK),
+            dock,
+            sources: rows,
+            floating: i.floating() > 0.6,
+            page: i.page,
+            clip_rows: crate::clipboard::count().min(dashboard::CLIP_ROWS),
+        }
     });
     let hit = dashboard::hit(dx, dy, shown)?;
     let live = match hit {
@@ -218,19 +229,32 @@ pub fn layout(hwnd: HWND, top_margin: f32) -> Result<(u32, u32, f32)> {
     }
 }
 
-/// Clips the window to the island outline, so clicks outside it reach the apps below.
-pub fn apply_region(hwnd: HWND, outline: &[(f32, f32)]) {
-    let points: Vec<POINT> =
-        outline.iter().map(|&(x, y)| POINT { x: x.round() as i32, y: y.round() as i32 }).collect();
+/// Clips the window to the union of `shapes` (the island and the buttons beside it), so clicks
+/// outside them reach the apps below.
+pub fn apply_region(hwnd: HWND, shapes: &[Vec<(f32, f32)>]) {
     unsafe {
-        let rgn = CreatePolygonRgn(&points, WINDING);
+        let mut union = HRGN::default();
+        for shape in shapes {
+            let points: Vec<POINT> =
+                shape.iter().map(|&(x, y)| POINT { x: x.round() as i32, y: y.round() as i32 }).collect();
+            let rgn = CreatePolygonRgn(&points, WINDING);
+            if rgn.is_invalid() {
+                continue;
+            }
+            if union.is_invalid() {
+                union = rgn;
+            } else {
+                CombineRgn(Some(union), Some(union), Some(rgn), RGN_OR);
+                let _ = DeleteObject(rgn.into());
+            }
+        }
         // A null region would remove the clip, so keep the old one.
-        if rgn.is_invalid() {
+        if union.is_invalid() {
             return;
         }
         // The system owns the region after a successful call.
-        if SetWindowRgn(hwnd, Some(rgn), false) == 0 {
-            let _ = DeleteObject(rgn.into());
+        if SetWindowRgn(hwnd, Some(union), false) == 0 {
+            let _ = DeleteObject(union.into());
         }
     }
 }
@@ -317,6 +341,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             }
                         }
                         Some(Hit::Card(dock)) => toggle_dock(dock),
+                        Some(Hit::Floating(Floating::Page(page))) => with_island(|i| i.page = page),
+                        Some(Hit::Floating(Floating::Settings)) => crate::settings::open(),
+                        Some(Hit::ClipRow(i)) => {
+                            crate::clipboard::copy_back(hwnd, i);
+                            CLIP_TICK.set(true);
+                        }
+                        Some(Hit::ClipClear) => {
+                            crate::clipboard::clear();
+                            CLIP_TICK.set(true);
+                        }
                         _ => {}
                     },
                 }
@@ -363,6 +397,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_TIMER if wparam.0 == CLOCK_TIMER => {
                 CLOCK_TICK.set(true);
                 arm_clock_timer(hwnd);
+                LRESULT(0)
+            }
+            WM_CLIPBOARDUPDATE => {
+                crate::clipboard::on_update(hwnd);
+                CLIP_TICK.set(true);
                 LRESULT(0)
             }
             WM_MEDIA => {

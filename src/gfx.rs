@@ -505,7 +505,7 @@ impl Gfx {
                 self.now_playing(media, island.style, time, music * idle_alpha, (mid, top + island.collapsed_height() / 2.0), half, scale, idle_pose);
             }
             // Only the notch is wide enough; the pill keeps just the time.
-            if let (true, true, Style::Notch, Report::Ready(w)) = (self.look.flanks, music < 0.99, island.style, report) {
+            if let (true, true, Style::Notch, Report::Ready(w)) = (self.look.flanks && crate::settings::get().flanks, music < 0.99, island.style, report) {
                 let (base, offset) = (idle_base - 0.3, 58.0);
                 let dim = idle_alpha * 0.9 * (1.0 - music);
                 let day_w = wide(&clock.day, &self.fonts.side_text);
@@ -513,7 +513,7 @@ impl Gfx {
                 self.text_line(&clock.day, &self.fonts.side_text, self.look.suffix, a, (px(mid - offset), px(base)), idle_pose);
 
                 // A small icon and the temperature, centred as a pair.
-                let temp: Vec<u16> = format!("{}\u{b0}", w.temp).encode_utf16().collect();
+                let temp: Vec<u16> = format!("{}\u{b0}", crate::settings::temp(w.temp)).encode_utf16().collect();
                 let temp_w = wide(&temp, &self.fonts.side_num);
                 let group = 17.0 + 4.0 + temp_w;
                 let icon_x = offset - group / 2.0 + 8.5;
@@ -527,6 +527,7 @@ impl Gfx {
             if height > 40.0 {
                 self.dashboard(scene, (mid, top, half, height), scale);
             }
+            self.floating(scene, (mid, top), scale);
 
             self.ctx.EndDraw(None, None)
         }
@@ -542,6 +543,7 @@ pub struct Scene<'a> {
     pub stats: &'a Stats,
     pub media: &'a Media,
     pub motion: &'a Motion,
+    pub clips: &'a [crate::clipboard::Clip],
     /// Seconds into the wave's cycle (`dashboard::WAVE_PERIOD`), kept small so it stays precise.
     pub time: f32,
 }
@@ -878,7 +880,7 @@ mod preview {
 
     pub fn render_dock(style: Style, open: bool, dock: Option<crate::dashboard::Dock>, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
         let (island, clock, motion) = (island_with(style, open, dock), Clock::fixed(time), settled(open, time));
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, time: 0.4 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, clips: &[], time: 0.4 })
     }
 
     /// The volume dock with the audio sources opened.
@@ -889,7 +891,7 @@ mod preview {
         island.w.snap();
         island.h.snap();
         let (clock, motion) = (Clock::fixed("12:44"), settled(true, "12:44"));
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], time: 0.3 })
     }
 
     /// The open notch with the pointer on something: `hover` and `pressed` are aimed and the springs run `steps` frames.
@@ -901,7 +903,43 @@ mod preview {
         for _ in 0..steps {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], time: 0.3 })
+    }
+
+    fn sample_clips(n: usize) -> Vec<crate::clipboard::Clip> {
+        let now = std::time::Instant::now();
+        let ago = |secs: u64| now.checked_sub(std::time::Duration::from_secs(secs)).unwrap_or(now);
+        [
+            ("https://doc.rust-lang.org/std/collections/struct.HashMap.html", 3),
+            ("cargo test --release -- --nocapture frame_cost", 95),
+            ("Meeting moved to Thursday, 3 pm, room B. Bring the budget sheet and the new floor plans.", 420),
+            ("fn main() {
+    println!(\"hello\");
+}", 2300),
+            ("saad.aziz@example.com", 7300),
+            ("A very long line that goes on and on and on and on and on and on and on and on and on and on and on and on and on", 90000),
+            ("seventh, not drawn", 99000),
+        ]
+        .into_iter()
+        .take(n)
+        .map(|(text, secs)| crate::clipboard::Clip { text: text.into(), at: ago(secs) })
+        .collect()
+    }
+
+    /// The open notch on the clipboard page, settled, with the pointer on `hover`.
+    pub fn render_clipboard(scale: f32, clips: usize, hover: Option<crate::dashboard::Target>) -> (u32, u32, Vec<u8>) {
+        let mut island = island(Style::Notch, true);
+        island.page = crate::dashboard::Page::Clipboard;
+        island.retarget();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(true, "12:44");
+        motion.set_page(crate::dashboard::Page::Clipboard);
+        motion.bubbles.aim(hover, None);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        let list = sample_clips(clips);
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, time: 0.3 })
     }
 
     /// The collapsed notch while music plays.
@@ -913,7 +951,7 @@ mod preview {
         for _ in 0..600 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], time: 0.3 })
     }
 
     /// A digit part-way through its hop in the open notch.
@@ -925,7 +963,7 @@ mod preview {
         for _ in 0..5 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, time: 0.4 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], time: 0.4 })
     }
 
     /// Draws whatever this PC is playing, with its real cover: `LUMI_PREVIEW_DIR=<dir> cargo test live_music -- --ignored`.
@@ -954,7 +992,7 @@ mod preview {
         let (report, media, stats) = (weather(), media(true), stats());
         let started = std::time::Instant::now();
         for i in 0..200 {
-            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: i as f32 / 30.0 };
+            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &[], time: i as f32 / 30.0 };
             gfx.render(&scene, scale).unwrap();
         }
         println!("open frame: {:.2} ms each", started.elapsed().as_secs_f64() * 1000.0 / 200.0);
@@ -977,7 +1015,7 @@ mod preview {
         let (report, media, stats) = (weather(), media(true), stats());
         let started = std::time::Instant::now();
         for i in 0..200 {
-            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: i as f32 / 30.0 % 1.6 };
+            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &[], time: i as f32 / 30.0 % 1.6 };
             gfx.render(&scene, scale).unwrap();
         }
         println!("collapsed frame: {:.2} ms each", started.elapsed().as_secs_f64() * 1000.0 / 200.0);
@@ -1019,6 +1057,10 @@ mod preview {
             shots.push(("hover_card", render_pointer(2.0, Some(Target::Card(Dock::Clock)), None, 240)));
             shots.push(("press_player", render_pointer(2.0, Some(Target::Player), Some(Target::Player), 240)));
         }
+        shots.push(("clipboard", render_clipboard(2.0, 7, None)));
+        shots.push(("clipboard_1x", render_clipboard(1.0, 7, None)));
+        shots.push(("clipboard_hover", render_clipboard(2.0, 5, Some(crate::dashboard::Target::ClipRow(1)))));
+        shots.push(("clipboard_empty", render_clipboard(2.0, 0, None)));
         shots.push(("idle_music", render_music(Style::Notch, 3.0, &ready)));
         shots.push(("idle_music_1x", render_music(Style::Notch, 1.0, &ready)));
         shots.push(("pill_music", render_music(Style::Pill, 3.0, &ready)));

@@ -247,6 +247,7 @@ mod tests {
     /// One test, because it points APPDATA at a scratch folder.
     #[test]
     fn save_cancel_and_clear() {
+        let _guard = crate::appdata_lock();
         let dir = std::env::temp_dir().join(format!("lumi-dialog-test-{}", std::process::id()));
         unsafe { std::env::set_var("APPDATA", &dir) };
         let file = dir.join("Lumi").join("city.txt");

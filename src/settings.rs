@@ -1,0 +1,179 @@
+//! Lumi's settings: what they are, where they are saved, and the window that edits them.
+
+mod startup;
+mod window;
+
+use std::cell::Cell;
+use std::path::PathBuf;
+
+use crate::island::Style;
+
+pub use window::{handles, open};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Settings {
+    pub style: Style,
+    pub fahrenheit: bool,
+    /// The date and the weather beside the time in the closed notch.
+    pub flanks: bool,
+    /// The cover and bars in the closed notch while music plays.
+    pub music: bool,
+    /// Whether copies are added to the clipboard history.
+    pub clipboard: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { style: Style::Notch, fahrenheit: false, flanks: true, music: true, clipboard: true }
+    }
+}
+
+impl Settings {
+    /// Reads `key=value` lines. Anything unknown or unreadable keeps its default.
+    pub fn parse(text: &str) -> Self {
+        let mut s = Self::default();
+        for line in text.lines() {
+            let Some((key, value)) = line.trim().trim_start_matches('\u{feff}').split_once('=') else {
+                continue;
+            };
+            let on = |v: &str| v.trim().eq_ignore_ascii_case("true");
+            let value = value.trim();
+            match key.trim() {
+                "style" => {
+                    s.style = if value.eq_ignore_ascii_case("pill") { Style::Pill } else { Style::Notch };
+                }
+                "fahrenheit" => s.fahrenheit = on(value),
+                "flanks" => s.flanks = on(value),
+                "music" => s.music = on(value),
+                "clipboard" => s.clipboard = on(value),
+                _ => {}
+            }
+        }
+        s
+    }
+
+    pub fn to_text(self) -> String {
+        let style = if self.style == Style::Pill { "pill" } else { "notch" };
+        format!(
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\n",
+            self.fahrenheit, self.flanks, self.music, self.clipboard
+        )
+    }
+}
+
+/// A Celsius reading as it should be shown.
+pub fn degrees(celsius: i32, fahrenheit: bool) -> i32 {
+    if fahrenheit { (celsius as f32 * 9.0 / 5.0 + 32.0).round() as i32 } else { celsius }
+}
+
+thread_local! {
+    static CURRENT: Cell<Option<Settings>> = const { Cell::new(None) };
+}
+
+fn path() -> Option<PathBuf> {
+    Some(std::path::Path::new(&std::env::var_os("APPDATA")?).join("Lumi").join("settings.txt"))
+}
+
+pub fn load() -> Settings {
+    path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| Settings::parse(&t)).unwrap_or_default()
+}
+
+fn save(settings: Settings) {
+    let Some(path) = path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, settings.to_text());
+}
+
+/// The settings in force. Read from the file on first use.
+pub fn get() -> Settings {
+    CURRENT.get().unwrap_or_else(|| {
+        let loaded = load();
+        CURRENT.set(Some(loaded));
+        loaded
+    })
+}
+
+/// Changes the settings in memory only, for a command-line override.
+pub fn set_for_session(change: impl FnOnce(&mut Settings)) {
+    let mut s = get();
+    change(&mut s);
+    CURRENT.set(Some(s));
+}
+
+/// Changes and saves the settings, and tells the main loop to apply them.
+pub fn update(change: impl FnOnce(&mut Settings)) {
+    let before = get();
+    let mut s = before;
+    change(&mut s);
+    if s != before {
+        CURRENT.set(Some(s));
+        save(s);
+        crate::window::SETTINGS_TICK.set(true);
+    }
+}
+
+/// Today's temperature text for a Celsius value, without the degree sign.
+pub fn temp(celsius: i32) -> i32 {
+    degrees(celsius, get().fahrenheit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_when_the_file_is_missing_or_junk() {
+        assert_eq!(Settings::parse(""), Settings::default());
+        assert_eq!(Settings::parse("nonsense\n=\nstyle"), Settings::default());
+    }
+
+    #[test]
+    fn settings_round_trip_through_text() {
+        let s = Settings { style: Style::Pill, fahrenheit: true, flanks: false, music: false, clipboard: false };
+        assert_eq!(Settings::parse(&s.to_text()), s);
+        assert_eq!(Settings::parse(&Settings::default().to_text()), Settings::default());
+    }
+
+    #[test]
+    fn parsing_tolerates_spacing_case_and_unknown_keys() {
+        let s = Settings::parse("\u{feff} style = PILL \nfahrenheit=TRUE\nfuture=1\nmusic=false\r\n");
+        assert_eq!(s.style, Style::Pill);
+        assert!(s.fahrenheit && !s.music && s.flanks);
+    }
+
+    #[test]
+    fn fahrenheit_converts_and_celsius_passes_through() {
+        assert_eq!(degrees(0, true), 32);
+        assert_eq!(degrees(100, true), 212);
+        assert_eq!(degrees(-40, true), -40);
+        assert_eq!(degrees(21, true), 70);
+        assert_eq!(degrees(21, false), 21);
+    }
+
+    /// One test, because it points APPDATA at a scratch folder.
+    #[test]
+    fn updates_are_saved_and_flag_the_main_loop() {
+        let _guard = crate::appdata_lock();
+        let dir = std::env::temp_dir().join(format!("lumi-settings-test-{}", std::process::id()));
+        unsafe { std::env::set_var("APPDATA", &dir) };
+        crate::window::SETTINGS_TICK.set(false);
+
+        update(|s| s.fahrenheit = true);
+        assert!(crate::window::SETTINGS_TICK.replace(false));
+        assert!(load().fahrenheit);
+        assert_eq!(temp(0), 32);
+
+        update(|s| s.fahrenheit = true);
+        assert!(!crate::window::SETTINGS_TICK.get(), "no change, no flag");
+
+        set_for_session(|s| s.style = Style::Pill);
+        assert_eq!(get().style, Style::Pill);
+        assert_eq!(load().style, Style::Notch, "a session override is not saved");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

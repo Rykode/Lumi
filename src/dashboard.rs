@@ -129,6 +129,10 @@ pub enum Hit {
     Player,
     /// One of the three top cards, which open and close their dock.
     Card(Dock),
+    Floating(Floating),
+    /// Entry `i` of the clipboard history.
+    ClipRow(usize),
+    ClipClear,
 }
 
 /// A part of the open notch that answers the pointer with a bubbly swell and squash.
@@ -141,10 +145,13 @@ pub enum Target {
     Seek,
     Volume,
     Source(usize),
+    Floating(Floating),
+    ClipRow(usize),
+    ClipClear,
 }
 
 impl Target {
-    pub const COUNT: usize = 10 + MAX_SOURCES;
+    pub const COUNT: usize = 20 + CLIP_ROWS;
 
     pub fn index(self) -> usize {
         match self {
@@ -159,6 +166,11 @@ impl Target {
             Target::Seek => 8,
             Target::Volume => 9,
             Target::Source(i) => 10 + i.min(MAX_SOURCES - 1),
+            Target::Floating(Floating::Page(Page::Dashboard)) => 16,
+            Target::Floating(Floating::Page(Page::Clipboard)) => 17,
+            Target::Floating(Floating::Settings) => 18,
+            Target::ClipClear => 19,
+            Target::ClipRow(i) => 20 + i.min(CLIP_ROWS - 1),
         }
     }
 
@@ -166,6 +178,9 @@ impl Target {
         [Target::Button(Button::Previous), Target::Button(Button::PlayPause), Target::Button(Button::Next), Target::Arrow, Target::Player, Target::Card(Dock::Clock), Target::Card(Dock::Weather), Target::Card(Dock::System), Target::Seek, Target::Volume]
             .into_iter()
             .chain((0..MAX_SOURCES).map(Target::Source))
+            .chain(Floating::ALL.into_iter().map(Target::Floating))
+            .chain([Target::ClipClear])
+            .chain((0..CLIP_ROWS).map(Target::ClipRow))
     }
 
     /// How much bigger it gets while the pointer is over it (0.1 = 10 %).
@@ -175,6 +190,9 @@ impl Target {
             Target::Arrow => 0.12,
             Target::Player | Target::Card(_) => 0.012,
             Target::Seek | Target::Volume | Target::Source(_) => 0.25,
+            Target::Floating(_) => 0.12,
+            Target::ClipClear => 0.08,
+            Target::ClipRow(_) => 0.012,
         }
     }
 
@@ -185,6 +203,9 @@ impl Target {
             Target::Arrow => -0.18,
             Target::Player | Target::Card(_) => -0.025,
             Target::Seek | Target::Volume | Target::Source(_) => 0.5,
+            Target::Floating(_) => -0.18,
+            Target::ClipClear => -0.14,
+            Target::ClipRow(_) => -0.03,
         }
     }
 
@@ -197,8 +218,70 @@ impl Target {
             Hit::Arrow => Target::Arrow,
             Hit::Player => Target::Player,
             Hit::Card(d) => Target::Card(d),
+            Hit::Floating(f) => Target::Floating(f),
+            Hit::ClipRow(i) => Target::ClipRow(i),
+            Hit::ClipClear => Target::ClipClear,
         }
     }
+}
+
+/// The pages of the open notch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Page {
+    #[default]
+    Dashboard,
+    Clipboard,
+}
+
+/// A round button floating beside the open notch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Floating {
+    Page(Page),
+    Settings,
+}
+
+impl Floating {
+    pub const ALL: [Floating; 3] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Settings];
+
+    /// Centre and radius, in DIPs from the notch's centre.
+    pub fn spot(self) -> (f32, f32, f32) {
+        match self {
+            Floating::Page(Page::Dashboard) => (-296.0, 34.0, 17.0),
+            Floating::Page(Page::Clipboard) => (-296.0, 80.0, 17.0),
+            Floating::Settings => (296.0, 34.0, 17.0),
+        }
+    }
+}
+
+/// Outlines (in pixels) of the floating buttons and of the strips joining each to the body, so
+/// the pointer can cross the gap without leaving the window and closing the notch.
+pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f32)>> {
+    let mid = canvas_w / 2.0;
+    Floating::ALL
+        .into_iter()
+        .flat_map(|f| {
+            let (cx, cy, r) = f.spot();
+            let r = r + grow;
+            let circle: Vec<(f32, f32)> = (0..24)
+                .map(|i| {
+                    let a = i as f32 / 24.0 * std::f32::consts::TAU;
+                    ((mid + cx + r * a.cos()) * scale, (cy + r * a.sin()) * scale)
+                })
+                .collect();
+            let (from, to) = (mid + cx.signum() * 240.0, mid + cx);
+            let strip = vec![(from * scale, (cy - r) * scale), (to * scale, (cy - r) * scale), (to * scale, (cy + r) * scale), (from * scale, (cy + r) * scale)];
+            [circle, strip]
+        })
+        .collect()
+}
+
+/// The clipboard page: one card holding a header and the newest entries.
+pub const CLIP_CARD: Card = Card { x: -246.0, y: 14.0, w: 492.0, h: 216.0 };
+pub const CLIP_CLEAR: Card = Card { x: 246.0 - 84.0, y: 14.0 + 10.0, w: 70.0, h: 26.0 };
+pub const CLIP_ROWS: usize = 6;
+
+pub fn clip_row(i: usize) -> Card {
+    Card { x: -246.0 + 10.0, y: 14.0 + 46.0 + 28.0 * i as f32, w: 472.0, h: 26.0 }
 }
 
 /// Which parts of the open notch are drawn, and so can be hit.
@@ -210,9 +293,28 @@ pub struct Shown {
     pub dock: Option<Dock>,
     /// How many audio source rows are drawn under the volume dock's first row.
     pub sources: usize,
+    /// The round buttons beside the notch.
+    pub floating: bool,
+    pub page: Page,
+    /// How many clipboard rows are drawn.
+    pub clip_rows: usize,
 }
 
 pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
+    if shown.floating {
+        for f in Floating::ALL {
+            let (cx, cy, r) = f.spot();
+            if (dx - cx).powi(2) + (dy - cy).powi(2) <= r * r {
+                return Some(Hit::Floating(f));
+            }
+        }
+    }
+    if shown.page == Page::Clipboard {
+        if shown.clip_rows > 0 && CLIP_CLEAR.contains(dx, dy) {
+            return Some(Hit::ClipClear);
+        }
+        return (0..shown.clip_rows.min(CLIP_ROWS)).find(|&i| clip_row(i).contains(dx, dy)).map(Hit::ClipRow);
+    }
     for button in Button::ALL.into_iter().filter(|_| shown.player) {
         let (cx, cy, r) = button.spot();
         if (dx - cx).powi(2) + (dy - cy).powi(2) <= r * r {
@@ -389,7 +491,15 @@ mod tests {
         assert!(!WEATHER.contains(-100.0, 60.0));
     }
 
-    const BOTH: Shown = Shown { player: true, cards: true, dock: Some(Dock::Music), sources: 3 };
+    const BOTH: Shown = Shown {
+        player: true,
+        cards: true,
+        dock: Some(Dock::Music),
+        sources: 3,
+        floating: true,
+        page: Page::Dashboard,
+        clip_rows: 0,
+    };
 
     #[test]
     fn buttons_sit_inside_the_player_and_do_not_overlap() {
@@ -460,6 +570,42 @@ mod tests {
         assert_eq!(Target::from_hit(Hit::Source(2)).index(), 12);
         // Buttons squash when pressed; slider thumbs swell.
         assert!(Target::Button(Button::PlayPause).press() < 0.0 && Target::Volume.press() > 0.0);
+    }
+
+    #[test]
+    fn the_floating_buttons_and_the_clipboard_page_are_hit() {
+        for f in Floating::ALL {
+            let (cx, cy, _) = f.spot();
+            assert_eq!(hit(cx, cy, BOTH), Some(Hit::Floating(f)));
+            assert_ne!(hit(cx, cy, Shown { floating: false, ..BOTH }), Some(Hit::Floating(f)));
+        }
+        // Floating buttons sit outside the 520-wide body and do not overlap each other.
+        for f in Floating::ALL {
+            assert!(f.spot().0.abs() - f.spot().2 > 260.0);
+        }
+        let (a, b) = (Floating::Page(Page::Dashboard).spot(), Floating::Page(Page::Clipboard).spot());
+        assert!(((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() > a.2 + b.2);
+
+        let clips = Shown { page: Page::Clipboard, clip_rows: 3, ..BOTH };
+        assert_eq!(hit(clip_row(1).x + 40.0, clip_row(1).y + 5.0, clips), Some(Hit::ClipRow(1)));
+        assert_eq!(hit(clip_row(4).x + 40.0, clip_row(4).y + 5.0, clips), None, "rows that are not drawn");
+        assert_eq!(hit(CLIP_CLEAR.x + 10.0, CLIP_CLEAR.y + 5.0, clips), Some(Hit::ClipClear));
+        let empty = Shown { clip_rows: 0, ..clips };
+        assert_eq!(hit(CLIP_CLEAR.x + 10.0, CLIP_CLEAR.y + 5.0, empty), None, "nothing to clear");
+        // The dashboard's parts do not answer while the clipboard page is open.
+        assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, clips), None);
+        assert!(clip_row(CLIP_ROWS - 1).y + 26.0 <= CLIP_CARD.y + CLIP_CARD.h);
+    }
+
+    #[test]
+    fn the_floating_region_stays_inside_the_canvas() {
+        for scale in [1.0, 1.5] {
+            for shape in floating_region(680.0, scale, 2.0) {
+                assert!(shape.iter().all(|p| p.0 >= 0.0 && p.0 <= 680.0 * scale && p.1 >= 0.0 && p.1 <= 505.0 * scale));
+            }
+        }
+        // Three buttons, each with a strip across the gap to the body.
+        assert_eq!(floating_region(680.0, 1.0, 0.0).len(), 6);
     }
 
     #[test]

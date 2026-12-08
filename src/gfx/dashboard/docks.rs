@@ -184,7 +184,7 @@ impl Gfx {
             let label = if i == 0 { "Now" } else { hour.label.as_str() };
             self.text_at(&utf16(label), &fonts.side_text, label_rgb, a, o.at(x, c.y + 20.0), Align::Center);
             self.draw_icon(weather::kind(hour.code), hour.is_day, o.at(x, c.y + 43.0), 26.0 * s, a);
-            self.text_at(&utf16(&format!("{}\u{b0}", hour.temp)), &fonts.side_num, white, a, o.at(x, c.y + 74.0), Align::Center);
+            self.text_at(&utf16(&format!("{}\u{b0}", crate::settings::temp(hour.temp))), &fonts.side_num, white, a, o.at(x, c.y + 74.0), Align::Center);
         }
         self.clear_pose();
     }
