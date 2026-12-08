@@ -56,7 +56,7 @@ fn over_weather(x: i32, y: i32) -> bool {
     let s = SCALE.get();
     let (dx, dy) = (x as f32 / s, y as f32 / s);
     let mid = CANVAS_W / 2.0;
-    with_island(|i| i.progress() > 0.8) && dx > mid + 4.0 && dx < mid + 196.0 && dy > 8.0 && dy < 98.0
+    with_island(|i| i.progress() > 0.5) && dx > mid + 4.0 && dx < mid + 196.0 && dy > 8.0 && dy < 98.0
 }
 
 pub fn with_island<R>(f: impl FnOnce(&mut Island) -> R) -> R {

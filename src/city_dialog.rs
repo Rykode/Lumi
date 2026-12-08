@@ -6,7 +6,7 @@ use windows::{
         Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -71,7 +71,8 @@ unsafe fn create() -> Result<()> {
         AdjustWindowRectExForDpi(&mut frame, style, false, WINDOW_EX_STYLE(0), dpi)?;
         let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
         let x = info.rcWork.left + ((info.rcWork.right - info.rcWork.left) - w) / 2;
-        let y = info.rcWork.top + (96.0 * s) as i32;
+        // Below the open island, which is topmost and reaches about 114 DIPs down.
+        let y = info.rcWork.top + (128.0 * s) as i32;
 
         let dialog = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -91,7 +92,6 @@ unsafe fn create() -> Result<()> {
         // Tests build the dialog without showing it, so they never steal focus.
         #[cfg(not(test))]
         {
-            use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
             let _ = ShowWindow(dialog, SW_SHOW);
             let _ = SetForegroundWindow(dialog);
             let _ = SetFocus(Some(EDIT.get()));
@@ -164,7 +164,15 @@ unsafe fn build(dialog: HWND) -> Result<()> {
         EDIT.set(edit);
         SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(80)), None);
         if let Some(current) = weather::city() {
-            let _ = SetWindowTextW(edit, &HSTRING::from(current));
+            // SetWindowText ignores EM_LIMITTEXT, so cut a long hand-edited name here.
+            let mut name = String::new();
+            for c in current.chars() {
+                if name.encode_utf16().count() + c.len_utf16() > 80 {
+                    break;
+                }
+                name.push(c);
+            }
+            let _ = SetWindowTextW(edit, &HSTRING::from(name));
         }
         SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
         Ok(())
@@ -173,7 +181,7 @@ unsafe fn build(dialog: HWND) -> Result<()> {
 
 fn save() {
     let edit = EDIT.get();
-    let mut buf = [0u16; 128];
+    let mut buf = [0u16; 256];
     let n = unsafe { GetWindowTextW(edit, &mut buf) }.max(0) as usize;
     weather::set_city(&String::from_utf16_lossy(&buf[..n]));
 }
@@ -198,6 +206,11 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     }
                     _ => {}
                 }
+                LRESULT(0)
+            }
+            // The default handler would focus the frame; keep typing going to the edit box.
+            WM_SETFOCUS => {
+                let _ = SetFocus(Some(EDIT.get()));
                 LRESULT(0)
             }
             WM_CLOSE => {
