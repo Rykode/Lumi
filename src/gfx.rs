@@ -543,6 +543,30 @@ impl Gfx {
         }
     }
 
+    /// A small analogue clock inside a round button: ticks for the hours (longer at 12, 3, 6 and 9), an hour hand
+    /// and a minute hand, and an accent dot in the middle.
+    #[allow(clippy::too_many_arguments)]
+    fn clock_face(&self, centre: (f32, f32), radius: f32, hour: u32, minute: u32, bright: bool, alpha: f32, scale: f32) {
+        let tau = std::f32::consts::TAU;
+        let ink = if bright { self.look.hour } else { (self.look.hour.0 * 0.85, self.look.hour.1 * 0.85, self.look.hour.2 * 0.85) };
+        let point = |turn: f32, r: f32| (centre.0 + r * (tau * turn - std::f32::consts::FRAC_PI_2).cos(), centre.1 + r * (tau * turn - std::f32::consts::FRAC_PI_2).sin());
+        // The hour marks.
+        for h in 0..12 {
+            let main = h % 3 == 0;
+            let (outer, inner) = (radius, radius * if main { 0.74 } else { 0.86 });
+            let turn = h as f32 / 12.0;
+            self.stroke_path(&[point(turn, inner), point(turn, outer)], if main { 1.7 * scale } else { 1.0 * scale }, if main { ink } else { self.look.suffix }, alpha * if main { 0.95 } else { 0.7 });
+        }
+        // The hands: the hour hand moves on with the minutes.
+        let minute_turn = minute as f32 / 60.0;
+        let hour_turn = ((hour % 12) as f32 + minute_turn) / 12.0;
+        self.stroke_path(&[centre, point(hour_turn, radius * 0.5)], 2.3 * scale, ink, alpha);
+        self.stroke_path(&[centre, point(minute_turn, radius * 0.72)], 1.7 * scale, ink, alpha);
+        let dot = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: 1.7 * scale, radiusY: 1.7 * scale };
+        self.color(self.look.accent, alpha);
+        unsafe { self.ctx.FillEllipse(&dot, &self.brush) };
+    }
+
     /// How far the progress border pushes the radius out at `angle`: nothing outside the stretch that runs
     /// `sweep` radians from `from`, inside it fourteen lobes of height `amp` that travel with `phase`,
     /// easing to nothing at both ends.
@@ -815,10 +839,8 @@ impl Gfx {
                     self.ctx.DrawEllipse(&rim, &self.brush, scale, None::<&ID2D1StrokeStyle>);
                 }
                 if id == 2 {
-                    // The button that puts the download away shows the time: that is where it goes back to.
-                    let time_text = String::from_utf16_lossy(&clock.time);
-                    let short: Vec<u16> = time_text.split_whitespace().next().unwrap_or("").encode_utf16().collect();
-                    self.text_at(&short, &self.fonts.date, if hot { self.look.hour } else { self.look.suffix }, a, (centre.0, centre.1 + 5.0 * scale), Align::Center);
+                    // The button that puts the download away is a little clock: that is where it goes back to.
+                    self.clock_face(centre, radius - 3.0 * scale, clock.hour, clock.minute, hot, a, scale);
                 } else {
                     self.glyph(icon, (centre.0 + f32::from(id.clamp(-1, 1)) * -0.5 * scale, centre.1), size * scale, Ink::new(ink, a));
                 }
