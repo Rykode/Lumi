@@ -121,6 +121,10 @@ pub struct Island {
     pub live_count: usize,
     pub live_index: usize,
     pub arrow_hot: i8,
+    /// The activity on show is a download, so a button can put it away; and a download is going on but
+    /// put away, so a button can bring it back.
+    pub live_park: bool,
+    pub restore: bool,
     /// How many of the microphone, camera and location are in use: each adds an icon to the closed notch.
     pub sensors: usize,
     /// Whether something is there to play, so the dashboard shows its player row.
@@ -160,6 +164,8 @@ impl Island {
             live_count: 0,
             live_index: 0,
             arrow_hot: 0,
+            live_park: false,
+            restore: false,
             sensors: 0,
             player: true,
             agent: 0,
@@ -238,16 +244,53 @@ impl Island {
         Some(([(-x, h / 2.0), (x, h / 2.0)], r))
     }
 
-    /// Outlines of the arrows' buttons in pixels, for the window region, grown by `grow` and made roomy
-    /// enough for the swell when the pointer is on them.
+    /// The round button that puts a download away, back to the time notch: just right of the chip (and
+    /// of the arrows when there are some). Centre and radius, like `live_arrow_spots`.
+    pub fn park_spot(&self) -> Option<((f32, f32), f32)> {
+        let (w, h) = self.live?;
+        if self.expanded() || !self.live_park {
+            return None;
+        }
+        let r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
+        let first = w / 2.0 + 8.0 + 6.0 + r;
+        let x = if self.live_count >= 2 { first + 2.0 * r + 6.0 } else { first };
+        Some(((x, h / 2.0), r))
+    }
+
+    /// The round button that brings a put-away download back, beside the closed notch.
+    pub fn restore_spot(&self) -> Option<((f32, f32), f32)> {
+        if self.live.is_some() || !self.restore || self.expanded() {
+            return None;
+        }
+        let (w, h) = self.closed_size();
+        let r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
+        Some(((w / 2.0 + 8.0 + 6.0 + r, h / 2.0), r))
+    }
+
+    /// Every round button beside the notch now: its id (-1 previous, 1 next, 2 put away, 3 bring back),
+    /// centre and radius.
+    pub fn side_buttons(&self) -> Vec<(i8, (f32, f32), f32)> {
+        let mut out = Vec::new();
+        if let Some((spots, r)) = self.live_arrow_spots() {
+            out.push((-1, spots[0], r));
+            out.push((1, spots[1], r));
+        }
+        if let Some((spot, r)) = self.park_spot() {
+            out.push((2, spot, r));
+        }
+        if let Some((spot, r)) = self.restore_spot() {
+            out.push((3, spot, r));
+        }
+        out
+    }
+
+    /// Outlines of the buttons beside the notch in pixels, for the window region, grown by `grow` and made
+    /// roomy enough for the swell when the pointer is on them.
     pub fn live_arrow_region(&self, scale: f32, grow: f32) -> Vec<Vec<(f32, f32)>> {
-        let Some((spots, r)) = self.live_arrow_spots() else {
-            return Vec::new();
-        };
         let mid = CANVAS_W / 2.0;
-        spots
-            .iter()
-            .map(|&(dx, dy)| {
+        self.side_buttons()
+            .into_iter()
+            .map(|(_, (dx, dy), r)| {
                 (0..24)
                     .map(|i| {
                         let a = i as f32 / 24.0 * std::f32::consts::TAU;
@@ -259,11 +302,10 @@ impl Island {
             .collect()
     }
 
-    /// Which arrow of the live chip is at the point `(dx, dy)` (DIPs from the notch's middle and top):
-    /// -1 on the left, 1 on the right. Only while several activities are going on and the notch is closed.
+    /// Which button beside the notch is at the point `(dx, dy)` (DIPs from the notch's middle and top):
+    /// -1 previous, 1 next, 2 put the download away, 3 bring it back.
     pub fn live_arrow_at(&self, dx: f32, dy: f32) -> Option<i8> {
-        let (spots, r) = self.live_arrow_spots()?;
-        [(-1i8, spots[0]), (1, spots[1])].into_iter().find(|(_, (cx, cy))| (dx - cx).powi(2) + (dy - cy).powi(2) <= (r + 4.0).powi(2)).map(|(side, _)| side)
+        self.side_buttons().into_iter().find(|(_, (cx, cy), r)| (dx - cx).powi(2) + (dy - cy).powi(2) <= (r + 4.0).powi(2)).map(|(id, _, _)| id)
     }
 
     /// Whether only the nudge shows: auto-hide is on and nothing asks for the island.

@@ -716,23 +716,40 @@ impl Gfx {
                 let room = ((2.0 * half - size.0 + 30.0) / 30.0).clamp(0.0, 1.0);
                 let a = live_a * room * (1.0 - (p - 0.05).max(0.0) * 3.0).clamp(0.0, 1.0);
                 self.live_activity(kind, a, (mid, top), size, scale, time);
-                // With several activities going on, round arrow buttons sit outside the notch like the settings button.
-                if let Some((spots, r)) = island.live_arrow_spots() {
-                    for (side, icon, (dx, dy)) in [(-1i8, icons_data::CARET_LEFT, spots[0]), (1, icons_data::CARET_RIGHT, spots[1])] {
-                        let hot = island.arrow_hot == side;
-                        let (centre, radius) = (((mid + dx) * scale, (top + dy) * scale), r * scale);
-                        self.set_matrix(pose_matrix(centre, Pose { scale: ((0.6 + 0.4 * a) * if hot { 1.12 } else { 1.0 }).max(0.2), dy: 0.0 }));
-                        let body = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius, radiusY: radius };
-                        self.color((0.0, 0.0, 0.0), a);
-                        self.ctx.FillEllipse(&body, &self.brush);
-                        // A faint rim keeps the black disc visible on a dark wallpaper, as on the settings button.
-                        self.color(self.look.track, a * 0.7);
-                        let rim = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
-                        self.ctx.DrawEllipse(&rim, &self.brush, scale, None::<&ID2D1StrokeStyle>);
-                        self.glyph(icon, (centre.0 + f32::from(side) * -0.5 * scale, centre.1), 17.0 * scale, Ink::new(if hot { self.look.hour } else { self.look.suffix }, a));
-                    }
-                    self.clear_pose();
+            }
+
+            // Round buttons beside the notch, like the settings button: arrows between activities, an arrow
+            // that puts a download away, and the button that brings it back.
+            let live_alpha = {
+                let room = scene.live.map_or(0.0, |k| {
+                    let size = island.live.unwrap_or_else(|| k.size(island.closed_size()));
+                    ((2.0 * half - size.0 + 30.0) / 30.0).clamp(0.0, 1.0)
+                });
+                live_a * room * (1.0 - (p - 0.05).max(0.0) * 3.0).clamp(0.0, 1.0)
+            };
+            for (id, (dx, dy), r) in island.side_buttons() {
+                let a = if id == 3 { idle_alpha * (1.0 - live_a) } else { live_alpha };
+                if a <= 0.01 {
+                    continue;
                 }
+                let hot = island.arrow_hot == id;
+                let (icon, size, ink) = match id {
+                    -1 => (icons_data::CARET_LEFT, 17.0, if hot { self.look.hour } else { self.look.suffix }),
+                    1 => (icons_data::CARET_RIGHT, 17.0, if hot { self.look.hour } else { self.look.suffix }),
+                    2 => (icons_data::CARET_UP, 17.0, if hot { self.look.hour } else { self.look.suffix }),
+                    _ => (icons_data::DOWNLOAD, 16.0, self.look.accent),
+                };
+                let (centre, radius) = (((mid + dx) * scale, (top + dy) * scale), r * scale);
+                self.set_matrix(pose_matrix(centre, Pose { scale: ((0.6 + 0.4 * a) * if hot { 1.12 } else { 1.0 }).max(0.2), dy: 0.0 }));
+                let body = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius, radiusY: radius };
+                self.color((0.0, 0.0, 0.0), a);
+                self.ctx.FillEllipse(&body, &self.brush);
+                // A faint rim keeps the black disc visible on a dark wallpaper, as on the settings button.
+                self.color(self.look.track, a * 0.7);
+                let rim = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
+                self.ctx.DrawEllipse(&rim, &self.brush, scale, None::<&ID2D1StrokeStyle>);
+                self.glyph(icon, (centre.0 + f32::from(id.clamp(-1, 1)) * -0.5 * scale, centre.1), size * scale, Ink::new(ink, a));
+                self.clear_pose();
             }
 
             if height > 40.0 {
@@ -1450,6 +1467,28 @@ mod preview {
     }
 
     /// The closed notch showing a live activity.
+    /// A download chip with its put-away arrow, or (`restore`) the plain notch with the button that brings it back.
+    pub fn render_download_button(scale: f32, restore: bool) -> (u32, u32, Vec<u8>) {
+        let kind = crate::live::Kind::Download { name: "Windows11_Client_x64_en-us.iso".into(), bytes: 3_100_000_000, total: Some(8_000_000_000), speed: 25_000_000.0, count: 1 };
+        let mut island = island(Style::Notch, false);
+        if restore {
+            island.restore = true;
+        } else {
+            island.live = Some(kind.size(island.closed_size()));
+            island.live_park = true;
+        }
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(false, "12:44");
+        motion.set_live(!restore);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(false), motion: &motion, clips: &[], live: if restore { None } else { Some(&kind) }, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
+    }
+
     /// A live chip while `count` activities are going on, with the pointer on an arrow (`hot` -1, 0 or 1).
     pub fn render_live_multi(scale: f32, kind: &crate::live::Kind, count: usize, hot: i8) -> (u32, u32, Vec<u8>) {
         let mut island = island(Style::Notch, false);
@@ -1626,6 +1665,8 @@ mod preview {
             shots.push(("live_download", render_live(Style::Notch, 3.0, &Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 8_400_000.0, count: 1 })));
             shots.push(("live_download_many", render_live(Style::Notch, 3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, total: None, speed: 2_100_000.0, count: 3 })));
             shots.push(("live_downloaded", render_live(Style::Notch, 3.0, &Kind::Downloaded { name: "Quarterly report final.pdf".into(), bytes: 2_400_000 })));
+            shots.push(("download_park", render_download_button(3.0, false)));
+            shots.push(("download_restore", render_download_button(3.0, true)));
             shots.push(("live_multi", render_live_multi(3.0, &Kind::Volume { level: 0.62, muted: false }, 3, 0)));
             shots.push(("live_multi_hot", render_live_multi(3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, total: Some(200_000_000), speed: 2_100_000.0, count: 1 }, 2, 1)));
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));

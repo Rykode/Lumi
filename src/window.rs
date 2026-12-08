@@ -1121,6 +1121,44 @@ mod tests {
         }
     }
 
+    /// A download chip's arrow that puts it away, and the button that brings it back, on the real window.
+    #[test]
+    fn a_download_can_be_put_away_and_brought_back_by_clicking_the_buttons() {
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.live = Some((360.0, 56.0));
+            i.live_count = 1;
+            i.live_park = true;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let ((x, y), _) = with_island(|i| i.park_spot()).unwrap();
+        click(hwnd, x, y);
+        assert_eq!(LIVE_NAV.take(), 2, "the arrow puts the download away");
+        // Away: the plain notch with a button that brings it back.
+        with_island(|i| {
+            i.live = None;
+            i.live_park = false;
+            i.restore = true;
+            i.hovered = false;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let ((x, y), _) = with_island(|i| i.restore_spot()).unwrap();
+        click(hwnd, x, y);
+        assert_eq!(LIVE_NAV.take(), 3);
+        assert!(!with_island(|i| i.hovered), "and the island did not open");
+        with_island(|i| i.restore = false);
+        assert!(with_island(|i| i.restore_spot()).is_none());
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
     #[test]
     fn the_region_covers_the_island_and_its_buttons_only() {
         unsafe {

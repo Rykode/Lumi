@@ -360,8 +360,27 @@ fn main() -> Result<()> {
             live.prune(now);
             // The arrows of the live chip: a click moves to the next activity, resting on one keeps them all going.
             let nav = window::LIVE_NAV.take();
-            if nav != 0 && live.step(nav, now) {
-                redraw = true;
+            match nav {
+                0 => {}
+                // Put the download away, back to the time notch.
+                2 => {
+                    live.park_download(now);
+                    redraw = true;
+                }
+                // Bring it back, as it was last seen.
+                3 => {
+                    live.unpark();
+                    if let Some(first) = downloads::active().into_iter().next() {
+                        let count = downloads::active().len();
+                        live.show(live::Kind::Download { name: first.name, bytes: first.bytes, total: first.total, speed: first.speed, count }, now);
+                        window::arm_live_timer(hwnd, 2300);
+                    }
+                    redraw = true;
+                }
+                dir => redraw |= live.step(dir, now),
+            }
+            if live.parked() && downloads::active().is_empty() {
+                live.unpark();
             }
             if window::LIVE_HOLD.replace(false) && live.active(now) {
                 live.hold(now, std::time::Duration::from_millis(2500));
@@ -376,6 +395,8 @@ fn main() -> Result<()> {
                 i.live = if showing { live.size(i.closed_size()) } else { None };
                 i.live_count = if showing { live.count(now) } else { 0 };
                 i.live_index = live.index(now);
+                i.live_park = showing && live.download_on_show(now);
+                i.restore = live.parked() && !downloads::active().is_empty();
                 if i.live_count < 2 {
                     i.arrow_hot = 0;
                 }

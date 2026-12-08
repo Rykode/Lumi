@@ -83,11 +83,19 @@ pub struct Live {
     slots: Vec<Slot>,
     selected: usize,
     last: Option<Kind>,
+    /// A download was put away: its chip stays hidden until it is brought back or it finishes.
+    parked: bool,
 }
 
 impl Live {
     /// Shows `kind`, replacing what was there of its sort and restarting the time it stays.
     pub fn show(&mut self, kind: Kind, now: Instant) {
+        match kind {
+            // A download that was put away stays away until it ends, which shows as ever.
+            Kind::Download { .. } if self.parked => return,
+            Kind::Downloaded { .. } => self.parked = false,
+            _ => {}
+        }
         let until = now + kind.hold();
         match self.slots.iter().position(|s| std::mem::discriminant(&s.kind) == std::mem::discriminant(&kind)) {
             Some(at) => {
@@ -100,6 +108,29 @@ impl Live {
             }
         }
         self.last = Some(kind);
+    }
+
+    /// Puts the download chip away: the notch goes back to the time (or to the other activities).
+    pub fn park_download(&mut self, now: Instant) {
+        self.parked = true;
+        for slot in self.slots.iter_mut().filter(|s| matches!(s.kind, Kind::Download { .. })) {
+            slot.until = now;
+        }
+        self.prune(now);
+    }
+
+    /// Lets the download chip come back (the caller shows it again).
+    pub fn unpark(&mut self) {
+        self.parked = false;
+    }
+
+    pub fn parked(&self) -> bool {
+        self.parked
+    }
+
+    /// Whether the activity on show is a download.
+    pub fn download_on_show(&self, now: Instant) -> bool {
+        self.slots.get(self.selected).is_some_and(|s| s.until > now && matches!(s.kind, Kind::Download { .. }))
     }
 
     /// Lets go of what has ended.
@@ -373,5 +404,31 @@ mod tests {
         live.hold(near_end, Duration::from_secs(2));
         assert_eq!(live.count(t0 + Duration::from_millis(2_000)), 2);
         assert!(live.remaining(near_end).unwrap() >= Duration::from_millis(1_900));
+    }
+
+    #[test]
+    fn a_download_can_be_put_away_and_brought_back() {
+        let t0 = Instant::now();
+        let dl = |bytes| Kind::Download { name: "a.iso".into(), bytes, total: None, speed: 1.0, count: 1 };
+        let mut live = Live::default();
+        live.show(dl(1), t0);
+        assert!(live.download_on_show(t0));
+        live.show(Kind::Caps(true), t0);
+        assert!(!live.download_on_show(t0), "the newest is on show");
+        live.park_download(t0);
+        assert_eq!(live.count(t0), 1, "only the download went");
+        assert!(matches!(live.kind(), Some(Kind::Caps(_))));
+        // While it is away, new readings of it do not bring it back.
+        live.show(dl(2), t0 + Duration::from_secs(1));
+        assert_eq!(live.count(t0 + Duration::from_secs(1)), 1);
+        assert!(live.parked());
+        // Bringing it back lets them in again.
+        live.unpark();
+        live.show(dl(3), t0 + Duration::from_secs(1));
+        assert_eq!(live.count(t0 + Duration::from_secs(1)), 2);
+        // Finishing shows the chip even if it was put away.
+        live.park_download(t0 + Duration::from_secs(2));
+        live.show(Kind::Downloaded { name: "a.iso".into(), bytes: 9 }, t0 + Duration::from_secs(3));
+        assert!(!live.parked() && matches!(live.kind(), Some(Kind::Downloaded { .. })));
     }
 }
