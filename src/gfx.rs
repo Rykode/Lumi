@@ -543,8 +543,19 @@ impl Gfx {
         }
     }
 
-    /// An arc of a circle drawn as a wiggly line that travels along it: `sweep` radians from `from`, wobbling by
-    /// `amp` pixels with fourteen lobes round the whole circle, easing to a plain line at both ends.
+    /// How far the progress border pushes the radius out at `angle`: nothing outside the stretch that runs
+    /// `sweep` radians from `from`, inside it fourteen lobes of height `amp` that travel with `phase`,
+    /// easing to nothing at both ends.
+    fn wobble(angle: f32, from: f32, sweep: f32, amp: f32, phase: f32) -> f32 {
+        let along = (angle - from).rem_euclid(std::f32::consts::TAU);
+        if sweep <= 0.0 || along > sweep {
+            return 0.0;
+        }
+        let ease = (std::f32::consts::PI * along / sweep).sin().max(0.0).powf(0.6);
+        amp * ease * (14.0 * angle - phase).sin()
+    }
+
+    /// An arc of a circle drawn as a wiggly line that travels along it: `sweep` radians from `from`.
     #[allow(clippy::too_many_arguments)]
     fn wavy_arc(&self, centre: (f32, f32), radius: f32, from: f32, sweep: f32, amp: f32, phase: f32, width: f32, rgb: (f32, f32, f32), alpha: f32) {
         if sweep <= 0.01 {
@@ -553,14 +564,25 @@ impl Gfx {
         let steps = ((sweep * radius / 1.5).ceil() as usize).clamp(8, 160);
         let points: Vec<(f32, f32)> = (0..=steps)
             .map(|i| {
-                let s = i as f32 / steps as f32;
-                let angle = from + sweep * s;
-                let ease = (std::f32::consts::PI * s).sin().max(0.0).powf(0.6);
-                let r = radius + amp * ease * (14.0 * angle - phase).sin();
+                let angle = from + sweep * i as f32 / steps as f32;
+                let r = radius + Self::wobble(angle, from, sweep, amp, phase);
                 (centre.0 + r * angle.cos(), centre.1 + r * angle.sin())
             })
             .collect();
         self.stroke_path(&points, width, rgb, alpha);
+    }
+
+    /// The outline of the round button: a circle that wiggles along the progress stretch, so the black fill ends
+    /// exactly where the wiggly border is and nothing shows behind it.
+    fn wavy_outline(centre: (f32, f32), radius: f32, from: f32, sweep: f32, amp: f32, phase: f32) -> Vec<(f32, f32)> {
+        const STEPS: usize = 180;
+        (0..=STEPS)
+            .map(|i| {
+                let angle = from + std::f32::consts::TAU * i as f32 / STEPS as f32;
+                let r = radius + Self::wobble(angle, from, sweep, amp, phase);
+                (centre.0 + r * angle.cos(), centre.1 + r * angle.sin())
+            })
+            .collect()
     }
 
     /// A brush that paints the cover art, placed by `place`.
@@ -762,16 +784,10 @@ impl Gfx {
                 let (centre, radius) = (((mid + dx) * scale, (top + dy) * scale), r * scale);
                 self.set_matrix(pose_matrix(centre, Pose { scale: ((0.6 + 0.4 * a) * if hot { 1.12 } else { 1.0 }).max(0.2), dy: 0.0 }));
                 let body = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius, radiusY: radius };
-                self.color((0.0, 0.0, 0.0), a);
-                self.ctx.FillEllipse(&body, &self.brush);
-                // A faint rim keeps the black disc visible on a dark wallpaper, as on the settings button.
-                self.color(self.look.track, a * 0.7);
-                let rim = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
-                self.ctx.DrawEllipse(&rim, &self.brush, scale, None::<&ID2D1StrokeStyle>);
                 if id == 3 {
-                    // The border of the bring-back button is the download's progress: a wiggly arc that travels round
-                    // it, from the top clockwise as far as the download has got (or a short one going round when
-                    // the size is not known).
+                    // The bring-back button's border is the download's progress: a wiggly arc that travels round it,
+                    // from the top clockwise as far as the download has got (or a short one going round when the size
+                    // is not known). The black disc has the same wiggly edge, so it is clipped to the border.
                     let wavy = crate::settings::get().wavy_download;
                     let phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
                     let top_of_ring = -std::f32::consts::FRAC_PI_2;
@@ -779,7 +795,24 @@ impl Gfx {
                         Some(f) => (top_of_ring, f.clamp(0.0, 1.0) * std::f32::consts::TAU),
                         None => (top_of_ring + (time / crate::dashboard::WAVE_PERIOD).fract() * std::f32::consts::TAU, std::f32::consts::TAU * 0.28),
                     };
-                    self.wavy_arc(centre, radius - 3.2 * scale, from, sweep, if wavy { 0.9 * scale } else { 0.0 }, phase, 2.2 * scale, self.look.accent, a);
+                    let amp = if wavy { 1.4 * scale } else { 0.0 };
+                    let width = 2.4 * scale;
+                    // The edge of the button sits half a line's width out from the line's middle.
+                    let edge = radius - 1.2 * scale;
+                    let outline = Self::wavy_outline(centre, edge, from, sweep, amp, phase);
+                    if let Ok(shape) = self.shape(&outline) {
+                        self.color((0.0, 0.0, 0.0), a);
+                        self.ctx.FillGeometry(&shape, &self.brush, None);
+                    }
+                    self.stroke_path(&outline, scale, self.look.track, a * 0.7);
+                    self.wavy_arc(centre, edge - width / 2.0, from, sweep, amp, phase, width, self.look.accent, a);
+                } else {
+                    self.color((0.0, 0.0, 0.0), a);
+                    self.ctx.FillEllipse(&body, &self.brush);
+                    // A faint rim keeps the black disc visible on a dark wallpaper, as on the settings button.
+                    self.color(self.look.track, a * 0.7);
+                    let rim = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
+                    self.ctx.DrawEllipse(&rim, &self.brush, scale, None::<&ID2D1StrokeStyle>);
                 }
                 self.glyph(icon, (centre.0 + f32::from(id.clamp(-1, 1)) * -0.5 * scale, centre.1), size * scale, Ink::new(ink, a));
                 self.clear_pose();
