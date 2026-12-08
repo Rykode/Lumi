@@ -543,6 +543,26 @@ impl Gfx {
         }
     }
 
+    /// An arc of a circle drawn as a wiggly line that travels along it: `sweep` radians from `from`, wobbling by
+    /// `amp` pixels with fourteen lobes round the whole circle, easing to a plain line at both ends.
+    #[allow(clippy::too_many_arguments)]
+    fn wavy_arc(&self, centre: (f32, f32), radius: f32, from: f32, sweep: f32, amp: f32, phase: f32, width: f32, rgb: (f32, f32, f32), alpha: f32) {
+        if sweep <= 0.01 {
+            return;
+        }
+        let steps = ((sweep * radius / 1.5).ceil() as usize).clamp(8, 160);
+        let points: Vec<(f32, f32)> = (0..=steps)
+            .map(|i| {
+                let s = i as f32 / steps as f32;
+                let angle = from + sweep * s;
+                let ease = (std::f32::consts::PI * s).sin().max(0.0).powf(0.6);
+                let r = radius + amp * ease * (14.0 * angle - phase).sin();
+                (centre.0 + r * angle.cos(), centre.1 + r * angle.sin())
+            })
+            .collect();
+        self.stroke_path(&points, width, rgb, alpha);
+    }
+
     /// A brush that paints the cover art, placed by `place`.
     fn art_brush(&self, art: &Art, place: Matrix3x2, opacity: f32) -> Option<ID2D1BitmapBrush1> {
         let mut cache = self.art.borrow_mut();
@@ -748,6 +768,19 @@ impl Gfx {
                 self.color(self.look.track, a * 0.7);
                 let rim = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
                 self.ctx.DrawEllipse(&rim, &self.brush, scale, None::<&ID2D1StrokeStyle>);
+                if id == 3 {
+                    // The border of the bring-back button is the download's progress: a wiggly arc that travels round
+                    // it, from the top clockwise as far as the download has got (or a short one going round when
+                    // the size is not known).
+                    let wavy = crate::settings::get().wavy_download;
+                    let phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
+                    let top_of_ring = -std::f32::consts::FRAC_PI_2;
+                    let (from, sweep) = match island.restore_fraction {
+                        Some(f) => (top_of_ring, f.clamp(0.0, 1.0) * std::f32::consts::TAU),
+                        None => (top_of_ring + (time / crate::dashboard::WAVE_PERIOD).fract() * std::f32::consts::TAU, std::f32::consts::TAU * 0.28),
+                    };
+                    self.wavy_arc(centre, radius - 3.2 * scale, from, sweep, if wavy { 0.9 * scale } else { 0.0 }, phase, 2.2 * scale, self.look.accent, a);
+                }
                 self.glyph(icon, (centre.0 + f32::from(id.clamp(-1, 1)) * -0.5 * scale, centre.1), size * scale, Ink::new(ink, a));
                 self.clear_pose();
             }
@@ -1473,6 +1506,7 @@ mod preview {
         let mut island = island(Style::Notch, false);
         if restore {
             island.restore = true;
+            island.restore_fraction = Some(0.4);
         } else {
             island.live = Some(kind.size(island.closed_size()));
             island.live_park = true;

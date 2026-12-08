@@ -397,6 +397,7 @@ fn main() -> Result<()> {
                 i.live_index = live.index(now);
                 i.live_park = showing && live.download_on_show(now);
                 i.restore = live.parked() && !downloads::active().is_empty();
+                i.restore_fraction = if i.restore { downloads::active().first().and_then(downloads::Item::fraction) } else { None };
                 if i.side_buttons().is_empty() {
                     i.arrow_hot = 0;
                 }
@@ -454,7 +455,7 @@ fn main() -> Result<()> {
             // Something moves while music plays: the wave when open, the bars when collapsed.
             // Closed, the wave timer only serves the notch's bars, which the music setting can turn off.
             // A download chip keeps its bar moving, so it redraws on the same timer.
-            let downloading = live.active(Instant::now()) && matches!(live.kind(), Some(live::Kind::Download { .. }));
+            let downloading = (live.active(Instant::now()) && matches!(live.kind(), Some(live::Kind::Download { .. }))) || with_island(|i| i.restore);
             let moving_music = (playing && (stats_on || settings::get().music)) || downloading;
             if moving_music != wave_on {
                 wave_on = moving_music;

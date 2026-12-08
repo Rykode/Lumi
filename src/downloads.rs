@@ -36,7 +36,6 @@ pub struct Item {
 
 impl Item {
     /// How far along it is, 0 to 1, when the total is known.
-    #[cfg(test)]
     pub fn fraction(&self) -> Option<f32> {
         self.total.filter(|t| *t > 0).map(|t| (self.bytes as f64 / t as f64).clamp(0.0, 1.0) as f32)
     }
