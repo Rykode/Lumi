@@ -20,6 +20,14 @@ const ARC_STEPS: usize = 16;
 /// How far the bottom ripples reach beyond the body, in DIPs: the window region leaves room for it.
 pub const WAVE_ROOM: f32 = 4.0;
 
+/// A point of the line along the bottom edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinePoint {
+    pub pos: (f32, f32),
+    pub u: f32,
+    pub swell: f32,
+}
+
 /// How the bottom edge ripples: how high, and the sound it follows (bands along the edge, a pulse
 /// on the beat, and the phase the waves have reached).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -344,32 +352,24 @@ impl Island {
         }
     }
 
-    /// A line right on the body's edge, in pixels: for the notch from the top of the left ear, down the
-    /// side, along the rippled bottom and up to the top of the right ear; for the pill all the way round.
-    /// It is the outline itself (ripples included), without the notch's top edge along the screen.
-    #[cfg(test)]
-    pub fn edge_line(&self, scale: f32, wave: Option<Wave>) -> Vec<(f32, f32)> {
-        self.edge_line_swell(scale, wave, 0.0).into_iter().map(|(p, _)| p).collect()
-    }
-
-    /// `edge_line` with how far each point is swollen by the ripples, from -1 (a trough) to 1 (a crest);
-    /// 0 along the sides, which do not ripple. The light on the line can ride the waves with this.
-    /// `grow` pads the line outwards in pixels; negative moves it inside the body.
-    pub fn edge_line_swell(&self, scale: f32, wave: Option<Wave>, grow: f32) -> Vec<((f32, f32), f32)> {
+    /// The flat bottom edge as a line in pixels, `inset` pixels inside the body, rippled exactly like the
+    /// outline: each point with how far along the edge it is (0 left, 1 right) and how far the ripples
+    /// swell it, from -1 (a trough) to 1 (a crest).
+    pub fn bottom_line(&self, scale: f32, wave: Option<Wave>, inset: f32) -> Vec<LinePoint> {
         let (l, _, r, b) = self.rect();
         let (l, r, b) = (l * scale, r * scale, b * scale);
         let radius = (self.corners().0 * scale).min((r - l) / 2.0).min(b / 2.0);
         let (x0, x1) = (l + radius, r - radius);
-        let reach = wave.map_or(0.0, |w| w.height * scale).max(0.001);
-        let mut pts = self.outline_waved(scale, grow, wave);
-        match self.style {
-            // The outline starts with the two corners of the top edge.
-            Style::Notch => {
-                pts.drain(..2);
-            }
-            Style::Pill => pts.push(pts[0]),
-        }
-        pts.into_iter().map(|p| (p, if p.0 > x0 && p.0 < x1 && p.1 > b / 2.0 { ((p.1 - b) / reach).clamp(-1.0, 1.0) } else { 0.0 })).collect()
+        let wave = wave.filter(|w| w.height > 0.01);
+        let reach = wave.map_or(1.0, |w| w.height * scale).max(0.001);
+        let steps = ripple_steps(x1 - x0, scale);
+        (0..=steps)
+            .map(|i| {
+                let u = i as f32 / steps as f32;
+                let offset = wave.map_or(0.0, |w| ripple_offset(w, u, scale));
+                LinePoint { pos: (x0 + (x1 - x0) * u, b - inset + offset), u, swell: (offset / reach).clamp(-1.0, 1.0) }
+            })
+            .collect()
     }
 
     /// Outline polygon in pixels. `grow` pads it outwards, used for the hit region.
@@ -428,7 +428,7 @@ fn ripple_offset(wave: Wave, u: f32, scale: f32) -> f32 {
 
 /// How many points a bottom edge this wide is rippled with.
 fn ripple_steps(width: f32, scale: f32) -> usize {
-    ((width.abs() / (6.0 * scale)).ceil() as usize).clamp(8, 90)
+    ((width.abs() / (2.5 * scale)).ceil() as usize).clamp(8, 200)
 }
 
 /// Points along the flat bottom edge from `x_from` to `x_to` at height `y`, rippled.
@@ -716,17 +716,15 @@ mod tests {
         let loud = Spectrum { bands: [1.0; crate::spectrum::BANDS], pulse: 1.0, phase: 0.7, loud: 1.0 };
         let quiet = Spectrum { bands: [0.0; crate::spectrum::BANDS], pulse: 0.0, phase: 0.7, loud: 0.0 };
         let reach = |sound| {
-            let line = island.edge_line(1.0, Some(Wave { height: 2.6, sound }));
-            // Only the flat bottom, not the sides and corners.
-            let width = flat.2 - flat.0;
-            line.iter().filter(|p| p.0 > flat.0 + 0.25 * width && p.0 < flat.2 - 0.25 * width).fold(0.0f32, |m, p| m.max((p.1 - flat.3).abs()))
+            let line = island.bottom_line(1.0, Some(Wave { height: 2.6, sound }), 0.0);
+            line.iter().fold(0.0f32, |m, p| m.max((p.pos.1 - flat.3).abs()))
         };
         assert!(reach(loud) <= WAVE_ROOM + 0.01, "{}", reach(loud));
         assert!(reach(quiet) < reach(loud) * 0.6, "quiet {} loud {}", reach(quiet), reach(loud));
         // The middle follows the bass and the ends the treble.
         let bass = Spectrum { bands: [1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], pulse: 0.0, phase: 0.0, loud: 0.3 };
-        let line: Vec<_> = island.edge_line(1.0, Some(Wave { height: 2.6, sound: bass })).into_iter().filter(|p| p.1 > flat.3 - 8.0 && p.0 > flat.0 + 0.1 * (flat.2 - flat.0) && p.0 < flat.2 - 0.1 * (flat.2 - flat.0)).collect();
-        let busy = |from: usize, to: usize| line[from..to].windows(2).map(|w| (w[1].1 - w[0].1).abs()).sum::<f32>();
+        let line = island.bottom_line(1.0, Some(Wave { height: 2.6, sound: bass }), 0.0);
+        let busy = |from: usize, to: usize| line[from..to].windows(2).map(|w| (w[1].pos.1 - w[0].pos.1).abs()).sum::<f32>();
         let n = line.len();
         assert!(busy(n * 2 / 5, n * 3 / 5) > busy(1, n / 5), "more movement in the middle");
     }
@@ -755,23 +753,23 @@ mod tests {
         island.w.snap();
         island.h.snap();
         let (_, _, _, bottom) = island.rect();
-        let wave = Wave::calm(2.6, 0.9);
-        let line = island.edge_line_swell(1.0, Some(wave), 0.0);
-        assert_eq!(line.len(), island.edge_line(1.0, Some(wave)).len());
+        let line = island.bottom_line(1.0, Some(Wave::calm(2.6, 0.9)), 0.0);
+        assert!(line.first().is_some_and(|p| p.u == 0.0) && line.last().is_some_and(|p| p.u == 1.0));
         let mut crests = 0;
-        for &((_, y), swell) in &line {
-            assert!((-1.0..=1.0).contains(&swell));
-            if swell > 0.5 {
+        for p in &line {
+            assert!((-1.0..=1.0).contains(&p.swell));
+            if p.swell > 0.5 {
                 crests += 1;
-                assert!(y > bottom, "a crest bulges down");
+                assert!(p.pos.1 > bottom, "a crest bulges down");
             }
         }
         assert!(crests > 0, "there are crests");
-        // The sides carry none.
-        assert!(line.iter().filter(|((_, y), _)| *y < bottom / 2.0).all(|(_, s)| *s == 0.0));
+        // It lies inside the body by the inset, and the same ripples are on the outline.
+        let inside = island.bottom_line(1.0, Some(Wave::calm(2.6, 0.9)), 1.5);
+        assert!(line.iter().zip(&inside).all(|(a, b)| (a.pos.1 - b.pos.1 - 1.5).abs() < 1e-4 && a.pos.0 == b.pos.0));
         // And the crests move: a later phase puts them somewhere else.
-        let later = island.edge_line_swell(1.0, Some(Wave::calm(2.6, 2.4)), 0.0);
-        let at = |l: &[((f32, f32), f32)]| l.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i).unwrap();
+        let later = island.bottom_line(1.0, Some(Wave::calm(2.6, 2.4)), 0.0);
+        let at = |l: &[LinePoint]| l.iter().enumerate().max_by(|a, b| a.1.swell.total_cmp(&b.1.swell)).map(|(i, _)| i).unwrap();
         assert_ne!(at(&line), at(&later));
     }
 }
