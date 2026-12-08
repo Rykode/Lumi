@@ -486,7 +486,27 @@ impl Gfx {
         // Layers moving inwards, each fainter, so the line melts into the black.
         // Everything is kept inside the body's own shape, so the colour starts exactly at the notch's edge
         // and spills inwards: wide, overlapping strokes whose strength dies away smoothly with depth.
-        let masked = self.shape(&island.outline_waved(scale, 0.0, Some(wave))).is_ok_and(|shape| self.push_mask(&shape));
+        let shape = self.shape(&island.outline_waved(scale, 0.0, Some(wave)));
+        let masked = shape.as_ref().is_ok_and(|shape| self.push_mask(shape));
+        // Ambience: the cover's colour rises from the bottom as a faded gradient behind everything,
+        // stronger with the loudness and lit by the beat.
+        if let Ok(shape) = &shape {
+            let (_, top, _, _) = island.rect();
+            let (top, strength) = (top * scale, ripple * (0.16 + 0.26 * wave.sound.loud.clamp(0.0, 1.0) + 0.14 * beat));
+            let stop = |position: f32, fade: f32| D2D1_GRADIENT_STOP { position, color: D2D1_COLOR_F { r: tint.0, g: tint.1, b: tint.2, a: strength * fade } };
+            let stops = [stop(0.0, 1.0), stop(0.35, 0.55), stop(0.7, 0.2), stop(1.0, 0.0)];
+            unsafe {
+                if let Ok(collection) = self.ctx.CreateGradientStopCollection(&stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_EXTEND_MODE_CLAMP, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED)
+                    && let Ok(brush) = self.ctx.CreateLinearGradientBrush(
+                        &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { x: 0.0, y: bottom }, endPoint: Vector2 { x: 0.0, y: top } },
+                        None,
+                        &collection,
+                    )
+                {
+                    self.ctx.FillGeometry(shape, &brush, None);
+                }
+            }
+        }
         for depth in [0.0, 0.6, 1.2, 1.9, 2.7, 3.6, 4.6, 5.8, 7.2, 9.0] {
             let strength = (-depth / 2.6f32).exp();
             let line = island.edge_line_swell(scale, Some(wave), -depth * scale);
