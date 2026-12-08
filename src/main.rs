@@ -39,7 +39,7 @@ fn main() -> Result<()> {
     let hwnd = window::create()?;
     let (w, h, mut scale) = window::layout(hwnd, top_margin())?;
     window::set_scale(scale);
-    let mut gfx = Gfx::new(hwnd, w, h, scale)?;
+    let mut gfx = Gfx::new(Some(hwnd), w, h, scale)?;
     window::arm_clock_timer(hwnd);
     let mut clock = Clock::now();
     let mut motion = Motion::new();

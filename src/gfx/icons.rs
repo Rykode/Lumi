@@ -20,8 +20,7 @@ impl Gfx {
         if alpha <= 0.0 {
             return;
         }
-        let half = size / 2.0;
-        self.set_pose(&D2D_RECT_F { left: cx - half, top: cy - half, right: cx + half, bottom: cy + half }, pose);
+        self.set_pose_at((cx, cy), pose);
         let u = size / 48.0;
         let o = (cx, cy - 2.0 * u);
         let a = alpha.min(1.0);
@@ -37,14 +36,14 @@ impl Gfx {
                 self.color(CLOUD, a);
                 for (i, len) in [22.0, 30.0, 22.0].into_iter().enumerate() {
                     let y = o.1 + (i as f32 - 1.0) * 9.0 * u;
-                    self.line((o.0 - len * u, y), (o.0 + len * u, y), 3.0 * u);
+                    self.stroke((o.0 - len * u, y), (o.0 + len * u, y), 3.0 * u);
                 }
             }
             Kind::Rain => {
                 self.cloud(o, (0.0, -6.0 * u), u, a);
                 self.color(SKY, a);
                 for x in [-9.0, 0.0, 9.0] {
-                    self.line((o.0 + x * u, o.1 + 10.0 * u), (o.0 + (x - 3.0) * u, o.1 + 19.0 * u), 2.4 * u);
+                    self.stroke((o.0 + x * u, o.1 + 10.0 * u), (o.0 + (x - 3.0) * u, o.1 + 19.0 * u), 2.4 * u);
                 }
             }
             Kind::Snow => {
@@ -67,16 +66,12 @@ impl Gfx {
         self.clear_pose();
     }
 
-    fn color(&self, rgb: (f32, f32, f32), alpha: f32) {
-        unsafe { self.brush.SetColor(&D2D1_COLOR_F { r: rgb.0, g: rgb.1, b: rgb.2, a: alpha }) };
-    }
-
     fn dot(&self, at: (f32, f32), radius: f32) {
         let e = D2D1_ELLIPSE { point: v(at.0, at.1), radiusX: radius, radiusY: radius };
         unsafe { self.ctx.FillEllipse(&e, &self.brush) };
     }
 
-    fn line(&self, from: (f32, f32), to: (f32, f32), width: f32) {
+    fn stroke(&self, from: (f32, f32), to: (f32, f32), width: f32) {
         unsafe {
             self.ctx.DrawLine(v(from.0, from.1), v(to.0, to.1), &self.brush, width, None::<&ID2D1StrokeStyle>);
         }
@@ -101,7 +96,7 @@ impl Gfx {
             for i in 0..8 {
                 let a = i as f32 * std::f32::consts::FRAC_PI_4;
                 let (s, c) = a.sin_cos();
-                self.line((x + c * r * 0.8, y + s * r * 0.8), (x + c * r * 1.15, y + s * r * 1.15), r * 0.14);
+                self.stroke((x + c * r * 0.8, y + s * r * 0.8), (x + c * r * 1.15, y + s * r * 1.15), r * 0.14);
             }
         } else {
             self.crescent((x, y), r * 0.8);

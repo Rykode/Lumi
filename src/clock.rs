@@ -7,6 +7,8 @@ use windows::{
 pub struct Clock {
     pub time: Vec<u16>,
     pub date: Vec<u16>,
+    /// Short form for the collapsed notch, like "Tue 8".
+    pub day: Vec<u16>,
 }
 
 impl Clock {
@@ -24,8 +26,18 @@ impl Clock {
                 Some(&mut date),
                 PCWSTR::null(),
             );
-            // The returned count includes the trailing null.
-            Self { time: time[..(n.max(1) - 1) as usize].to_vec(), date: date[..(m.max(1) - 1) as usize].to_vec() }
+            let mut day = [0u16; 32];
+            let d = GetDateFormatEx(
+                PCWSTR::null(),
+                ENUM_DATE_FORMATS_FLAGS(0),
+                Some(&st),
+                w!("ddd d"),
+                Some(&mut day),
+                PCWSTR::null(),
+            );
+            // The returned counts include the trailing null.
+            let cut = |buf: &[u16], n: i32| buf[..(n.max(1) - 1) as usize].to_vec();
+            Self { time: cut(&time, n), date: cut(&date, m), day: cut(&day, d) }
         }
     }
 }
