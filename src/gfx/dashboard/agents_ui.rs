@@ -42,8 +42,9 @@ impl Gfx {
         }
     }
 
-    /// One tool: today's tokens large, the last five hours and the week beside it, the plan's
-    /// limits, and a bar for each of the last seven days.
+    /// One tool: today's tokens large with the last five hours and the week as chips, the plan's
+    /// limits as two rings, and a bar for each of the last seven days. Numbers, rings and bars
+    /// grow in as the page arrives.
     fn agent_widget(&self, scene: &Scene, row: &Row, (index, count): (usize, usize), o: Origin, a: f32, pose: Pose) {
         let c = layout::CLIP_CARD;
         let swell = scene.motion.bubbles.scale(layout::Target::AgentCard);
@@ -51,96 +52,157 @@ impl Gfx {
         self.begin_card(&c, o, a, pose);
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
+        let scale = o.scale;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
         let u = &row.usage;
         let left = c.x + 16.0;
+        // 0 while the page is off to the side, 1 once it has arrived.
+        let arrive = (1.0 - (scene.motion.page.value - layout::Page::Agents.index() as f32).abs()).clamp(0.0, 1.0);
+        let ease = |t: f32| 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3);
+        let grow = ease(arrive);
 
         let dot = match &row.state {
             State::Ready if u.active(now) => OK_DOT,
             State::Failed(_) => BAD_DOT,
             _ => muted,
         };
-        self.disc(o.at(left + 4.0, c.y + 23.0), 4.0 * o.scale, dot, a);
+        let live = matches!(row.state, State::Ready) && u.active(now);
+        if live {
+            // A soft halo for a tool that is working right now.
+            self.disc(o.at(left + 4.0, c.y + 23.0), 8.0 * scale, dot, a * 0.18);
+        }
+        self.disc(o.at(left + 4.0, c.y + 23.0), 4.0 * scale, dot, a);
         self.text_at(&utf16(row.provider.name()), &fonts.greeting, muted, a, o.at(left + 16.0, c.y + 27.0), Align::Left);
 
         // Which tool this is of how many.
+        let dots_w = if count > 1 { 12.0 * count as f32 + 4.0 } else { 0.0 };
         if count > 1 {
             for k in 0..count {
                 let x = c.x + c.w - 16.0 - 4.0 - 12.0 * (count - 1 - k) as f32;
-                let (rgb, alpha) = if k == index { (white, a) } else { (muted, a * 0.4) };
-                self.disc(o.at(x, c.y + 23.0), 3.0 * o.scale, rgb, alpha);
+                let (rgb, alpha, r) = if k == index { (white, a, 3.4) } else { (muted, a * 0.4, 2.6) };
+                self.disc(o.at(x, c.y + 23.0), r * scale, rgb, alpha);
             }
+        }
+        if let Some(Ok(l)) = &row.limits
+            && l.at_ms > 0
+            && now - l.at_ms > 6 * 60_000
+        {
+            let text = format!("limits updated {} ago", crate::clipboard::ago(((now - l.at_ms) / 1000) as u64));
+            self.text_at(&utf16(&text), &fonts.side_text, muted, a * 0.7, o.at(c.x + c.w - 16.0 - dots_w - 6.0, c.y + 27.0), Align::Right);
         }
 
         match &row.state {
-            State::Ready => {}
-            State::Unsupported => {
-                self.text_at(&utf16("No usage Lumi can read"), &fonts.date, white, a, o.at(left, c.y + 100.0), Align::Left);
-                self.text_at(&utf16("This tool keeps no usage on disk"), &fonts.label, muted, a, o.at(left, c.y + 122.0), Align::Left);
+            State::Ready | State::Missing => {}
+            State::Unsupported | State::Failed(_) => {
+                let middle = c.x + c.w / 2.0;
+                self.glyph(icons_data::ROBOT, o.at(middle, c.y + 84.0), 34.0 * scale, Ink::new(muted, a * 0.45));
+                let (first, second) = match &row.state {
+                    State::Failed(e) => ("Could not read its usage".to_string(), e.clone()),
+                    _ => ("No usage Lumi can read".to_string(), "This tool keeps no usage on disk".to_string()),
+                };
+                self.text_at(&utf16(&first), &fonts.date, white, a, o.at(middle, c.y + 130.0), Align::Center);
+                let fitted = self.fit_text(&second, &fonts.label, c.w - 48.0, scale);
+                self.text_at(&fitted, &fonts.label, muted, a, o.at(middle, c.y + 152.0), Align::Center);
                 self.clear_pose();
                 return;
             }
-            State::Failed(e) => {
-                self.text_at(&utf16("Could not read its usage"), &fonts.date, white, a, o.at(left, c.y + 100.0), Align::Left);
-                let fitted = self.fit_text(e, &fonts.label, c.w - 32.0, o.scale);
-                self.text_at(&fitted, &fonts.label, muted, a, o.at(left, c.y + 122.0), Align::Left);
-                self.clear_pose();
-                return;
-            }
-            State::Missing => {}
         }
 
-        // The figure that matters, then what else it used.
-        self.text_at(&utf16(&format_tokens(u.today.tokens())), &fonts.temp, white, a, o.at(left, c.y + 78.0), Align::Left);
+        // The figure that matters, counting up as the page arrives.
+        let tokens = (u.today.tokens() as f64 * f64::from(grow)) as u64;
+        self.text_at(&utf16(&format_tokens(tokens)), &fonts.temp, white, a, o.at(left, c.y + 78.0), Align::Left);
         self.text_at(&utf16("tokens today"), &fonts.label, muted, a, o.at(left, c.y + 98.0), Align::Left);
-        let mut cost = String::new();
-        if u.week.cost > 0.0 {
-            cost = format!("   ${:.2} this week", u.week.cost);
-        }
-        let side = format!("{} in 5 h   {} in 7 days{cost}", format_tokens(u.last_5h.tokens()), format_tokens(u.week.tokens()));
-        self.text_at(&utf16(&side), &fonts.label, muted, a, o.at(left, c.y + 116.0), Align::Left);
 
-        // The plan's limits, when asked for.
-        let col = c.x + 260.0;
+        // What else it used, as chips.
+        let mut x = left;
+        let chips = [(format_tokens(u.last_5h.tokens()), "last 5 h".to_string()), (format_tokens(u.week.tokens()), "7 days".to_string())];
+        let cost = (u.week.cost > 0.0).then(|| (format!("${:.2}", u.week.cost), "this week".to_string()));
+        for (value, name) in chips.into_iter().chain(cost) {
+            let (vw, nw) = (self.measure(&utf16(&value), &fonts.side_num) / scale, self.measure(&utf16(&name), &fonts.side_text) / scale);
+            let width = vw + nw + 22.0;
+            if x + width > c.x + 246.0 {
+                break;
+            }
+            self.fill_round(o.at(x, c.y + 108.0), (width * scale, 22.0 * scale), 11.0 * scale, look.track, a * 0.55);
+            self.text_at(&utf16(&value), &fonts.side_num, white, a, o.at(x + 10.0, c.y + 123.0), Align::Left);
+            self.text_at(&utf16(&name), &fonts.side_text, muted, a, o.at(x + 14.0 + vw, c.y + 123.0), Align::Left);
+            x += width + 6.0;
+        }
+
+        // The plan's limits as rings, or the busiest day and the daily average.
+        let level = |used: f32| if used >= 90.0 { BAD_DOT } else if used >= 70.0 { WARN } else { accent };
+        let mut rings = false;
         match &row.limits {
-            Some(Ok(l)) => {
-                let level = |used: f32| if used >= 90.0 { BAD_DOT } else if used >= 70.0 { WARN } else { accent };
-                let mut y = c.y + 48.0;
-                for (label, w) in [("5 h limit", l.five_hour), ("Week limit", l.week)] {
+            Some(Ok(l)) if l.five_hour.is_some() || l.week.is_some() => {
+                rings = true;
+                for (k, (label, w)) in [("5 hour limit", l.five_hour), ("Week limit", l.week)].into_iter().enumerate() {
                     let Some(w) = w else { continue };
-                    self.text_at(&utf16(label), &fonts.label, muted, a, o.at(col, y), Align::Left);
-                    self.text_at(&utf16(&format!("{:.0}%", w.used)), &fonts.side_num, white, a, o.at(c.x + c.w - 16.0, y), Align::Right);
-                    let width = c.x + c.w - 16.0 - col;
-                    self.fill_round(o.at(col, y + 8.0), (width * o.scale, 4.0 * o.scale), 2.0 * o.scale, look.track, a);
-                    self.fill_round(o.at(col, y + 8.0), ((width * (w.used / 100.0).clamp(0.0, 1.0)).max(4.0) * o.scale, 4.0 * o.scale), 2.0 * o.scale, level(w.used), a);
-                    y += 34.0;
-                }
-                if let Some(at) = l.five_hour.and_then(|w| w.resets_at_ms).filter(|&t| t > now) {
-                    let mins = (at - now) / 60_000;
-                    let text = if mins >= 60 { format!("resets in {}h {}m", mins / 60, mins % 60) } else { format!("resets in {mins}m") };
-                    self.text_at(&utf16(&text), &fonts.label, muted, a, o.at(col, y + 4.0), Align::Left);
+                    let cx = c.x + 316.0 + 108.0 * k as f32;
+                    let cy = c.y + 66.0;
+                    let used = w.used * grow;
+                    self.ring((cx, cy), 27.0, 1.0, look.track, a, o);
+                    self.ring((cx, cy), 27.0, (used / 100.0).clamp(0.0, 1.0).max(0.012), level(w.used), a, o);
+                    self.text_at(&utf16(&format!("{used:.0}%")), &fonts.date, white, a, o.at(cx, cy + 5.0), Align::Center);
+                    self.text_at(&utf16(label), &fonts.side_text, muted, a, o.at(cx, c.y + 114.0), Align::Center);
+                    if let Some(at) = w.resets_at_ms.filter(|&t| t > now) {
+                        let mins = (at - now) / 60_000;
+                        let text = match mins {
+                            0..60 => format!("resets in {mins}m"),
+                            60..1440 => format!("resets in {}h {}m", mins / 60, mins % 60),
+                            _ => format!("resets in {}d {}h", mins / 1440, mins % 1440 / 60),
+                        };
+                        self.text_at(&utf16(&text), &fonts.side_text, muted, a * 0.7, o.at(cx, c.y + 129.0), Align::Center);
+                    }
                 }
             }
             Some(Err(e)) => {
-                let fitted = self.fit_text(e, &fonts.label, c.x + c.w - 16.0 - col, o.scale);
-                self.text_at(&fitted, &fonts.label, BAD_DOT, a, o.at(col, c.y + 56.0), Align::Left);
+                let width = c.x + c.w - 16.0 - (c.x + 262.0);
+                self.fill_round(o.at(c.x + 262.0, c.y + 44.0), (width * scale, 26.0 * scale), 13.0 * scale, BAD_DOT, a * 0.12);
+                let fitted = self.fit_text(e, &fonts.side_text, width - 24.0, scale);
+                self.text_at(&fitted, &fonts.side_text, BAD_DOT, a, o.at(c.x + 274.0, c.y + 61.0), Align::Left);
             }
-            None => {}
+            _ => {}
+        }
+        if !rings {
+            let peak = u.days.iter().copied().max().unwrap_or(0);
+            let average = u.days.iter().sum::<u64>() / u.days.len().max(1) as u64;
+            let top = if matches!(row.limits, Some(Err(_))) { 96.0 } else { 70.0 };
+            for (k, (label, value)) in [("Busiest day", peak), ("Daily average", average)].into_iter().enumerate() {
+                let x = c.x + 262.0 + 112.0 * k as f32;
+                self.text_at(&utf16(label), &fonts.label, muted, a, o.at(x, c.y + top), Align::Left);
+                self.text_at(&utf16(&format_tokens((value as f64 * f64::from(grow)) as u64)), &fonts.date, white, a, o.at(x, c.y + top + 24.0), Align::Left);
+            }
         }
 
-        // Seven days, today on the right, each with its weekday.
+        // Seven days, today on the right, each growing in turn, with today's figure on top.
         let top = u.days.iter().copied().max().unwrap_or(0);
-        let (base, tall, pitch) = (c.y + c.h - 30.0, 44.0, (c.w - 32.0) / 7.0);
+        let (base, tall, pitch) = (c.y + c.h - 28.0, 36.0, (c.w - 32.0) / 7.0);
         for (d, &tokens) in u.days.iter().enumerate() {
             let x = left + pitch * d as f32;
             let bar = pitch - 8.0;
-            let h = if top == 0 { 2.0 } else { (tall * tokens as f32 / top as f32).max(2.0) };
-            let (rgb, alpha) = if d == 6 { (accent, a) } else { (muted, a * 0.45) };
-            self.fill_round(o.at(x, base - h), (bar * o.scale, h * o.scale), 3.0 * o.scale * look.corner, rgb, alpha);
+            let full = if top == 0 { 2.0 } else { (tall * tokens as f32 / top as f32).max(2.0) };
+            let h = 2.0 + (full - 2.0) * ease(arrive * 1.5 - 0.06 * d as f32);
+            let (rgb, alpha) = if d == 6 { (accent, a) } else { (muted, a * 0.4) };
+            self.fill_round(o.at(x, base - h), (bar * scale, h * scale), 4.0 * scale * look.corner.min(1.2), rgb, alpha);
             let weekday = (scene.clock.weekday + 7 * 7 - (6 - d)) % 7;
             let initial = scene.clock.initials.get(weekday).map_or("", String::as_str);
-            self.text_at(&utf16(initial), &fonts.label, muted, a * if d == 6 { 1.0 } else { 0.6 }, o.at(x + bar / 2.0, base + 16.0), Align::Center);
+            self.text_at(&utf16(initial), &fonts.label, if d == 6 { accent } else { muted }, a * if d == 6 { 1.0 } else { 0.6 }, o.at(x + bar / 2.0, base + 16.0), Align::Center);
+            if d == 6 && tokens > 0 {
+                self.text_at(&utf16(&format_tokens(tokens)), &fonts.side_text, accent, a * grow, o.at(x + bar / 2.0, base - h - 5.0), Align::Center);
+            }
         }
         self.clear_pose();
+    }
+
+    /// A ring of radius `r` around `centre`, drawn clockwise from the top for `fraction` of the way round.
+    fn ring(&self, centre: (f32, f32), r: f32, fraction: f32, rgb: (f32, f32, f32), alpha: f32, o: Origin) {
+        let steps = (72.0 * fraction).ceil().max(2.0) as usize;
+        let points: Vec<(f32, f32)> = (0..=steps)
+            .map(|i| {
+                let angle = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * fraction.clamp(0.0, 1.0) * i as f32 / steps as f32;
+                o.at(centre.0 + r * angle.cos(), centre.1 + r * angle.sin())
+            })
+            .collect();
+        self.stroke_path(&points, 5.0 * o.scale, rgb, alpha);
     }
 }

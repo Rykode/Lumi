@@ -68,7 +68,8 @@ impl Gfx {
             let card = layout::tab(page);
             let centre = about(&card);
             self.set_matrix(pose_matrix(centre, Pose { scale: (grow * swell(page)).max(0.2), dy: 0.0 }));
-            let (icon, gap) = (16.0 * o.scale, 7.0 * o.scale);
+            // The icon of the page you are on lifts a little.
+            let (icon, gap) = ((16.0 + 2.0 * weight) * o.scale, 7.0 * o.scale);
             let text = utf16(label);
             // With many tabs only the one you are on has room for its name.
             let crowded = Page::ALL.len() > 5;
@@ -126,16 +127,20 @@ impl Gfx {
         }
 
         let first = clipboard::scroll().min(clips.len().saturating_sub(1));
+        let arrive = self.arrival(scene, Page::Clipboard);
         for (i, clip) in clips.iter().skip(first).take(layout::CLIP_ROWS).enumerate() {
             let row = layout::clip_row(i);
+            let came = Self::stagger(arrive, i);
+            let a = a * came;
             let bubble = scene.motion.bubbles.scale(Target::ClipRow(i));
-            place(&row, bubble);
+            let at = o.at(row.x + row.w / 2.0, row.y + row.h / 2.0);
+            self.set_matrix(then(pose_matrix(at, Pose { scale: bubble.max(0.2), dy: (1.0 - came) * 10.0 * o.scale }), m));
             // Brighter while the pointer is on it.
             let lit = ((bubble - 1.0) / 0.012).clamp(0.0, 1.0);
             let mut rgb = (ROW.0 + 0.04 * lit, ROW.1 + 0.045 * lit, ROW.2 + 0.055 * lit);
-            if clip.pinned {
-                rgb = (rgb.0 + (accent.0 - rgb.0) * 0.1, rgb.1 + (accent.1 - rgb.1) * 0.1, rgb.2 + (accent.2 - rgb.2) * 0.1);
-            }
+            // A pinned row is tinted; the row just copied flashes the accent.
+            let tint = if clip.pinned { 0.1 } else { 0.0 } + if copied && first == 0 && i == 0 { 0.16 } else { 0.0 };
+            rgb = (rgb.0 + (accent.0 - rgb.0) * tint, rgb.1 + (accent.1 - rgb.1) * tint, rgb.2 + (accent.2 - rgb.2) * tint);
             self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), self.r_row() * scale, rgb, a);
 
             let mut text_x = row.x + 14.0;

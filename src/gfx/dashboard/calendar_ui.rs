@@ -118,6 +118,8 @@ impl Gfx {
                     self.text_at(&utf16(&when), &fonts.side_text, accent, a, o.at(left + width, y), Align::Right);
                     y += 22.0;
                 }
+                let arrive = self.arrival(scene, layout::Page::Calendar);
+                let mut shown = 0usize;
                 'days: for offset in 0..calendar::AHEAD_DAYS {
                     let day = start.add_days(offset);
                     let list = calendar::on_day(events, day);
@@ -133,6 +135,9 @@ impl Gfx {
                         if y > c.y + c.h - 12.0 {
                             break 'days;
                         }
+                        // Each line comes in a little after the one above.
+                        let a = a * Self::stagger(arrive, shown);
+                        shown += 1;
                         let time = if e.all_day { "All day".to_string() } else { format!("{:02}:{:02}", e.start.hour, e.start.minute) };
                         self.text_at(&utf16(&time), &fonts.side_num, muted, a, o.at(left, y), Align::Left);
                         let length = if e.all_day { String::new() } else { calendar::duration_text(e.start.minutes_until(e.end)) };

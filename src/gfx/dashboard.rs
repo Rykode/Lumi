@@ -124,6 +124,17 @@ impl Gfx {
         true
     }
 
+    /// How far page `page` has arrived: 0 while it is off to the side, 1 once it has settled.
+    pub(super) fn arrival(&self, scene: &Scene, page: layout::Page) -> f32 {
+        (1.0 - (scene.motion.page.value - page.index() as f32).abs()).clamp(0.0, 1.0)
+    }
+
+    /// Row `i` of a list coming in: 0 until its turn, then easing to 1, each row a little after the one above.
+    pub(super) fn stagger(arrive: f32, i: usize) -> f32 {
+        let t = (arrive * 1.7 - 0.12 * i as f32).clamp(0.0, 1.0);
+        1.0 - (1.0 - t).powi(3)
+    }
+
     pub(super) fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
         self.color(rgb, alpha);
         let rect = D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h };

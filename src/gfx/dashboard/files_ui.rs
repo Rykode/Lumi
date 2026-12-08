@@ -48,13 +48,16 @@ impl Gfx {
             return;
         }
         let first = crate::shelf::scroll();
+        let arrive = self.arrival(scene, layout::Page::Files);
         for (i, path) in scene.shelf.iter().skip(first).take(SHELF_ROWS).enumerate() {
             let row = shelf_row(i);
+            let came = Self::stagger(arrive, i);
+            let a = a * came;
             let swell = scene.motion.bubbles.scale(layout::Target::ClipRow(i));
             let lit = ((swell - 1.0) / 0.012).clamp(0.0, 1.0);
             let rgb = (look.card_active.0 + 0.03 * lit, look.card_active.1 + 0.03 * lit, look.card_active.2 + 0.035 * lit);
             let at = o.at(row.x + row.w / 2.0, row.y + row.h / 2.0);
-            self.set_matrix(then(pose_matrix(at, Pose { scale: swell.max(0.2), dy: 0.0 }), m));
+            self.set_matrix(then(pose_matrix(at, Pose { scale: swell.max(0.2), dy: (1.0 - came) * 10.0 * scale }), m));
             self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), self.r_row() * scale, rgb, a * 0.85);
             let centre = row.y + row.h / 2.0;
             let icon = if path.is_dir() { icons_data::FOLDER } else { icons_data::FILE };

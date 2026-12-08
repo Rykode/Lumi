@@ -18,6 +18,8 @@ pub struct Window {
 pub struct Limits {
     pub five_hour: Option<Window>,
     pub week: Option<Window>,
+    /// When these were read (ms since 1970), so a stale answer can say how old it is.
+    pub at_ms: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,8 +71,16 @@ fn window(j: Option<&Json>) -> Option<Window> {
 
 fn parse(body: &str) -> Option<Limits> {
     let j = json::parse(body)?;
-    let limits = Limits { five_hour: window(j.get("five_hour")), week: window(j.get("seven_day")) };
+    let limits = Limits { five_hour: window(j.get("five_hour")), week: window(j.get("seven_day")), at_ms: 0 };
     (limits.five_hour.is_some() || limits.week.is_some()).then_some(limits)
+}
+
+/// How long to wait before asking again. The endpoint is strict about how often it is asked, so
+/// it is every five minutes while the page shows and fifteen otherwise, and after a failure
+/// (rate limits especially) the wait doubles from five minutes up to half an hour.
+pub fn wait_after(failures: u32, page_showing: bool) -> std::time::Duration {
+    let secs = if failures == 0 { if page_showing { 300 } else { 900 } } else { (300u64 << (failures - 1).min(3)).min(1800) };
+    std::time::Duration::from_secs(secs)
 }
 
 /// Asks Anthropic. Blocking: run it off the UI thread.
@@ -79,6 +89,7 @@ pub fn fetch(now_ms: i64) -> Result<Limits, Error> {
     let headers = format!("Authorization: Bearer {token}\r\nanthropic-beta: oauth-2025-04-20\r\nAccept: application/json\r\nUser-Agent: lumi\r\n");
     let body = crate::calendar_feed::fetch_with_headers("https://api.anthropic.com/api/oauth/usage", &headers).map_err(|e| match e {
         crate::calendar_feed::FetchError::Http(401) | crate::calendar_feed::FetchError::Http(403) => Error::Expired,
+        crate::calendar_feed::FetchError::Http(429) => Error::Failed("Anthropic asked Lumi to slow down; trying again later".into()),
         other => Error::Failed(other.to_string()),
     })?;
     parse(&body).ok_or_else(|| Error::Failed("Unexpected answer from Anthropic".into()))
@@ -108,6 +119,13 @@ mod tests {
         assert_eq!(l.week, Some(Window { used: 12.0, resets_at_ms: None }));
         assert_eq!(parse(r#"{"five_hour":null,"seven_day":null}"#), None);
         assert_eq!(parse("nope"), None);
+    }
+
+    #[test]
+    fn asking_is_spaced_out_and_backs_off_after_failures() {
+        let secs = |f, showing| wait_after(f, showing).as_secs();
+        assert_eq!((secs(0, true), secs(0, false)), (300, 900));
+        assert_eq!([secs(1, true), secs(2, true), secs(3, true), secs(4, true), secs(9, false)], [300, 600, 1200, 1800, 1800]);
     }
 
     #[test]

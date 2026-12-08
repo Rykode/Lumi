@@ -611,21 +611,32 @@ pub fn start(hwnd: HWND) {
     std::thread::spawn(move || {
         let (mut claude, mut codex) = (LogScanner::claude(), LogScanner::codex());
         let mut last = std::time::Instant::now() - Duration::from_secs(3600);
-        let mut limits: Option<Result<crate::claude_usage::Limits, String>> = None;
-        let mut limits_at = std::time::Instant::now() - Duration::from_secs(3600);
+        // The last good limits are kept when a later ask fails, so a rate limit does not blank them.
+        let mut limits_good: Option<crate::claude_usage::Limits> = None;
+        let mut limits_err: Option<String> = None;
+        let mut limits_failures = 0u32;
+        let mut limits_due: Option<std::time::Instant> = None;
         loop {
             let every = if WATCHING.load(Ordering::Relaxed) { Duration::from_secs(15) } else { Duration::from_secs(300) };
             let mask = ENABLED.load(Ordering::Relaxed);
             if mask != 0 && (NUDGE.swap(false, Ordering::Relaxed) || last.elapsed() >= every) {
-                // The limits are asked for at most every two minutes while the page shows, ten otherwise.
-                let wait = if WATCHING.load(Ordering::Relaxed) { Duration::from_secs(120) } else { Duration::from_secs(600) };
                 if !LIMITS.load(Ordering::Relaxed) {
-                    limits = None;
-                } else if limits.is_none() || limits_at.elapsed() >= wait {
-                    limits = Some(crate::claude_usage::fetch(now_ms()).map_err(|e| e.to_string()));
-                    limits_at = std::time::Instant::now();
+                    (limits_good, limits_err, limits_failures, limits_due) = (None, None, 0, None);
+                } else if limits_due.is_none_or(|t| std::time::Instant::now() >= t) {
+                    match crate::claude_usage::fetch(now_ms()) {
+                        Ok(mut l) => {
+                            l.at_ms = now_ms();
+                            (limits_good, limits_err, limits_failures) = (Some(l), None, 0);
+                        }
+                        Err(e) => {
+                            limits_failures += 1;
+                            limits_err = Some(e.to_string());
+                        }
+                    }
+                    limits_due = Some(std::time::Instant::now() + crate::claude_usage::wait_after(limits_failures, WATCHING.load(Ordering::Relaxed)));
                 }
-                let snap = build(mask, &mut claude, &mut codex, limits.clone());
+                let limits = if LIMITS.load(Ordering::Relaxed) { limits_good.map(Ok).or_else(|| limits_err.clone().map(Err)) } else { None };
+                let snap = build(mask, &mut claude, &mut codex, limits);
                 if let Ok(mut shared) = SNAPSHOT.lock() {
                     *shared = Some(snap);
                 }
