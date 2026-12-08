@@ -1183,6 +1183,8 @@ mod preview {
         let mut island = island(Style::Notch, true);
         island.page = crate::dashboard::Page::Calendar;
         island.retarget();
+        island.w.snap();
+        island.h.snap();
         let clock = Clock::fixed("12:44");
         let mut motion = settled(true, "12:44");
         motion.set_page(crate::dashboard::Page::Calendar);

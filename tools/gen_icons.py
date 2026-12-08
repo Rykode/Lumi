@@ -21,7 +21,7 @@ ICONS = {
     "moon": "MOON", "cloud-sun": "CLOUD_SUN", "cloud-moon": "CLOUD_MOON", "cloud": "CLOUD",
     "cloud-fog": "CLOUD_FOG", "cloud-rain": "CLOUD_RAIN", "cloud-snow": "CLOUD_SNOW",
     "cloud-lightning": "CLOUD_LIGHTNING", "check-circle": "CHECK_CIRCLE", "arrow-fat-line-up": "CAPS", "microphone": "MICROPHONE", "video-camera": "CAMERA", "map-pin": "LOCATION", "cursor-text": "CURSOR_TEXT", "robot": "ROBOT", "calendar-blank": "CALENDAR", "note-pencil": "NOTE", "folder": "FOLDER", "bell": "BELL", "file": "FILE",
-    "push-pin": "PIN", "magnifying-glass": "SEARCH", "image": "IMAGE",
+    "arrow-clockwise": "REFRESH", "folder-open": "FOLDER_OPEN", "copy": "COPY", "caret-left": "CARET_LEFT", "caret-right": "CARET_RIGHT", "push-pin": "PIN", "magnifying-glass": "SEARCH", "image": "IMAGE",
 }
 
 

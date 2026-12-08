@@ -44,6 +44,11 @@ impl Moment {
         Self::new(year, month, day, self.hour, self.minute)
     }
 
+    /// Minutes from this moment to `later` (negative if it is earlier).
+    pub fn minutes_until(self, later: Moment) -> i64 {
+        later.total_minutes() - self.total_minutes()
+    }
+
     pub fn add_minutes(self, minutes: i64) -> Self {
         Self::from_total_minutes(self.total_minutes() + minutes)
     }

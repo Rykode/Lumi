@@ -13,8 +13,14 @@ use windows::Win32::{
 use crate::ics::{self, Event, Moment};
 
 pub const WM_CALENDAR: u32 = WM_APP + 6;
-/// How many days ahead are read.
+/// How many days the agenda lists.
 pub const AHEAD_DAYS: i64 = 14;
+/// The days around today that are read, so the month grid can be browsed a few months each way.
+const READ_BEHIND: i64 = 62;
+const READ_AHEAD: i64 = 124;
+/// How many months the grid can be moved from the current one.
+pub const MONTHS_BACK: i32 = 2;
+pub const MONTHS_AHEAD: i32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum Status {
@@ -113,6 +119,90 @@ pub fn set_link(text: &str) {
     NUDGE.store(true, Ordering::Relaxed);
 }
 
+/// Reads the calendar again now.
+pub fn refresh() {
+    if link().is_some() {
+        NUDGE.store(true, Ordering::Relaxed);
+    }
+}
+
+thread_local! {
+    /// The month shown in the grid and the day picked in it (None: this month, today).
+    static VIEW: std::cell::Cell<Option<(i32, u32)>> = const { std::cell::Cell::new(None) };
+    static PICKED: std::cell::Cell<Option<(i32, u32, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+fn today() -> (i32, u32, u32) {
+    let now = Moment::now();
+    (now.year, now.month, now.day)
+}
+
+/// `ym` moved by `delta` months.
+pub fn shift_month((year, month): (i32, u32), delta: i32) -> (i32, u32) {
+    let index = year * 12 + month as i32 - 1 + delta;
+    (index.div_euclid(12), index.rem_euclid(12) as u32 + 1)
+}
+
+/// The month shown in the grid.
+pub fn view() -> (i32, u32) {
+    let (y, m, _) = today();
+    VIEW.get().unwrap_or((y, m))
+}
+
+pub fn picked() -> Option<(i32, u32, u32)> {
+    PICKED.get()
+}
+
+/// Moves the grid by `delta` months, within the browsable range.
+pub fn step_month(delta: i32) {
+    let (y, m, _) = today();
+    let next = shift_month(view(), delta);
+    let away = (next.0 * 12 + next.1 as i32) - (y * 12 + m as i32);
+    if (-MONTHS_BACK..=MONTHS_AHEAD).contains(&away) {
+        VIEW.set(Some(next));
+    }
+}
+
+pub fn pick(day: u32) {
+    let (y, m) = view();
+    PICKED.set(Some((y, m, day)));
+}
+
+/// Back to this month with today's date.
+pub fn go_today() {
+    VIEW.set(None);
+    PICKED.set(None);
+}
+
+pub fn month_name(month: u32) -> &'static str {
+    const NAMES: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    NAMES[(month.clamp(1, 12) - 1) as usize]
+}
+
+/// "in 25 min", "in 2 h 10 min", "now".
+pub fn until_text(minutes: i64) -> String {
+    match minutes {
+        ..=0 => "now".into(),
+        1..60 => format!("in {minutes} min"),
+        _ if minutes % 60 == 0 => format!("in {} h", minutes / 60),
+        _ => format!("in {} h {} min", minutes / 60, minutes % 60),
+    }
+}
+
+/// A timed event that has not ended and starts within a day, and the minutes until it starts.
+pub fn next_up(events: &[Event], now: Moment) -> Option<(&Event, i64)> {
+    events.iter().filter(|e| !e.all_day && e.end > now && now.minutes_until(e.start) < 1440).min_by_key(|e| e.start).map(|e| (e, now.minutes_until(e.start)))
+}
+
+/// How long an event lasts, like "45 min" or "1 h 30 min".
+pub fn duration_text(minutes: i64) -> String {
+    match minutes {
+        ..60 => format!("{} min", minutes.max(1)),
+        _ if minutes % 60 == 0 => format!("{} h", minutes / 60),
+        _ => format!("{} h {} min", minutes / 60, minutes % 60),
+    }
+}
+
 pub fn snapshot() -> Snapshot {
     SNAPSHOT.lock().map(|s| s.clone()).unwrap_or_default()
 }
@@ -121,7 +211,7 @@ pub fn snapshot() -> Snapshot {
 fn read(url: &str) -> Result<Vec<Event>, String> {
     let text = crate::calendar_feed::fetch(url).map_err(|e| e.to_string())?;
     let today = Moment::now().midnight();
-    Ok(ics::parse(&text).between(today, today.add_days(AHEAD_DAYS)))
+    Ok(ics::parse(&text).between(today.add_days(-READ_BEHIND), today.add_days(READ_AHEAD)))
 }
 
 /// Starts the thread; it posts `WM_CALENDAR` to `hwnd` after each read.
@@ -189,6 +279,12 @@ pub fn day_label(today: Moment, day: Moment) -> String {
     }
 }
 
+/// How many events there are in the `days` days from `from`.
+pub fn on_range(events: &[Event], from: Moment, days: i64) -> usize {
+    let (start, end) = (from.midnight(), from.midnight().add_days(days));
+    events.iter().filter(|e| e.start < end && e.end > start).count()
+}
+
 /// The events of one day, with all-day ones first.
 pub fn on_day(events: &[Event], day: Moment) -> Vec<&Event> {
     let start = day.midnight();
@@ -252,5 +348,45 @@ mod tests {
         assert_eq!(classify("https://calendar.google.com/calendar/embed?src=me%40gmail.com&ctz=Europe"), Pasted::WrongAddress);
         assert_eq!(classify("hello there"), Pasted::Nothing);
         assert_eq!(classify(""), Pasted::Nothing);
+    }
+
+    #[test]
+    fn months_step_across_years_and_the_grid_stays_in_range() {
+        assert_eq!(shift_month((2026, 12), 1), (2027, 1));
+        assert_eq!(shift_month((2026, 1), -1), (2025, 12));
+        assert_eq!(shift_month((2026, 6), -18), (2024, 12));
+        let (y, m, _) = today();
+        go_today();
+        assert_eq!(view(), (y, m));
+        for _ in 0..10 {
+            step_month(1);
+        }
+        assert_eq!(view(), shift_month((y, m), MONTHS_AHEAD));
+        for _ in 0..10 {
+            step_month(-1);
+        }
+        assert_eq!(view(), shift_month((y, m), -MONTHS_BACK));
+        pick(9);
+        assert_eq!(picked(), Some((view().0, view().1, 9)));
+        go_today();
+        assert_eq!(picked(), None);
+    }
+
+    #[test]
+    fn countdowns_and_the_next_event() {
+        assert_eq!(until_text(0), "now");
+        assert_eq!(until_text(25), "in 25 min");
+        assert_eq!(until_text(120), "in 2 h");
+        assert_eq!(until_text(130), "in 2 h 10 min");
+        assert_eq!(duration_text(45), "45 min");
+        assert_eq!(duration_text(90), "1 h 30 min");
+        let at = |h, m| Moment::new(2026, 12, 9, h, m);
+        let ev = |start: Moment, mins, all_day, title: &str| Event { start, end: start.add_minutes(mins), all_day, title: title.into(), location: String::new() };
+        let events = [ev(at(8, 0), 60, false, "done"), ev(at(0, 0), 1440, true, "all day"), ev(at(15, 0), 30, false, "later"), ev(at(11, 30), 30, false, "soon")];
+        let (e, mins) = next_up(&events, at(11, 0)).unwrap();
+        assert_eq!((e.title.as_str(), mins), ("soon", 30));
+        assert_eq!(next_up(&events, at(11, 45)).unwrap().0.title, "soon", "one that is under way counts");
+        assert!(next_up(&events, at(16, 0)).is_none());
+        assert!(next_up(&events, Moment::new(2026, 12, 7, 12, 0)).is_none(), "nothing within a day");
     }
 }

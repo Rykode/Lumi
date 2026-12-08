@@ -307,6 +307,10 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             clip_rows: crate::clipboard::visible_rows(),
             note: past(&dashboard::NOTES),
             shelf_rows: crate::shelf::visible_rows(),
+            calendar_grid: {
+                let (y, m) = crate::calendar::view();
+                Some((crate::calendar::weekday(y, m, 1), crate::calendar::days_in_month(y, m)))
+            },
             calendar_connect: matches!(crate::calendar::snapshot().status, crate::calendar::Status::NoLink | crate::calendar::Status::Failed(_)),
         };
         (shown, shift)
@@ -614,6 +618,42 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         Some(Hit::CalendarOpen) => {
                             let page = w!("https://calendar.google.com/calendar/u/0/r/settings");
                             windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), page, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+                        }
+                        Some(Hit::CalendarPrev) => {
+                            crate::calendar::step_month(-1);
+                            CALENDAR_TICK.set(true);
+                        }
+                        Some(Hit::CalendarNext) => {
+                            crate::calendar::step_month(1);
+                            CALENDAR_TICK.set(true);
+                        }
+                        Some(Hit::CalendarToday) => {
+                            crate::calendar::go_today();
+                            CALENDAR_TICK.set(true);
+                        }
+                        Some(Hit::CalendarRefresh) => {
+                            crate::calendar::refresh();
+                            CALENDAR_TICK.set(true);
+                        }
+                        Some(Hit::CalendarDay(day)) => {
+                            crate::calendar::pick(day);
+                            CALENDAR_TICK.set(true);
+                        }
+                        Some(Hit::ShelfReveal(i)) => {
+                            if let Some(path) = crate::shelf::all().get(crate::shelf::resolve(i)) {
+                                let args = HSTRING::from(format!("/select,\"{}\"", path.display()));
+                                windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, PCWSTR::null(), SW_SHOWNORMAL);
+                            }
+                        }
+                        Some(Hit::ShelfCopy(i)) => {
+                            if let Some(path) = crate::shelf::all().get(crate::shelf::resolve(i)) {
+                                crate::clipboard::put_text(hwnd, &path.display().to_string());
+                                SHELF_TICK.set(true);
+                            }
+                        }
+                        Some(Hit::ShelfClear) => {
+                            crate::shelf::clear();
+                            SHELF_TICK.set(true);
                         }
                         Some(Hit::CalendarPaste) => {
                             crate::calendar::connect_from(crate::clipboard::text(hwnd));

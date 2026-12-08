@@ -1,4 +1,5 @@
 use super::*;
+use super::super::icons_data::Icon;
 use crate::dashboard::{SHELF_ROWS, shelf_row};
 
 impl Gfx {
@@ -14,8 +15,23 @@ impl Gfx {
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let scale = o.scale;
         self.text_at(&utf16("Files shelf"), &fonts.greeting, muted, a, o.at(c.x + 18.0, c.y + 26.5), Align::Left);
-        let hint = if scene.dropping { "Drop to park".to_string() } else if scene.shelf.is_empty() { String::new() } else { "Drag a row out to move it".to_string() };
-        self.text_at(&utf16(&hint), &fonts.label, if scene.dropping { accent } else { muted }, a, o.at(c.x + c.w - 18.0, c.y + 26.5), Align::Right);
+        let copied = crate::clipboard::just_copied();
+        let hint = if scene.dropping {
+            "Drop to park".to_string()
+        } else if copied {
+            "Path copied".to_string()
+        } else if scene.shelf.is_empty() {
+            String::new()
+        } else {
+            format!("{} parked \u{b7} drag a row out to move it", scene.shelf.len())
+        };
+        let clear = layout::CLIP_CLEAR;
+        let right = if scene.shelf.is_empty() { c.x + c.w - 18.0 } else { clear.x - 12.0 };
+        self.text_at(&utf16(&hint), &fonts.label, if scene.dropping || copied { accent } else { muted }, a, o.at(right, c.y + 26.5), Align::Right);
+        if !scene.shelf.is_empty() {
+            self.fill_round(o.at(clear.x, clear.y), (clear.w * scale, clear.h * scale), clear.h / 2.0 * scale, look.track, a * 0.8);
+            self.text_at(&utf16("Clear"), &fonts.side_text, white, a, o.at(clear.x + clear.w / 2.0, clear.y + clear.h / 2.0 + 4.5), Align::Center);
+        }
 
         if scene.dropping {
             self.color(accent, a * 0.8);
@@ -45,16 +61,26 @@ impl Gfx {
             self.glyph(icon, o.at(row.x + 24.0, centre), 18.0 * scale, Ink::new(accent, a * 0.9));
             let (name, parent) = crate::shelf::names(path);
             let ink_y = centre + 4.5;
-            let fitted = self.fit_text(&name, &fonts.label, 190.0, scale);
+            let fitted = self.fit_text(&name, &fonts.label, 170.0, scale);
             self.text_at(&fitted, &fonts.label, white, a, o.at(row.x + 46.0, ink_y), Align::Left);
-            let place = self.fit_text(&parent, &fonts.side_text, 150.0, scale);
-            self.text_at(&place, &fonts.side_text, muted, a * 0.8, o.at(row.x + row.w - 46.0, ink_y), Align::Right);
-            // The cross sits in a small round button.
-            let button = (row.x + row.w - 22.0, centre);
-            self.disc(o.at(button.0, button.1), 11.0 * scale, look.track, a * (0.5 + 0.3 * lit));
-            for (dx, dy) in [(1.0, 1.0), (1.0, -1.0)] {
-                self.stroke_path(&[o.at(button.0 - 3.2 * dx, button.1 - 3.2 * dy), o.at(button.0 + 3.2 * dx, button.1 + 3.2 * dy)], 1.6 * scale, muted, a);
-            }
+            let place = self.fit_text(&parent, &fonts.side_text, 104.0, scale);
+            self.text_at(&place, &fonts.side_text, muted, a * 0.7, o.at(row.x + row.w - 110.0, ink_y), Align::Right);
+            // Show in folder, copy the path, and take off the shelf: small round buttons.
+            let button = |dx: f32, icon: Option<Icon>| {
+                let at = o.at(row.x + row.w + dx, centre);
+                self.disc(at, 11.0 * scale, look.track, a * (0.5 + 0.3 * lit));
+                match icon {
+                    Some(icon) => self.glyph(icon, at, 13.0 * scale, Ink::new(muted, a)),
+                    None => {
+                        for (sx, sy) in [(1.0, 1.0), (1.0, -1.0)] {
+                            self.stroke_path(&[(at.0 - 3.2 * scale * sx, at.1 - 3.2 * scale * sy), (at.0 + 3.2 * scale * sx, at.1 + 3.2 * scale * sy)], 1.6 * scale, muted, a);
+                        }
+                    }
+                }
+            };
+            button(-82.0, Some(icons_data::FOLDER_OPEN));
+            button(-52.0, Some(icons_data::COPY));
+            button(-22.0, None);
         }
         if scene.shelf.len() > SHELF_ROWS {
             self.clear_pose();

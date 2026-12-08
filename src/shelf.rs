@@ -87,6 +87,14 @@ pub fn visible_rows() -> usize {
     with_items(|i| i.len()).saturating_sub(scroll()).min(crate::dashboard::SHELF_ROWS)
 }
 
+/// Takes everything off the shelf.
+pub fn clear() {
+    with_items(|items| {
+        items.clear();
+        save(items);
+    });
+}
+
 pub fn remove(index: usize) {
     with_items(|items| {
         if index < items.len() {

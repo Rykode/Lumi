@@ -22,8 +22,6 @@ pub struct Clock {
     pub year: i32,
     pub month: u32,
     pub day_of_month: u32,
-    /// "December" in the user's language.
-    pub month_name: Vec<u16>,
     /// First letter of each weekday name, Monday first.
     pub initials: Vec<String>,
 }
@@ -66,7 +64,6 @@ impl Clock {
                 year: i32::from(st.wYear),
                 month: u32::from(st.wMonth),
                 day_of_month: u32::from(st.wDay),
-                month_name: format_date(w!("MMMM"), &st, 64),
                 initials,
             }
         }
@@ -86,7 +83,6 @@ impl Clock {
             year: 2026,
             month: 12,
             day_of_month: 8,
-            month_name: utf16("December"),
             initials: "MTWTFSS".chars().map(String::from).collect(),
         }
     }

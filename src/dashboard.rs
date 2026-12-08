@@ -157,6 +157,16 @@ pub enum Hit {
     /// The calendar page's buttons: open Google Calendar, paste the copied address.
     CalendarOpen,
     CalendarPaste,
+    CalendarPrev,
+    CalendarNext,
+    CalendarToday,
+    CalendarRefresh,
+    /// A day of the shown month in the grid.
+    CalendarDay(u32),
+    /// A shelf row's buttons: show in its folder, copy its path; and Clear on the page.
+    ShelfReveal(usize),
+    ShelfCopy(usize),
+    ShelfClear,
 }
 
 /// A part of the open notch that answers the pointer with a bubbly swell and squash.
@@ -263,7 +273,9 @@ impl Target {
             Hit::ClipSearch => Target::AgentCard,
             Hit::AgentNext => Target::AgentCard,
             Hit::NoteField => Target::NoteCard,
-            Hit::ShelfDelete(_) | Hit::CalendarOpen | Hit::CalendarPaste => Target::ClipClear,
+            Hit::CalendarDay(_) => Target::AgentCard,
+            Hit::ShelfDelete(_) | Hit::CalendarOpen | Hit::CalendarPaste | Hit::CalendarPrev | Hit::CalendarNext | Hit::CalendarToday | Hit::CalendarRefresh | Hit::ShelfClear => Target::ClipClear,
+            Hit::ShelfReveal(i) | Hit::ShelfCopy(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
             Hit::ShelfItem(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
         }
     }
@@ -365,9 +377,29 @@ pub const CLIP_CLEAR: Card = Card { x: 248.0 - 82.0, y: 14.0 + BAR + 8.0, w: 70.
 pub const CLIP_SEARCH: Card = Card { x: -248.0 + 112.0, y: 14.0 + BAR + 8.0, w: 248.0 - 82.0 - 8.0 - (-248.0 + 112.0), h: 28.0 };
 pub const CLIP_ROWS: usize = 4;
 
+/// The calendar page: month arrows beside the title, Today and Refresh at the right, and the grid.
+pub const CAL_PREV: Card = Card { x: -248.0 + 156.0, y: 14.0 + BAR + 9.0, w: 24.0, h: 26.0 };
+pub const CAL_NEXT: Card = Card { x: -248.0 + 184.0, y: 14.0 + BAR + 9.0, w: 24.0, h: 26.0 };
+pub const CAL_TODAY: Card = Card { x: 248.0 - 16.0 - 62.0, y: 14.0 + BAR + 9.0, w: 62.0, h: 26.0 };
+pub const CAL_REFRESH: Card = Card { x: 248.0 - 16.0 - 62.0 - 8.0 - 26.0, y: 14.0 + BAR + 9.0, w: 26.0, h: 26.0 };
+pub const CAL_GRID_X: f32 = -248.0 + 16.0;
+pub const CAL_GRID_Y: f32 = 14.0 + BAR + 64.0;
+pub const CAL_CELL: (f32, f32) = (26.0, 23.0);
+
+/// The day under the pointer in the month grid, for a month that starts on weekday `first` (Monday 0)
+/// and has `days` days.
+pub fn calendar_day_at(dx: f32, dy: f32, first: usize, days: u32) -> Option<u32> {
+    let (col, row) = ((dx - CAL_GRID_X) / CAL_CELL.0, (dy - CAL_GRID_Y) / CAL_CELL.1);
+    if !(0.0..7.0).contains(&col) || !(0.0..6.0).contains(&row) {
+        return None;
+    }
+    let slot = row as usize * 7 + col as usize;
+    (slot >= first && slot < first + days as usize).then(|| (slot - first) as u32 + 1)
+}
+
 /// The buttons that connect the calendar, in the agenda column.
-pub const CAL_OPEN: Card = Card { x: -16.0, y: 14.0 + BAR + 146.0, w: 132.0, h: 28.0 };
-pub const CAL_PASTE: Card = Card { x: 124.0, y: 14.0 + BAR + 146.0, w: 108.0, h: 28.0 };
+pub const CAL_OPEN: Card = Card { x: -16.0, y: 14.0 + BAR + 152.0, w: 132.0, h: 28.0 };
+pub const CAL_PASTE: Card = Card { x: 124.0, y: 14.0 + BAR + 152.0, w: 108.0, h: 28.0 };
 
 /// The Files page: the parked items in rows.
 pub const SHELF_ROWS: usize = 4;
@@ -401,6 +433,8 @@ pub struct Shown {
     pub shelf_rows: usize,
     /// Whether the calendar page shows its connect buttons.
     pub calendar_connect: bool,
+    /// The shown month's first weekday and length, for the grid.
+    pub calendar_grid: Option<(usize, u32)>,
 }
 
 pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
@@ -417,6 +451,16 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         }
     }
     if shown.page == Page::Calendar {
+        for (card, hit) in [(CAL_PREV, Hit::CalendarPrev), (CAL_NEXT, Hit::CalendarNext), (CAL_TODAY, Hit::CalendarToday), (CAL_REFRESH, Hit::CalendarRefresh)] {
+            if card.contains(dx, dy) {
+                return Some(hit);
+            }
+        }
+        if let Some((first, days)) = shown.calendar_grid
+            && let Some(day) = calendar_day_at(dx, dy, first, days)
+        {
+            return Some(Hit::CalendarDay(day));
+        }
         if shown.calendar_connect {
             if CAL_OPEN.contains(dx, dy) {
                 return Some(Hit::CalendarOpen);
@@ -428,12 +472,19 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         return None;
     }
     if shown.page == Page::Files {
+        if shown.shelf_rows > 0 && CLIP_CLEAR.contains(dx, dy) {
+            return Some(Hit::ShelfClear);
+        }
         return (0..shown.shelf_rows.min(SHELF_ROWS)).find_map(|i| {
             let row = shelf_row(i);
             if !row.contains(dx, dy) {
                 None
             } else if dx >= row.x + row.w - 40.0 {
                 Some(Hit::ShelfDelete(i))
+            } else if dx >= row.x + row.w - 70.0 {
+                Some(Hit::ShelfCopy(i))
+            } else if dx >= row.x + row.w - 100.0 {
+                Some(Hit::ShelfReveal(i))
             } else {
                 Some(Hit::ShelfItem(i))
             }
@@ -632,6 +683,7 @@ mod tests {
         note: true,
         shelf_rows: 0,
         calendar_connect: false,
+        calendar_grid: Some((1, 31)),
     };
 
     #[test]
@@ -741,6 +793,36 @@ mod tests {
         assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, clips), None);
         assert!(clip_row(CLIP_ROWS - 1).y + 36.0 <= CLIP_CARD.y + CLIP_CARD.h);
         assert!(CLIP_SEARCH.y + CLIP_SEARCH.h < clip_row(0).y);
+    }
+
+    #[test]
+    fn the_calendar_grid_and_header_buttons_are_hit() {
+        // December 2026 starts on a Tuesday (slot 1) and has 31 days.
+        let on = Shown { page: Page::Calendar, calendar_grid: Some((1, 31)), ..BOTH };
+        assert_eq!(calendar_day_at(CAL_GRID_X + 26.0 * 1.5, CAL_GRID_Y + 5.0, 1, 31), Some(1));
+        assert_eq!(calendar_day_at(CAL_GRID_X + 5.0, CAL_GRID_Y + 5.0, 1, 31), None, "before the 1st");
+        assert_eq!(calendar_day_at(CAL_GRID_X + 26.0 * 6.5, CAL_GRID_Y + 23.0 * 3.5, 1, 31), Some(27), "Sunday of the fourth row");
+        assert_eq!(calendar_day_at(CAL_GRID_X + 26.0 * 5.5, CAL_GRID_Y + 23.0 * 4.5, 1, 31), None, "past the 31st");
+        assert_eq!(hit(CAL_GRID_X + 40.0, CAL_GRID_Y + 5.0, on), Some(Hit::CalendarDay(1)));
+        assert_eq!(hit(CAL_PREV.x + 5.0, CAL_PREV.y + 5.0, on), Some(Hit::CalendarPrev));
+        assert_eq!(hit(CAL_NEXT.x + 5.0, CAL_NEXT.y + 5.0, on), Some(Hit::CalendarNext));
+        assert_eq!(hit(CAL_TODAY.x + 5.0, CAL_TODAY.y + 5.0, on), Some(Hit::CalendarToday));
+        assert_eq!(hit(CAL_REFRESH.x + 5.0, CAL_REFRESH.y + 5.0, on), Some(Hit::CalendarRefresh));
+        assert!(CAL_NEXT.x + CAL_NEXT.w <= CAL_GRID_X + 7.0 * CAL_CELL.0 + 28.0);
+        const { assert!(CAL_REFRESH.x + CAL_REFRESH.w < CAL_TODAY.x) };
+        assert!(CAL_GRID_Y + 6.0 * CAL_CELL.1 <= CLIP_CARD.y + CLIP_CARD.h);
+    }
+
+    #[test]
+    fn the_shelf_rows_have_their_buttons() {
+        let on = Shown { page: Page::Files, shelf_rows: 2, ..BOTH };
+        let row = shelf_row(1);
+        assert_eq!(hit(row.x + 60.0, row.y + 5.0, on), Some(Hit::ShelfItem(1)));
+        assert_eq!(hit(row.x + row.w - 10.0, row.y + 5.0, on), Some(Hit::ShelfDelete(1)));
+        assert_eq!(hit(row.x + row.w - 55.0, row.y + 5.0, on), Some(Hit::ShelfCopy(1)));
+        assert_eq!(hit(row.x + row.w - 85.0, row.y + 5.0, on), Some(Hit::ShelfReveal(1)));
+        assert_eq!(hit(CLIP_CLEAR.x + 5.0, CLIP_CLEAR.y + 5.0, on), Some(Hit::ShelfClear));
+        assert_eq!(hit(CLIP_CLEAR.x + 5.0, CLIP_CLEAR.y + 5.0, Shown { shelf_rows: 0, ..on }), None);
     }
 
     #[test]
