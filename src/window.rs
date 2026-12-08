@@ -708,7 +708,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             crate::clipboard::clear();
                             CLIP_TICK.set(true);
                         }
-                        _ => {}
+                        _ => {
+                            if with_island(|i| i.live_downloads > 0 && !i.expanded()) {
+                                with_island(|i| i.hovered = true);
+                            }
+                        }
                     },
                 }
                 LRESULT(0)
@@ -1061,6 +1065,26 @@ mod tests {
         with_island(|i| i.live_downloads = 1);
         wheel(-120);
         assert_eq!(DL_STEP.take(), 0, "one download has nothing to scroll");
+        // Hovering the download chip leaves the island shut; a click opens it.
+        with_island(|i| {
+            i.live_downloads = 2;
+            i.hovered = false;
+            i.live = Some((340.0, 60.0));
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let mid = |dy: f32| {
+            let (x, y) = (((CANVAS_W / 2.0) * SCALE.get()) as i32, (dy * SCALE.get()) as i32);
+            LPARAM((x as isize & 0xffff) | ((y as isize & 0xffff) << 16))
+        };
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(mid(10.0)));
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(mid(12.0)));
+        }
+        assert!(!with_island(|i| i.hovered), "hovering the download chip does not open it");
+        click(hwnd, 0.0, 10.0);
+        assert!(with_island(|i| i.hovered), "a click opens it");
         LIVE_HOLD.set(false);
     }
 

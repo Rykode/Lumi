@@ -350,6 +350,10 @@ impl Island {
         if self.hover_lock {
             return;
         }
+        // The download chip is for watching and scrolling: it opens with a click, not by hovering.
+        if self.live_downloads > 0 && !self.expanded() {
+            return;
+        }
         // The pointer has to stay a moment before the island opens when it is hidden behind its nudge, and
         // when round buttons sit beside the notch: on the way to one the pointer crosses the notch, and that
         // must not open the island and take the button away.
