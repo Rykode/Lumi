@@ -188,23 +188,28 @@ fn point(x: i32) -> f32 {
 /// they are drawn. A control the playing app does not accept counts as the row it sits in.
 fn live_hit(x: i32, y: i32) -> Option<Hit> {
     let (dx, dy) = (point(x), y as f32 / SCALE.get());
-    let shown = with_island(|i| {
-        let height = i.rect().3 - i.rect().1;
+    let (shown, shift) = with_island(|i| {
+        // Without a player row the lower part is drawn higher: measure in the layout's own terms.
+        let shift = i.shift();
+        let height = i.rect().3 - i.rect().1 + shift;
         let past = |c: &dashboard::Card| height >= c.y + c.h + 8.0;
         // The dock itself counts as soon as its first row is inside the body; its list only once it has grown.
         let dock = i.dock.filter(|d| past(&d.card()));
         let list = dock == Some(Dock::Music) && i.sources_open && past(&i.dock_card(Dock::Music));
         let rows = if list { i.source_rows.min(dashboard::MAX_SOURCES).min(media::source_count()) } else { 0 };
-        Shown {
-            player: past(&dashboard::MEDIA),
+        let shown = Shown {
+            player: i.player && past(&dashboard::MEDIA),
             cards: past(&dashboard::CLOCK),
             dock,
             sources: rows,
             floating: i.floating() > 0.6,
             page: i.page,
             clip_rows: crate::clipboard::count().min(dashboard::CLIP_ROWS),
-        }
+        };
+        (shown, shift)
     });
+    // Below the cards, what is drawn higher is hit as if it were where the layout puts it.
+    let dy = if shift > 0.0 && dy >= dashboard::MEDIA.y { dy + shift } else { dy };
     let hit = dashboard::hit(dx, dy, shown)?;
     let live = match hit {
         Hit::Button(button) => media::enabled(command_for(button)),

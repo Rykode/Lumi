@@ -920,7 +920,11 @@ mod preview {
     }
 
     pub fn render_dock(style: Style, open: bool, dock: Option<crate::dashboard::Dock>, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
-        let (island, clock, motion) = (island_with(style, open, dock), Clock::fixed(time), settled(open, time));
+        let (mut island, clock, motion) = (island_with(style, open, dock), Clock::fixed(time), settled(open, time));
+        island.player = media.active;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
         shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, clips: &[], live: None, sensors: &[], agents: None, time: 0.4 })
     }
 
@@ -1202,6 +1206,7 @@ mod preview {
             ("dock_weather_nocity", render_dock(Style::Notch, true, Some(Dock::Weather), 2.0, "12:44", &Report::NoCity, &media(true))),
             ("open_nocity", render_state(Style::Notch, true, 2.0, "12:44", &Report::NoCity)),
             ("open_nomusic", render_with(Style::Notch, true, 2.0, "12:44", &ready, &media(false))),
+            ("dock_clock_nomusic", render_dock(Style::Notch, true, Some(Dock::Clock), 2.0, "12:44", &ready, &media(false))),
             ("pill", render_state(Style::Pill, false, 3.0, "12:44", &ready)),
             ("pill_open", render_state(Style::Pill, true, 2.0, "12:44", &ready)),
         ];

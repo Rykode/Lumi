@@ -35,8 +35,10 @@ impl Gfx {
     /// the window region never cuts one off, and pops with a spring as it does.
     pub(super) fn dashboard(&self, scene: &Scene, (mid, top, half, height): (f32, f32, f32, f32), scale: f32) {
         let home = Origin { mid, top, scale };
+        // Without a player row the lower part sits higher; sizes are compared in the layout's terms.
+        let shift = scene.island.shift();
         let visible = |c: &Card| {
-            let vertical = (height - (c.y + c.h) - 2.0) / 10.0;
+            let vertical = (height + shift - (c.y + c.h) - 2.0) / 10.0;
             let horizontal = (half - c.x.abs().max((c.x + c.w).abs()) - 2.0) / 10.0;
             vertical.min(horizontal).clamp(0.0, 1.0)
         };
@@ -61,11 +63,12 @@ impl Gfx {
         // The weather and system cards trail the clock.
         self.weather_card(scene, o, dash(&layout::WEATHER), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::Weather))));
         self.system_card(scene, o, dash(&layout::SYSTEM), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::System))));
-        self.media_panel(scene, o, dash(&layout::MEDIA), pop(motion.open_date.value, bubble(layout::Target::Player)));
+        self.media_panel(scene, o, if scene.island.player { dash(&layout::MEDIA) } else { 0.0 }, pop(motion.open_date.value, bubble(layout::Target::Player)));
         let dock = scene.island.dock.unwrap_or(scene.island.last_dock);
         // The first row shows as soon as it is inside the body; the list under it as the body grows.
         let (first, full) = (dash(&dock.card()), dash(&scene.island.dock_card(dock)));
-        self.dock_panel(scene, o, first, full, pop(motion.open_date.value, 1.0));
+        let docks = Origin { top: o.top - shift, ..o };
+        self.dock_panel(scene, docks, first, full, pop(motion.open_date.value, 1.0));
         let incoming = Origin { mid: mid + (1.0 - page) * layout::SLIDE, ..home };
         self.clipboard_page(scene, incoming, if near(1.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
         let agents = Origin { mid: mid + (2.0 - page) * layout::SLIDE, ..home };

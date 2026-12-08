@@ -83,6 +83,8 @@ pub struct Island {
     pub live: Option<(f32, f32)>,
     /// How many of the microphone, camera and location are in use: each adds an icon to the closed notch.
     pub sensors: usize,
+    /// Whether something is there to play, so the dashboard shows its player row.
+    pub player: bool,
 }
 
 impl Island {
@@ -108,6 +110,7 @@ impl Island {
             page: Page::Dashboard,
             live: None,
             sensors: 0,
+            player: true,
         }
     }
 
@@ -134,6 +137,11 @@ impl Island {
             self.hovered = hovered;
             self.pinned = pinned;
         }
+    }
+
+    /// How far the dashboard's lower part moves up while there is no player row to show.
+    pub fn shift(&self) -> f32 {
+        if self.player || self.page != Page::Dashboard { 0.0 } else { dashboard::PLAYER_SHIFT }
     }
 
     pub fn collapsed_height(&self) -> f32 {
@@ -181,6 +189,10 @@ impl Island {
         if self.page != Page::Dashboard {
             self.dock = None;
         }
+        // The volume dock belongs to the player.
+        if !self.player && self.dock == Some(Dock::Music) {
+            self.dock = None;
+        }
         if self.dock != Some(Dock::Music) {
             self.sources_open = false;
         }
@@ -188,8 +200,8 @@ impl Island {
             self.last_dock = dock;
         }
         let (w, h) = match (self.expanded(), self.dock) {
-            (true, Some(dock)) => (520.0, DOCK_Y + self.dock_card(dock).h + 12.0),
-            (true, None) => EXPANDED,
+            (true, Some(dock)) => (520.0, DOCK_Y + self.dock_card(dock).h + 12.0 - self.shift()),
+            (true, None) => (EXPANDED.0, EXPANDED.1 - self.shift()),
             _ => self.live.unwrap_or_else(|| {
                 self.closed_size()
             }),
@@ -210,7 +222,7 @@ impl Island {
     /// 0.0 collapsed .. 1.0 expanded.
     pub fn progress(&self) -> f32 {
         let min_h = self.collapsed_height();
-        ((self.h.value - min_h) / (EXPANDED.1 - min_h)).clamp(0.0, 1.0)
+        ((self.h.value - min_h) / (EXPANDED.1 - self.shift() - min_h)).clamp(0.0, 1.0)
     }
 
     /// Body rect in DIPs inside the canvas: (left, top, right, bottom).
@@ -371,6 +383,27 @@ mod tests {
         island.hovered = true;
         island.retarget();
         assert_eq!(island.w.target, EXPANDED.0, "open, the wings are gone");
+    }
+
+    #[test]
+    fn without_a_player_the_dashboard_is_shorter_and_drops_the_volume_dock() {
+        let mut island = Island::new(Style::Notch);
+        island.hovered = true;
+        island.retarget();
+        let full = island.h.target;
+        island.player = false;
+        island.retarget();
+        assert_eq!(island.h.target, full - dashboard::PLAYER_SHIFT);
+        island.dock = Some(Dock::Clock);
+        island.retarget();
+        assert_eq!(island.h.target, DOCK_Y + Dock::Clock.height() + 12.0 - dashboard::PLAYER_SHIFT);
+        island.dock = Some(Dock::Music);
+        island.retarget();
+        assert_eq!(island.dock, None);
+        // Other pages keep their full height.
+        island.page = Page::Clipboard;
+        island.retarget();
+        assert_eq!(island.h.target, full);
     }
 
     #[test]

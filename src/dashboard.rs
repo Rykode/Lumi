@@ -15,6 +15,8 @@ pub const WEATHER: Card = Card { x: -42.0, y: 14.0 + BAR, w: 150.0, h: 142.0 };
 pub const SYSTEM: Card = Card { x: 116.0, y: 14.0 + BAR, w: 130.0, h: 142.0 };
 /// The music player, a full-width row under the other cards.
 pub const MEDIA: Card = Card { x: -246.0, y: 164.0 + BAR, w: 492.0, h: 66.0 };
+/// How far the docks (and the bottom of the body) move up when the player row is not shown.
+pub const PLAYER_SHIFT: f32 = MEDIA.h + 8.0;
 /// Where a dock starts: under the player row.
 pub const DOCK_Y: f32 = 238.0 + BAR;
 

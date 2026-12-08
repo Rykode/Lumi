@@ -278,6 +278,7 @@ fn main() -> Result<()> {
             let sensors = if settings::get().pop_privacy { usage.active() } else { Vec::new() };
             let animating = with_island(|i| {
                 i.sensors = sensors.len();
+                i.player = media.active;
                 i.live = if showing { live.kind().map(|k| k.size(i.closed_size())) } else { None };
                 i.retarget();
                 let was = i.animating();
