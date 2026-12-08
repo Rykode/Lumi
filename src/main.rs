@@ -1,6 +1,7 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod city_dialog;
 mod clock;
 mod gfx;
 mod island;
@@ -37,6 +38,7 @@ fn main() -> Result<()> {
 
     let hwnd = window::create()?;
     let (w, h, mut scale) = window::layout(hwnd, top_margin())?;
+    window::set_scale(scale);
     let mut gfx = Gfx::new(hwnd, w, h, scale)?;
     window::arm_clock_timer(hwnd);
     let mut clock = Clock::now();
@@ -60,15 +62,13 @@ fn main() -> Result<()> {
                     if msg.message == WM_QUIT {
                         break 'run;
                     }
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
+                    dispatch(&msg);
                 }
             } else {
                 if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
                     break 'run;
                 }
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+                dispatch(&msg);
                 last = Instant::now(); // don't count idle time as animation time
             }
 
@@ -91,6 +91,7 @@ fn main() -> Result<()> {
                 && gfx.resize(w, h, s).is_ok()
             {
                 scale = s;
+                window::set_scale(s);
                 redraw = true;
             }
 
@@ -124,6 +125,16 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn dispatch(msg: &MSG) {
+    if city_dialog::handles(msg) {
+        return;
+    }
+    unsafe {
+        let _ = TranslateMessage(msg);
+        DispatchMessageW(msg);
+    }
 }
 
 fn top_margin() -> f32 {

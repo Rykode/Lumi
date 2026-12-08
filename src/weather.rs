@@ -6,7 +6,6 @@ use std::time::{Duration, SystemTime};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
-        Globalization::{GetLocaleInfoEx, LOCALE_IMEASURE, LOCALE_RETURN_NUMBER},
         Networking::WinHttp::*,
         UI::WindowsAndMessaging::{PostMessageW, WM_APP},
     },
@@ -192,10 +191,22 @@ pub fn city() -> Option<String> {
     (!city.is_empty()).then(|| city.to_string())
 }
 
-fn uses_fahrenheit() -> bool {
-    let mut buf = [0u16; 2];
-    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IMEASURE | LOCALE_RETURN_NUMBER, Some(&mut buf)) };
-    n > 0 && buf[0] == 1
+/// Saves the city (an empty name clears it) and refetches.
+pub fn set_city(text: &str) {
+    let Some(path) = city_path() else {
+        return;
+    };
+    let name: String = text.chars().filter(|c| !c.is_control()).collect();
+    let name = name.trim();
+    if name.is_empty() {
+        let _ = std::fs::remove_file(&path);
+    } else {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&path, format!("{name}\n"));
+    }
+    refresh();
 }
 
 fn fetch_city(query: &str, place: &mut Option<Place>) -> std::result::Result<Weather, FetchError> {
@@ -214,9 +225,8 @@ fn fetch_city(query: &str, place: &mut Option<Place>) -> std::result::Result<Wea
         *place = Some(found.ok_or(FetchError::NotFound)?);
     }
     let p = place.as_ref().ok_or(FetchError::NotFound)?;
-    let unit = if uses_fahrenheit() { "fahrenheit" } else { "celsius" };
     let path = format!(
-        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&temperature_unit={unit}",
+        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&temperature_unit=celsius",
         p.lat, p.lon
     );
     let body = get("api.open-meteo.com", &path)?;

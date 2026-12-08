@@ -13,7 +13,7 @@ Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 
 ## Weather
 
-Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the open notch, in Celsius or Fahrenheit following Windows' regional settings, and refreshes every 30 minutes.
+Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the open notch, in Celsius, and refreshes every 30 minutes.
 
 ## Controls
 

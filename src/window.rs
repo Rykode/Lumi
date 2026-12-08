@@ -23,6 +23,7 @@ thread_local! {
     pub static RELAYOUT: Cell<bool> = const { Cell::new(false) };
     pub static CLOCK_TICK: Cell<bool> = const { Cell::new(false) };
     pub static WEATHER_TICK: Cell<bool> = const { Cell::new(false) };
+    static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -44,6 +45,18 @@ fn wake(hwnd: HWND) {
     unsafe {
         let _ = PostMessageW(Some(hwnd), WM_APP, WPARAM(0), LPARAM(0));
     }
+}
+
+pub fn set_scale(scale: f32) {
+    SCALE.set(scale);
+}
+
+/// The weather half of the open notch, in window pixels.
+fn over_weather(x: i32, y: i32) -> bool {
+    let s = SCALE.get();
+    let (dx, dy) = (x as f32 / s, y as f32 / s);
+    let mid = CANVAS_W / 2.0;
+    with_island(|i| i.progress() > 0.8) && dx > mid + 4.0 && dx < mid + 196.0 && dy > 8.0 && dy < 98.0
 }
 
 pub fn with_island<R>(f: impl FnOnce(&mut Island) -> R) -> R {
@@ -144,8 +157,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
-                with_island(|i| i.pinned = !i.pinned);
+                let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+                if over_weather(x, y) {
+                    crate::city_dialog::open();
+                } else {
+                    with_island(|i| i.pinned = !i.pinned);
+                }
                 LRESULT(0)
+            }
+            WM_SETCURSOR => {
+                let mut p = POINT::default();
+                if GetCursorPos(&mut p).is_ok()
+                    && ScreenToClient(hwnd, &mut p).as_bool()
+                    && over_weather(p.x, p.y)
+                    && let Ok(hand) = LoadCursorW(None, IDC_HAND)
+                {
+                    SetCursor(Some(hand));
+                    return LRESULT(1);
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             // No tray icon yet, so right click is the way out.
             WM_RBUTTONUP => {
