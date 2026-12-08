@@ -47,9 +47,8 @@ impl Gfx {
         let swell = scene.motion.bubbles.scale(layout::Target::Arrow);
         self.set_matrix(then(pose_matrix(o.at(ax, ay), Pose { scale: swell, dy: 0.0 }), m));
         self.fill_round(o.at(ax - r + 1.0, ay - r + 1.0), (2.0 * (r - 1.0) * s, 2.0 * (r - 1.0) * s), (r - 1.0) * s, TRACK, a * 0.55);
-        let tip = if scene.island.sources_open { -2.5 } else { 2.5 };
-        let chevron = [o.at(ax - 5.0, ay - tip * 0.8), o.at(ax, ay + tip * 0.8), o.at(ax + 5.0, ay - tip * 0.8)];
-        self.stroke_path(&chevron, 1.8 * s, (0.85, 0.89, 0.97), a);
+        let chevron = if scene.island.sources_open { lucide::CHEVRON_UP } else { lucide::CHEVRON_DOWN };
+        self.lucide(chevron, o.at(ax, ay), 17.0 * s, Ink::line((0.85, 0.89, 0.97), a).weight(2.2));
         self.set_matrix(m);
 
         // Every source of sound: the system, then each app, with the music app highlighted.
@@ -85,21 +84,15 @@ impl Gfx {
         self.fill_round(o.at(at - 2.0 * thumb, slider.y - 8.0 * thumb), (4.0 * s * thumb, 16.0 * s * thumb), 2.0 * s * thumb, self.look.accent, alpha * quiet);
     }
 
-    /// A speaker icon: waves for how loud, a cross when silent.
+    /// A speaker icon: more waves the louder it is, a cross when silent.
     fn speaker(&self, o: Origin, (cx, cy): (f32, f32), level: f32, silent: bool, alpha: f32) {
-        let rgb = (0.85, 0.89, 0.97);
-        let line = 1.8 * o.scale;
-        let pt = |dx: f32, dy: f32| o.at(cx + dx, cy + dy);
-        self.fill_poly(&[pt(-8.0, -3.0), pt(-4.0, -3.0), pt(1.0, -7.0), pt(1.0, 7.0), pt(-4.0, 3.0), pt(-8.0, 3.0)], rgb, alpha * if silent { 0.4 } else { 1.0 });
-        if silent || level == 0.0 {
-            self.stroke_path(&[pt(4.0, -3.0), pt(9.0, 3.0)], line, rgb, alpha);
-            self.stroke_path(&[pt(9.0, -3.0), pt(4.0, 3.0)], line, rgb, alpha);
-        } else {
-            self.stroke_path(&self.arc_points(o, (cx + 1.0, cy), 4.5, -50.0, 50.0), line, rgb, alpha);
-            if level > 0.5 {
-                self.stroke_path(&self.arc_points(o, (cx + 1.0, cy), 8.0, -50.0, 50.0), line, rgb, alpha);
-            }
-        }
+        let icon = match level {
+            _ if silent || level <= 0.0 => lucide::VOLUME_X,
+            l if l < 0.34 => lucide::VOLUME,
+            l if l < 0.67 => lucide::VOLUME_1,
+            _ => lucide::VOLUME_2,
+        };
+        self.lucide(icon, o.at(cx, cy), 20.0 * o.scale, Ink::line((0.85, 0.89, 0.97), alpha * if silent { 0.6 } else { 1.0 }));
     }
 
     /// The month as a calendar: its name and counts on the left, the Monday-first grid on the right.

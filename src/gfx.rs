@@ -18,6 +18,8 @@ use windows::{
 
 mod dashboard;
 mod icons;
+use icons::Ink;
+mod lucide;
 
 use crate::clock::Clock;
 use crate::island::{Island, Style};
@@ -355,7 +357,7 @@ impl Gfx {
         let a = alpha.min(fit(-offset, cover));
         let at = (px(mid - offset - cover / 2.0), px(cy - cover / 2.0));
         self.set_pose_at((px(mid - offset), px(cy)), pose);
-        self.draw_art(media.art.as_deref(), at, px(cover), px(5.0), a, &self.fonts.side_text);
+        self.draw_art(media.art.as_deref(), at, px(cover), px(5.0), a);
 
         // Four bars; each moves a whole number of times per cycle so the loop has no seam.
         let (width, gap) = (2.6, 2.2);

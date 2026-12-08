@@ -1,4 +1,5 @@
 use super::*;
+use super::super::lucide;
 use crate::clipboard;
 use crate::dashboard::{Floating, Page, Target};
 
@@ -40,34 +41,13 @@ impl Gfx {
             }
 
             // The icons are drawn for a 17 DIP button.
-            let u = o.scale * r / 17.0;
-            match f {
-                Floating::Page(Page::Dashboard) => {
-                    let (size, gap) = (6.6 * u, 2.6 * u);
-                    for (dx, dy) in [(-1.0, -1.0), (0.0, -1.0), (-1.0, 0.0), (0.0, 0.0)] {
-                        let at = (center.0 + dx * (size + gap) + gap / 2.0, center.1 + dy * (size + gap) + gap / 2.0);
-                        self.fill_round(at, (size, size), 2.0 * u, ink, a);
-                    }
-                }
-                Floating::Page(Page::Clipboard) => {
-                    self.fill_round((center.0 - 6.5 * u, center.1 - 7.0 * u), (13.0 * u, 15.5 * u), 2.8 * u, ink, a);
-                    self.fill_round((center.0 - 4.8 * u, center.1 - 4.4 * u), (9.6 * u, 11.2 * u), 1.6 * u, fill, a);
-                    self.fill_round((center.0 - 3.6 * u, center.1 - 9.0 * u), (7.2 * u, 4.2 * u), 1.6 * u, ink, a);
-                    for y in [-1.4, 1.8] {
-                        self.stroke_path(&[(center.0 - 2.6 * u, center.1 + y * u), (center.0 + 2.6 * u, center.1 + y * u)], 1.3 * u, ink, a);
-                    }
-                }
-                Floating::Settings => {
-                    for i in 0..8 {
-                        let angle = i as f32 * std::f32::consts::FRAC_PI_4;
-                        let (s, c) = angle.sin_cos();
-                        let (from, to) = (5.0 * u, 8.2 * u);
-                        self.stroke_path(&[(center.0 + c * from, center.1 + s * from), (center.0 + c * to, center.1 + s * to)], 2.8 * u, ink, a);
-                    }
-                    self.disc(center, 6.4 * u, ink, a);
-                    self.disc(center, 2.6 * u, fill, a);
-                }
-            }
+            let size = r * o.scale * 1.25;
+            let glyph = match f {
+                Floating::Page(Page::Dashboard) => lucide::LAYOUT_GRID,
+                Floating::Page(Page::Clipboard) => lucide::CLIPBOARD_LIST,
+                Floating::Settings => lucide::SETTINGS,
+            };
+            self.lucide(glyph, center, size, Ink::line(ink, a));
         }
         self.clear_pose();
     }

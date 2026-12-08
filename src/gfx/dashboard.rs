@@ -84,13 +84,6 @@ impl Gfx {
         m
     }
 
-    fn fill_poly(&self, points: &[(f32, f32)], rgb: (f32, f32, f32), alpha: f32) {
-        if let Ok(shape) = self.shape(points) {
-            self.color(rgb, alpha);
-            unsafe { self.ctx.FillGeometry(&shape, &self.brush, None) };
-        }
-    }
-
     /// Material 3 Expressive style progress: the played part is a moving wave, the rest a flat
     /// track, with a thumb between them. The wave flattens when paused.
     fn progress_wave(&self, scene: &Scene, o: Origin, a: f32) {
@@ -129,7 +122,7 @@ impl Gfx {
     }
 
     /// Cover art in a rounded square at `(x, y)` pixels, or a note on a tile when there is none.
-    pub(super) fn draw_art(&self, art: Option<&Art>, (x, y): (f32, f32), size: f32, radius: f32, alpha: f32, note: &Font) {
+    pub(super) fn draw_art(&self, art: Option<&Art>, (x, y): (f32, f32), size: f32, radius: f32, alpha: f32) {
         let corners = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F { left: x, top: y, right: x + size, bottom: y + size },
             radiusX: radius,
@@ -144,7 +137,7 @@ impl Gfx {
             Some(brush) => unsafe { self.ctx.FillRoundedRectangle(&corners, &brush) },
             None => {
                 self.fill_round((x, y), (size, size), radius, TRACK, alpha);
-                self.text_at(&utf16("\u{266a}"), note, self.look.suffix, alpha, (x + size / 2.0, y + size * 0.64), Align::Center);
+                self.lucide(lucide::MUSIC, (x + size / 2.0, y + size / 2.0), size * 0.5, Ink::line(self.look.suffix, alpha));
             }
         }
     }
@@ -161,7 +154,7 @@ impl Gfx {
         let left = c.x + 72.0;
 
         // Cover art, or a placeholder when nothing is playing or the app sends none.
-        self.draw_art(media.art.as_deref(), o.at(c.x + 10.0, c.y + 8.0), 50.0 * s, 8.0 * s, a, &fonts.track);
+        self.draw_art(media.art.as_deref(), o.at(c.x + 10.0, c.y + 8.0), 50.0 * s, 8.0 * s, a);
 
         let (title, artist) = match (media.active, media.title.as_str(), media.artist.as_str()) {
             (false, _, _) => ("Nothing playing", "Start music in any app"),
@@ -190,49 +183,24 @@ impl Gfx {
                     _ => media.can_next,
                 };
             let alpha = a * if on { 1.0 } else { 0.3 };
-            let pt = |dx: f32, dy: f32| o.at(cx + dx, cy + dy);
-            let bar = |x: f32, w: f32| (pt(x, -7.0), (w * s, 14.0 * s));
+            let centre = o.at(cx, cy);
             // The button swells and squashes about its own centre, inside the card's transform.
             let swell = scene.motion.bubbles.scale(layout::Target::Button(control));
             self.set_matrix(then(pose_matrix(o.at(cx, cy), Pose { scale: swell, dy: 0.0 }), m));
             match control {
-                layout::Button::Previous => {
-                    let (at, size) = bar(-9.0, 2.4);
-                    self.fill_round(at, size, 1.0 * s, white, alpha);
-                    self.fill_poly(&[pt(8.0, -7.0), pt(8.0, 7.0), pt(-5.0, 0.0)], white, alpha);
-                }
-                layout::Button::Next => {
-                    let (at, size) = bar(6.6, 2.4);
-                    self.fill_round(at, size, 1.0 * s, white, alpha);
-                    self.fill_poly(&[pt(-8.0, -7.0), pt(-8.0, 7.0), pt(5.0, 0.0)], white, alpha);
-                }
+                layout::Button::Previous => self.lucide(lucide::SKIP_BACK, centre, 20.0 * s, Ink::solid(white, alpha)),
+                layout::Button::Next => self.lucide(lucide::SKIP_FORWARD, centre, 20.0 * s, Ink::solid(white, alpha)),
                 _ => {
                     let disc = 34.0 * s;
-                    self.fill_round(pt(-17.0, -17.0), (disc, disc), disc / 2.0, white, alpha);
+                    self.fill_round((centre.0 - disc / 2.0, centre.1 - disc / 2.0), (disc, disc), disc / 2.0, white, alpha);
                     let ink = (0.0, 0.0, 0.0);
-                    if media.playing {
-                        for x in [-6.0, 2.0] {
-                            let (at, size) = bar(x, 4.0);
-                            self.fill_round(at, size, 1.0 * s, ink, alpha);
-                        }
-                    } else {
-                        self.fill_poly(&[pt(-4.0, -7.0), pt(-4.0, 7.0), pt(7.0, 0.0)], ink, alpha);
-                    }
+                    let glyph = if media.playing { lucide::PAUSE } else { lucide::PLAY };
+                    self.lucide(glyph, centre, 18.0 * s, Ink::solid(ink, alpha));
                 }
             }
             self.set_matrix(m);
         }
         self.clear_pose();
-    }
-
-    /// Points along an arc, in the order drawn (angles in degrees, y down).
-    fn arc_points(&self, o: Origin, centre: (f32, f32), radius: f32, from: f32, to: f32) -> Vec<(f32, f32)> {
-        (0..=8)
-            .map(|i| {
-                let a = (from + (to - from) * i as f32 / 8.0).to_radians();
-                o.at(centre.0 + radius * a.cos(), centre.1 + radius * a.sin())
-            })
-            .collect()
     }
 
     fn clock_card(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {

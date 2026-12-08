@@ -1,21 +1,35 @@
-use windows::{
-    Foundation::Numerics::Vector2,
-    Win32::Graphics::Direct2D::{Common::*, *},
-    core::Interface,
-};
-
-use super::{Gfx, Pose};
+use super::{Gfx, Pose, lucide};
 use crate::weather::Kind;
+
+/// How an icon is painted: colour, opacity, stroke in the icon's own 24-unit grid (Lucide uses 2),
+/// and whether closed shapes are also filled.
+#[derive(Clone, Copy)]
+pub(super) struct Ink {
+    rgb: (f32, f32, f32),
+    alpha: f32,
+    weight: f32,
+    solid: bool,
+}
+
+impl Ink {
+    pub(super) fn line(rgb: (f32, f32, f32), alpha: f32) -> Self {
+        Self { rgb, alpha, weight: 2.0, solid: false }
+    }
+
+    pub(super) fn solid(rgb: (f32, f32, f32), alpha: f32) -> Self {
+        Self { solid: true, ..Self::line(rgb, alpha) }
+    }
+
+    pub(super) fn weight(self, weight: f32) -> Self {
+        Self { weight, ..self }
+    }
+}
 
 const CLOUD: (f32, f32, f32) = (0.82, 0.89, 1.0);
 const SKY: (f32, f32, f32) = (0.55, 0.74, 1.0);
 
-fn v(x: f32, y: f32) -> Vector2 {
-    Vector2 { x, y }
-}
-
 impl Gfx {
-    /// Draws an icon centred on (cx, cy), `size` pixels across, under its own pose.
+    /// Draws a weather icon centred on `at`, `size` pixels across, under its own pose.
     pub(super) fn weather_icon(&self, kind: Kind, day: bool, at: (f32, f32), size: f32, alpha: f32, pose: Pose) {
         if alpha <= 0.0 {
             return;
@@ -26,110 +40,39 @@ impl Gfx {
     }
 
     /// The same under the current transform.
-    pub(super) fn draw_icon(&self, kind: Kind, day: bool, (cx, cy): (f32, f32), size: f32, alpha: f32) {
-        let u = size / 48.0;
-        let o = (cx, cy - 2.0 * u);
-        let a = alpha.min(1.0);
+    pub(super) fn draw_icon(&self, kind: Kind, day: bool, at: (f32, f32), size: f32, alpha: f32) {
+        let (icon, rgb) = match kind {
+            Kind::Clear if day => (lucide::SUN, SKY),
+            Kind::Clear => (lucide::MOON, SKY),
+            Kind::PartlyCloudy if day => (lucide::CLOUD_SUN, CLOUD),
+            Kind::PartlyCloudy => (lucide::CLOUD_MOON, CLOUD),
+            Kind::Cloudy => (lucide::CLOUD, CLOUD),
+            Kind::Fog => (lucide::CLOUD_FOG, CLOUD),
+            Kind::Rain => (lucide::CLOUD_RAIN, SKY),
+            Kind::Snow => (lucide::CLOUD_SNOW, SKY),
+            Kind::Storm => (lucide::CLOUD_LIGHTNING, SKY),
+        };
+        self.lucide(icon, at, size, Ink::line(rgb, alpha.min(1.0)).weight(1.7));
+    }
 
-        match kind {
-            Kind::Clear => self.sun_or_moon(day, o, (0.0, 0.0), 15.0 * u, a),
-            Kind::PartlyCloudy => {
-                self.sun_or_moon(day, o, (-9.0 * u, -9.0 * u), 11.0 * u, a);
-                self.cloud(o, (5.0 * u, 5.0 * u), 0.85 * u, a);
-            }
-            Kind::Cloudy => self.cloud(o, (0.0, 0.0), 1.1 * u, a),
-            Kind::Fog => {
-                self.color(CLOUD, a);
-                for (i, len) in [22.0, 30.0, 22.0].into_iter().enumerate() {
-                    let y = o.1 + (i as f32 - 1.0) * 9.0 * u;
-                    self.stroke((o.0 - len * u, y), (o.0 + len * u, y), 3.0 * u);
-                }
-            }
-            Kind::Rain => {
-                self.cloud(o, (0.0, -6.0 * u), u, a);
-                self.color(SKY, a);
-                for x in [-9.0, 0.0, 9.0] {
-                    self.stroke((o.0 + x * u, o.1 + 10.0 * u), (o.0 + (x - 3.0) * u, o.1 + 19.0 * u), 2.4 * u);
-                }
-            }
-            Kind::Snow => {
-                self.cloud(o, (0.0, -6.0 * u), u, a);
-                self.color(SKY, a);
-                for (x, y) in [(-9.0, 14.0), (0.0, 19.0), (9.0, 14.0)] {
-                    self.dot((o.0 + x * u, o.1 + y * u), 2.2 * u);
-                }
-            }
-            Kind::Storm => {
-                self.cloud(o, (0.0, -6.0 * u), u, a);
-                self.color(SKY, a);
-                let bolt = [(3.0, 6.0), (-6.0, 17.0), (-1.0, 17.0), (-4.0, 27.0), (7.0, 13.0), (1.0, 13.0)]
-                    .map(|(x, y)| (o.0 + x * u, o.1 + y * u));
-                if let Ok(shape) = self.shape(&bolt) {
-                    unsafe { self.ctx.FillGeometry(&shape, &self.brush, None) };
-                }
-            }
+    /// A Lucide icon centred on `at`, `size` pixels across, under the current transform.
+    pub(super) fn lucide(&self, icon: lucide::Icon, (cx, cy): (f32, f32), size: f32, ink: Ink) {
+        let Ink { rgb, alpha, weight, solid } = ink;
+        if alpha <= 0.0 {
+            return;
         }
-    }
-
-    fn dot(&self, at: (f32, f32), radius: f32) {
-        let e = D2D1_ELLIPSE { point: v(at.0, at.1), radiusX: radius, radiusY: radius };
-        unsafe { self.ctx.FillEllipse(&e, &self.brush) };
-    }
-
-    fn stroke(&self, from: (f32, f32), to: (f32, f32), width: f32) {
-        unsafe {
-            self.ctx.DrawLine(v(from.0, from.1), v(to.0, to.1), &self.brush, width, None::<&ID2D1StrokeStyle>);
-        }
-    }
-
-    fn cloud(&self, o: (f32, f32), shift: (f32, f32), s: f32, alpha: f32) {
-        self.color(CLOUD, alpha);
-        let (x, y) = (o.0 + shift.0, o.1 + shift.1);
-        self.dot((x - 9.0 * s, y + 2.0 * s), 9.0 * s);
-        self.dot((x + 3.0 * s, y - 4.0 * s), 12.0 * s);
-        self.dot((x + 14.0 * s, y + 3.0 * s), 8.0 * s);
-        let base = D2D_RECT_F { left: x - 16.0 * s, top: y + 1.0 * s, right: x + 20.0 * s, bottom: y + 11.0 * s };
-        let rounded = D2D1_ROUNDED_RECT { rect: base, radiusX: 5.0 * s, radiusY: 5.0 * s };
-        unsafe { self.ctx.FillRoundedRectangle(&rounded, &self.brush) };
-    }
-
-    fn sun_or_moon(&self, day: bool, o: (f32, f32), shift: (f32, f32), r: f32, alpha: f32) {
-        let (x, y) = (o.0 + shift.0, o.1 + shift.1);
-        self.color(SKY, alpha);
-        if day {
-            self.dot((x, y), r * 0.55);
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::FRAC_PI_4;
-                let (s, c) = a.sin_cos();
-                self.stroke((x + c * r * 0.8, y + s * r * 0.8), (x + c * r * 1.15, y + s * r * 1.15), r * 0.14);
-            }
-        } else {
-            self.crescent((x, y), r * 0.8);
-        }
-    }
-
-    /// A moon: a disc with a smaller one cut out, so it stays correct while fading.
-    fn crescent(&self, at: (f32, f32), r: f32) {
-        let disc = |x: f32, y: f32, r: f32| D2D1_ELLIPSE { point: v(x, y), radiusX: r, radiusY: r };
-        unsafe {
-            let (Ok(moon), Ok(bite), Ok(path)) = (
-                self.factory.CreateEllipseGeometry(&disc(at.0, at.1, r)),
-                self.factory.CreateEllipseGeometry(&disc(at.0 + r * 0.5, at.1 - r * 0.3, r * 0.85)),
-                self.factory.CreatePathGeometry(),
-            ) else {
-                return;
-            };
-            let Ok(sink) = path.Open() else {
-                return;
-            };
-            let Ok(simple) = sink.cast::<ID2D1SimplifiedGeometrySink>() else {
-                return;
-            };
-            if moon.CombineWithGeometry(&bite, D2D1_COMBINE_MODE_EXCLUDE, None, 0.1, &simple).is_ok()
-                && sink.Close().is_ok()
+        let k = size / 24.0;
+        for shape in icon {
+            let points: Vec<(f32, f32)> = shape.iter().map(|&(x, y)| (cx + (x - 12.0) * k, cy + (y - 12.0) * k)).collect();
+            if solid
+                && points.len() > 2
+                && points.first() == points.last()
+                && let Ok(path) = self.shape(&points)
             {
-                self.ctx.FillGeometry(&path, &self.brush, None);
+                self.color(rgb, alpha);
+                unsafe { self.ctx.FillGeometry(&path, &self.brush, None) };
             }
+            self.stroke_path(&points, weight * k, rgb, alpha);
         }
     }
 }
