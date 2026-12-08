@@ -5,6 +5,7 @@
 mod notification_spike;
 mod agents;
 mod apps;
+mod downloads;
 mod art_color;
 mod audio;
 mod calendar;
@@ -59,7 +60,7 @@ use clock::Clock;
 use island::Style;
 use motion::Motion;
 use window::{
-    AGENTS_TICK, CALENDAR_TICK, CLIP_TICK, NOTES_TICK, NOTICE_TICK, SHELF_TICK, TYPING_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
+    AGENTS_TICK, CALENDAR_TICK, CLIP_TICK, DOWNLOAD_TICK, NOTES_TICK, NOTICE_TICK, SHELF_TICK, TYPING_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
     with_island,
 };
 
@@ -103,6 +104,8 @@ fn main() -> Result<()> {
     let mut shelf = shelf::all();
     dragdrop::accept(hwnd);
     notifications::start(hwnd);
+    downloads::set_enabled(settings::get().pop_download);
+    downloads::start(hwnd);
     let mut was_over = false;
     let mut calendar = calendar::snapshot();
     let mut agents: Option<agents::Snapshot> = None;
@@ -172,6 +175,7 @@ fn main() -> Result<()> {
                     RELAYOUT.set(true);
                 }
                 gfx.set_look(Look { corner: now.appearance().corner, ..theme::look(now.theme) });
+                downloads::set_enabled(now.pop_download);
                 // Turning the history off also forgets what it held.
                 if !settings::get().clipboard && clipboard::count() > 0 {
                     clipboard::forget_all();
@@ -244,6 +248,22 @@ fn main() -> Result<()> {
             if AGENTS_TICK.replace(false) {
                 agents = agents::snapshot();
                 redraw |= stats_on;
+            }
+
+            if DOWNLOAD_TICK.replace(false) {
+                let on = settings::get().pop_download;
+                // A finished download first, then the ones still arriving.
+                if on && let Some(done) = downloads::take_finished() {
+                    live.show(live::Kind::Downloaded { name: done.name, bytes: done.bytes }, Instant::now());
+                    redraw = true;
+                } else if on && let Some(first) = downloads::active().into_iter().next() {
+                    let count = downloads::active().len();
+                    live.show(live::Kind::Download { name: first.name, bytes: first.bytes, speed: first.speed, count }, Instant::now());
+                    redraw = true;
+                }
+                if redraw && let Some(left) = live.remaining(Instant::now()) {
+                    window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
+                }
             }
 
             if NOTICE_TICK.replace(false) {

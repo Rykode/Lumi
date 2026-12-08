@@ -51,6 +51,7 @@ pub enum Control {
     PopPrivacy,
     PopInsert,
     PopNotify,
+    PopDownload,
     ClearHistory,
     City,
     /// Accept and cancel the city being typed.
@@ -171,7 +172,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 51] = [
+    pub const ALL: [Control; 52] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -212,6 +213,7 @@ impl Control {
         Control::PopPrivacy,
         Control::PopInsert,
         Control::PopNotify,
+        Control::PopDownload,
         Control::ClearHistory,
         Control::City,
         Control::CitySave,
@@ -245,6 +247,7 @@ impl Control {
             | Control::PopPrivacy
             | Control::PopInsert
             | Control::PopNotify
+            | Control::PopDownload
             | Control::AgentClaude
             | Control::AgentOpenCode
             | Control::AgentCodex
@@ -349,7 +352,7 @@ const POPUPS: &[(&str, &[RowSpec])] = &[
         &[
             ("", Widget::Pair(Control::PopVolume, "Volume", Control::PopCopy, "Copied")),
             ("", Widget::Pair(Control::PopCaps, "Caps Lock", Control::PopPrivacy, "Mic & camera")),
-            ("Insert key", Widget::Toggle(Control::PopInsert)),
+            ("", Widget::Pair(Control::PopInsert, "Insert key", Control::PopDownload, "Downloads")),
             ("Windows notifications", Widget::Toggle(Control::PopNotify)),
         ],
     ),
@@ -607,6 +610,7 @@ impl View {
             Control::PopPrivacy => s.pop_privacy,
             Control::PopInsert => s.pop_insert,
             Control::PopNotify => s.pop_notify,
+            Control::PopDownload => s.pop_download,
             Control::AgentClaude => s.agent_claude,
             Control::AgentOpenCode => s.agent_opencode,
             Control::AgentCodex => s.agent_codex,
@@ -622,7 +626,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 17],
+    toggles: [Spring; 18],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on: 0, 1 or 2.
@@ -630,7 +634,8 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 17] = [
+const TOGGLES: [Control; 18] = [
+    Control::PopDownload,
     Control::AutoHide,
     Control::PopNotify,
     Control::ClaudeLimits,

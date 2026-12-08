@@ -31,6 +31,10 @@ pub enum Kind {
     Notice(crate::notifications::Notice),
     /// An app started using the microphone, camera or location.
     Sensor { sensor: Sensor, app: String },
+    /// A file is arriving: its name, what has come so far, how fast, and how many downloads are under way.
+    Download { name: String, bytes: u64, speed: f64, count: usize },
+    /// A download finished.
+    Downloaded { name: String, bytes: u64 },
 }
 
 impl Kind {
@@ -42,6 +46,9 @@ impl Kind {
             Kind::Caps(_) | Kind::Insert(_) => Duration::from_millis(1400),
             Kind::Notice(_) => Duration::from_millis(5000),
             Kind::Sensor { .. } => Duration::from_millis(2600),
+            // Shown again every second while the file arrives, so this only has to outlast one gap.
+            Kind::Download { .. } => Duration::from_millis(2200),
+            Kind::Downloaded { .. } => Duration::from_millis(3500),
         }
     }
 
@@ -54,9 +61,10 @@ impl Kind {
             Kind::Insert(_) => 250.0,
             Kind::Sensor { .. } => 330.0,
             Kind::Notice(_) => 400.0,
+            Kind::Download { .. } | Kind::Downloaded { .. } => 360.0,
         };
         // A notification has two lines.
-        let extra = if matches!(self, Kind::Notice(_)) { 22.0 } else { 4.0 };
+        let extra = if matches!(self, Kind::Notice(_) | Kind::Download { .. }) { 22.0 } else { 4.0 };
         // Always clearly wider than the closed notch, whatever size the user chose.
         (width.max(closed.0 + 60.0), closed.1 + extra)
     }

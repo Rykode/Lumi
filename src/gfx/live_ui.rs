@@ -4,6 +4,10 @@ use super::*;
 use crate::live::Kind;
 use crate::privacy::Sensor;
 
+fn utf16(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
 const MIC: (f32, f32, f32) = (1.0, 0.62, 0.18);
 const CAMERA: (f32, f32, f32) = (0.3, 0.85, 0.45);
 const LOCATION: (f32, f32, f32) = (0.45, 0.68, 1.0);
@@ -31,7 +35,7 @@ impl Gfx {
     }
 
     /// `w` and `h` are the notch's size while the activity shows; `a` fades the content.
-    pub(super) fn live_activity(&self, kind: &Kind, a: f32, (mid, top): (f32, f32), (w, h): (f32, f32), scale: f32) {
+    pub(super) fn live_activity(&self, kind: &Kind, a: f32, (mid, top): (f32, f32), (w, h): (f32, f32), scale: f32, time: f32) {
         if a <= 0.0 {
             return;
         }
@@ -55,6 +59,37 @@ impl Gfx {
                         self.text_at(&body, &fonts.label, look.suffix, a, (p(left + 50.0 + used), p(cy + 14.0)), Align::Left);
                     }
                 }
+            }
+            Kind::Download { name, bytes, speed, count } => {
+                self.glyph(icons_data::DOWNLOAD, (p(left + 28.0), p(cy - 3.0)), p(18.0), Ink::new(accent, a));
+                let room = right - 22.0 - (left + 50.0);
+                let label = if *count > 1 { format!("Downloading {count} files") } else { "Downloading".to_string() };
+                self.text_at(&utf16(&label), &fonts.side_text, look.suffix, a, (p(left + 50.0), p(cy - 7.0)), Align::Left);
+                let detail = if *speed >= 1.0 { format!("{} \u{b7} {}/s", crate::downloads::bytes_text(*bytes), crate::downloads::bytes_text(*speed as u64)) } else { crate::downloads::bytes_text(*bytes) };
+                self.text_at(&utf16(&detail), &fonts.side_text, look.suffix, a, (p(right - 22.0), p(cy - 7.0)), Align::Right);
+                let shown = self.fit_text(&crate::downloads::display_name(name), &fonts.date, room, scale);
+                self.text_at(&shown, &fonts.date, white, a, (p(left + 50.0), p(cy + 10.0)), Align::Left);
+                // The total is not known, so a bar that keeps moving says it is working.
+                let (x0, x1, y) = (left + 50.0, right - 22.0, cy + 17.5);
+                self.fill_round((p(x0), p(y)), (p(x1 - x0), p(2.5)), p(1.25), TRACK_COLOUR, a);
+                let travel = (time / crate::dashboard::WAVE_PERIOD).fract();
+                let seg = (x1 - x0) * 0.3;
+                let start = x0 - seg + (x1 - x0 + seg) * travel;
+                let (from, to) = (start.max(x0), (start + seg).min(x1));
+                if to > from {
+                    self.fill_round((p(from), p(y)), (p(to - from), p(2.5)), p(1.25), accent, a);
+                }
+            }
+            Kind::Downloaded { name, bytes } => {
+                self.glyph(icons_data::CHECK_CIRCLE, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
+                let title = utf16("Downloaded");
+                self.text_at(&title, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
+                let size = utf16(&crate::downloads::bytes_text(*bytes));
+                self.text_at(&size, &fonts.label, look.suffix, a, (p(right - 22.0), p(cy + 4.5)), Align::Right);
+                let from = left + 46.0 + self.measure(&title, &fonts.track) / scale + 12.0;
+                let room = (right - 22.0 - self.measure(&size, &fonts.label) / scale - 10.0 - from).max(20.0);
+                let fitted = self.fit_text(name, &fonts.label, room, scale);
+                self.text_at(&fitted, &fonts.label, look.suffix, a, (p(from), p(cy + 4.5)), Align::Left);
             }
             Kind::Insert(overwrite) => {
                 self.glyph(icons_data::CURSOR_TEXT, (p(left + 28.0), p(cy)), p(18.0), Ink::new(if *overwrite { accent } else { look.suffix }, a));

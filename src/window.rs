@@ -37,6 +37,7 @@ thread_local! {
     pub static CALENDAR_TICK: Cell<bool> = const { Cell::new(false) };
     pub static NOTES_TICK: Cell<bool> = const { Cell::new(false) };
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static DOWNLOAD_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SHELF_TICK: Cell<bool> = const { Cell::new(false) };
     /// A parked item the button went down on, and where: dragging it out starts after a few pixels.
     static SHELF_PRESS: Cell<Option<(usize, i32, i32)>> = const { Cell::new(None) };
@@ -837,6 +838,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_INPUT => {
                 raw_key(lparam);
                 DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            crate::downloads::WM_DOWNLOAD => {
+                DOWNLOAD_TICK.set(true);
+                LRESULT(0)
             }
             crate::notifications::WM_NOTICE => {
                 NOTICE_TICK.set(true);
