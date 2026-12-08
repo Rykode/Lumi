@@ -26,6 +26,7 @@ Set your city from the settings window, or put it on the first line of `%APPDATA
 ## Controls
 
 - Music playing: the collapsed notch shows the cover and moving bars beside the time
+- While music plays the closed notch's bottom edge ripples like a wave (the same moving-bars switch in Settings controls it); it flattens as the notch opens
 - Buttons, cards and the player answer the pointer with a springy swell on hover and squash on press
 - Hover: expand into the dashboard (clock and week, weather, CPU and memory, music)
 - Music: previous, play/pause, next, click or drag the wave to seek; click the player row for the music app's own volume, with an arrow that opens a volume slider for every app making sound

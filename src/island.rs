@@ -16,6 +16,8 @@ const NUDGE: (f32, f32) = (72.0, 4.0);
 const HOT_ZONE: (f32, f32) = (170.0, 6.0);
 const PEEK_DELAY: std::time::Duration = std::time::Duration::from_millis(350);
 const ARC_STEPS: usize = 16;
+/// How far the bottom ripples reach beyond the body, in DIPs: the window region leaves room for it.
+pub const WAVE_ROOM: f32 = 3.5;
 
 /// The sizes, roundness and springiness the user can change in Settings.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -325,6 +327,12 @@ impl Island {
 
     /// Outline polygon in pixels. `grow` pads it outwards, used for the hit region.
     pub fn outline(&self, scale: f32, grow: f32) -> Vec<(f32, f32)> {
+        self.outline_waved(scale, grow, None)
+    }
+
+    /// The outline with the bottom edge rippling: `wave` is the height of the ripples in DIPs and the
+    /// phase (radians) they have reached. Whole harmonics only, so the phase can loop without a seam.
+    pub fn outline_waved(&self, scale: f32, grow: f32, wave: Option<(f32, f32)>) -> Vec<(f32, f32)> {
         let (l, _, r, b) = self.rect();
         let (l, r, b) = (l * scale - grow, r * scale + grow, b * scale + grow);
         let (radius, ear) = self.corners();
@@ -340,6 +348,7 @@ impl Island {
                 arc(&mut pts, (l + radius, t + radius), radius, PI, PI * 1.5);
                 arc(&mut pts, (r - radius, t + radius), radius, PI * 1.5, PI * 2.0);
                 arc(&mut pts, (r - radius, b - radius), radius, 0.0, FRAC_PI_2);
+                ripple(&mut pts, (r - radius, l + radius, b), wave, scale);
                 arc(&mut pts, (l + radius, b - radius), radius, FRAC_PI_2, PI);
             }
             Style::Notch => {
@@ -350,11 +359,27 @@ impl Island {
                 pts.push((r0 + ear, -grow));
                 arc(&mut pts, (r0 + ear, ear), inner, -FRAC_PI_2, -PI);
                 arc(&mut pts, (r - radius, b - radius), radius, 0.0, FRAC_PI_2);
+                ripple(&mut pts, (r - radius, l + radius, b), wave, scale);
                 arc(&mut pts, (l + radius, b - radius), radius, FRAC_PI_2, PI);
                 arc(&mut pts, (l0 - ear, ear), inner, 0.0, -FRAC_PI_2);
             }
         }
         pts
+    }
+}
+
+/// Points along the flat bottom edge from `x_from` to `x_to` at height `y`, rippled: two travelling
+/// waves that die away to nothing at both corners so the edge joins the arcs smoothly.
+fn ripple(pts: &mut Vec<(f32, f32)>, (x_from, x_to, y): (f32, f32, f32), wave: Option<(f32, f32)>, scale: f32) {
+    let Some((height, phase)) = wave.filter(|(h, _)| *h > 0.01) else {
+        return;
+    };
+    let steps = (((x_from - x_to).abs() / (6.0 * scale)).ceil() as usize).clamp(8, 90);
+    for i in 1..steps {
+        let u = i as f32 / steps as f32;
+        let envelope = (PI * u).sin();
+        let travelling = (2.0 * PI * 3.0 * u - phase).sin() + 0.5 * (2.0 * PI * 5.0 * u + 2.0 * phase).sin();
+        pts.push((x_from + (x_to - x_from) * u, y + height * scale * envelope * travelling / 1.5));
     }
 }
 
@@ -619,6 +644,24 @@ mod tests {
             island.h.snap();
             let (min_x, min_y, max_x, max_y) = bounds(&island.outline(1.0, 2.0));
             assert!(min_x >= 0.0 && max_x <= CANVAS_W && min_y >= -2.5 && max_y < 20.0, "{style:?} {min_x} {max_x} {min_y} {max_y}");
+        }
+    }
+
+    #[test]
+    fn the_rippled_bottom_stays_within_its_room_and_joins_the_corners() {
+        for style in [Style::Notch, Style::Pill] {
+            let mut island = Island::new(style);
+            island.w.snap();
+            island.h.snap();
+            let flat = bounds(&island.outline(1.0, 0.0));
+            for phase in [0.0, 1.3, 2.9, 5.0] {
+                let waved = island.outline_waved(1.0, 0.0, Some((2.4, phase)));
+                assert!(waved.len() > island.outline(1.0, 0.0).len());
+                let b = bounds(&waved);
+                assert!(b.3 <= flat.3 + WAVE_ROOM && b.3 >= flat.3 - 0.01, "{style:?} {phase}: {b:?} vs {flat:?}");
+                assert!((b.0 - flat.0).abs() < 0.01 && (b.2 - flat.2).abs() < 0.01, "the sides do not move");
+            }
+            assert_eq!(island.outline_waved(1.0, 0.0, Some((0.0, 1.0))), island.outline(1.0, 0.0), "no height, no ripple");
         }
     }
 }

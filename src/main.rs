@@ -439,7 +439,8 @@ fn top_margin() -> f32 {
 /// Builds the outline first so SetWindowRgn runs outside the borrow; it re-enters the window procedure.
 fn update_region(hwnd: HWND, scale: f32) {
     let shapes = with_island(|i| {
-        let mut shapes = vec![i.outline(scale, 2.0)];
+        // A little extra room under the body so its rippling bottom edge is not cut off.
+        let mut shapes = vec![i.outline(scale, 2.0 + island::WAVE_ROOM * scale)];
         shapes.extend(i.hot_zone(scale));
         if i.floating() > 0.0 {
             shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0));

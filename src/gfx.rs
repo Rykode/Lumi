@@ -515,7 +515,10 @@ impl Gfx {
             self.ctx.Clear(Some(&TRANSPARENT));
 
             self.brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
-            let shape = self.shape(&island.outline(scale, 0.0))?;
+            // While music plays the closed island's bottom edge ripples; open, it is flat.
+            let ripple = motion.music.value.clamp(0.0, 1.0) * (1.0 - island.progress() * 3.0).clamp(0.0, 1.0) * island.revealed();
+            let phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
+            let shape = self.shape(&island.outline_waved(scale, 0.0, Some((2.8 * ripple, phase))))?;
             self.ctx.FillGeometry(&shape, &self.brush, None);
 
             let p = island.progress();
