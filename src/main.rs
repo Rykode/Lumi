@@ -18,6 +18,9 @@ mod motion;
 mod settings;
 mod spring;
 mod system;
+mod theme;
+mod tray;
+mod visibility;
 mod weather;
 mod window;
 
@@ -43,7 +46,7 @@ use clock::Clock;
 use island::Style;
 use motion::Motion;
 use window::{
-    CLIP_TICK, CLOCK_TICK, LIVE_TICK, MEDIA_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
+    CLIP_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
     with_island,
 };
 
@@ -56,13 +59,14 @@ fn main() -> Result<()> {
     if std::env::args().any(|a| a == "--pill") {
         settings::set_for_session(|s| s.style = Style::Pill);
     }
-    let style = settings::get().style;
-    with_island(|i| *i = island::Island::new(style));
+    let (style, look) = (settings::get().style, settings::get().appearance());
+    with_island(|i| *i = island::Island::with_look(style, look));
 
     let hwnd = window::create()?;
     let (w, h, mut scale) = window::layout(hwnd, top_margin())?;
     window::set_scale(scale);
     let mut gfx = Gfx::new(Some(hwnd), w, h, scale)?;
+    gfx.set_look(theme::look(settings::get().theme));
     window::arm_clock_timer(hwnd);
     let mut clock = Clock::now();
     let mut motion = Motion::new();
@@ -78,10 +82,16 @@ fn main() -> Result<()> {
     clipboard::start(hwnd);
     live::start(hwnd);
     window::watch_keyboard(hwnd);
+    tray::add(hwnd);
+    window::arm_fullscreen_timer(hwnd);
+    let mut vis = visibility::Visibility::default();
+    let mut shown_now = true;
     let mut live = live::Live::default();
     let mut volume_seen = live::volume().2;
     let mut usage = privacy::Usage::default();
     let mut usage_seen = 0;
+    // The first reading of the sensors only says what is already in use; no chip for that.
+    let mut usage_known = false;
     let mut clips = clipboard::snapshot();
     motion.on_time(&clock.time);
 
@@ -111,6 +121,7 @@ fn main() -> Result<()> {
             }
 
             let mut redraw = first;
+            let mut settings_changed = false;
             // The window shape only changes when the island moves or the window is laid out again.
             let mut reshape = first;
             first = false;
@@ -122,11 +133,18 @@ fn main() -> Result<()> {
             }
 
             if SETTINGS_TICK.replace(false) {
-                let style = settings::get().style;
-                if with_island(|i| i.style != style) {
-                    with_island(|i| i.set_style(style));
+                settings_changed = true;
+                let now = settings::get();
+                let margin = with_island(|i| i.top_margin());
+                with_island(|i| {
+                    i.set_style(now.style);
+                    i.set_look(now.appearance());
+                });
+                // The window sits lower or higher when the style or the pill's gap changes.
+                if with_island(|i| i.top_margin()) != margin || with_island(|i| i.style) != now.style {
                     RELAYOUT.set(true);
                 }
+                gfx.set_look(theme::look(now.theme));
                 // Turning the history off also forgets what it held.
                 if !settings::get().clipboard && clipboard::count() > 0 {
                     clipboard::clear();
@@ -135,18 +153,46 @@ fn main() -> Result<()> {
                 redraw = true;
             }
 
+            if FULLSCREEN_TICK.replace(false) || settings_changed {
+                let on = settings::get().hide_fullscreen && visibility::full_screen_app_in_front(&[hwnd]);
+                if on != vis.fullscreen {
+                    vis.set_fullscreen(on);
+                    window::set_peek_timer(hwnd, on);
+                }
+            }
+            if PEEK_TICK.replace(false) && vis.fullscreen
+                && let Some((cursor, monitor)) = visibility::pointer_and_monitor()
+            {
+                let bottom = with_island(|i| i.rect().3);
+                if !vis.peek && visibility::at_the_top(cursor, monitor, scale) {
+                    vis.peek = true;
+                } else if vis.peek && !visibility::still_near(cursor, monitor, scale, bottom) {
+                    vis.peek = false;
+                }
+            }
+            if VIS_TICK.replace(false) {
+                vis.manual = window::MANUAL_HIDDEN.get();
+            }
+            let want = vis.shown();
+            if want != shown_now {
+                shown_now = want;
+                window::set_visible(hwnd, want);
+                redraw |= want;
+            }
+
             if LIVE_TICK.replace(false) {
                 let (level, muted, seq) = live::volume();
                 if seq != volume_seen {
                     volume_seen = seq;
-                    if settings::get().pop_volume {
+                    // Moving Lumi's own slider in the open dashboard is not news.
+                    if settings::get().pop_volume && !with_island(|i| i.expanded()) {
                         live.show(live::Kind::Volume { level, muted }, Instant::now());
                     }
                 }
                 let (now_usage, seq) = live::privacy();
                 if seq != usage_seen {
                     usage_seen = seq;
-                    if settings::get().pop_privacy {
+                    if settings::get().pop_privacy && usage_known {
                         for sensor in now_usage.active() {
                             if usage.app(sensor).is_none() {
                                 let app = now_usage.app(sensor).unwrap_or_default().to_string();
@@ -155,6 +201,7 @@ fn main() -> Result<()> {
                         }
                     }
                     usage = now_usage;
+                    usage_known = true;
                 }
                 if let Some(on) = window::CAPS_EVENT.take()
                     && settings::get().pop_caps
@@ -172,6 +219,7 @@ fn main() -> Result<()> {
                     && settings::get().pop_copy
                 {
                     live.show(live::Kind::Copied { preview: clipboard::preview(&text) }, Instant::now());
+                    redraw = true;
                     if let Some(left) = live.remaining(Instant::now()) {
                         window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
                     }
@@ -210,7 +258,7 @@ fn main() -> Result<()> {
             let sensors = if settings::get().pop_privacy { usage.active() } else { Vec::new() };
             let animating = with_island(|i| {
                 i.sensors = sensors.len();
-                i.live = if showing { live.kind().map(|k| k.size(i.style)) } else { None };
+                i.live = if showing { live.kind().map(|k| k.size(i.closed_size())) } else { None };
                 i.retarget();
                 let was = i.animating();
                 if was {
@@ -282,6 +330,7 @@ fn main() -> Result<()> {
             }
         }
     }
+    tray::remove(hwnd);
     Ok(())
 }
 
@@ -293,7 +342,7 @@ fn dispatch(msg: &MSG) {
 }
 
 fn top_margin() -> f32 {
-    with_island(|i| i.style.top_margin())
+    with_island(|i| i.top_margin())
 }
 
 /// Builds the outline first so SetWindowRgn runs outside the borrow; it re-enters the window procedure.

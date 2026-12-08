@@ -46,7 +46,7 @@ impl Gfx {
         let (ax, ay, r) = layout::ARROW;
         let swell = scene.motion.bubbles.scale(layout::Target::Arrow);
         self.set_matrix(then(pose_matrix(o.at(ax, ay), Pose { scale: swell, dy: 0.0 }), m));
-        self.fill_round(o.at(ax - r + 1.0, ay - r + 1.0), (2.0 * (r - 1.0) * s, 2.0 * (r - 1.0) * s), (r - 1.0) * s, TRACK, a * 0.55);
+        self.fill_round(o.at(ax - r + 1.0, ay - r + 1.0), (2.0 * (r - 1.0) * s, 2.0 * (r - 1.0) * s), (r - 1.0) * s, self.look.track, a * 0.55);
         let chevron = if scene.island.sources_open { icons_data::CARET_UP } else { icons_data::CARET_DOWN };
         self.glyph(chevron, o.at(ax, ay), 17.0 * s, Ink::new((0.85, 0.89, 0.97), a));
         self.set_matrix(m);
@@ -77,7 +77,7 @@ impl Gfx {
         let quiet = if silent { 0.4 } else { 1.0 };
         let at = slider.x0 + (slider.x1 - slider.x0) * level;
         let width = 3.4 * s;
-        self.stroke_path(&[o.at(slider.x0, slider.y), o.at(slider.x1, slider.y)], width, TRACK, alpha);
+        self.stroke_path(&[o.at(slider.x0, slider.y), o.at(slider.x1, slider.y)], width, self.look.track, alpha);
         if level > 0.0 {
             self.stroke_path(&[o.at(slider.x0, slider.y), o.at(at, slider.y)], width, self.look.accent, alpha * quiet);
         }
@@ -215,7 +215,7 @@ impl Gfx {
             self.text_at(&utf16(&format!("{}:", drive.letter)), &fonts.label, muted, a, o.at(right, base), Align::Left);
             let bar = (84.0 * s, 4.0 * s);
             let origin = o.at(right + 22.0, base - 5.0);
-            self.fill_round(origin, bar, bar.1 / 2.0, TRACK, a);
+            self.fill_round(origin, bar, bar.1 / 2.0, self.look.track, a);
             self.fill_round(origin, ((bar.0 * drive.used()).max(bar.1), bar.1), bar.1 / 2.0, accent, a);
             let free = utf16(&format!("{} free", layout::size_text(drive.free)));
             self.text_at(&free, &fonts.side_num, white, a, o.at(right_end, base), Align::Right);

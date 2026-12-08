@@ -14,6 +14,8 @@ const HEAD_H: f32 = 24.0;
 const GAP: f32 = 10.0;
 const PAD: f32 = 4.0;
 const QUIT_H: f32 = 40.0;
+/// The strip of page tabs under the title bar.
+const TAB_H: f32 = 38.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Rect {
@@ -53,13 +55,124 @@ pub enum Control {
     CitySave,
     CityCancel,
     Startup,
+    HideFullscreen,
     Quit,
     Minimize,
     Close,
+    TabGeneral,
+    TabLook,
+    TabPopups,
+    NotchW,
+    NotchH,
+    PillW,
+    PillH,
+    Margin,
+    Corner,
+    Bounce,
+    Theme0,
+    Theme1,
+    Theme2,
+    Theme3,
+    Theme4,
+    Theme5,
+    Theme6,
+    Theme7,
+}
+
+/// A slider's range and how its value is written.
+pub struct SliderSpec {
+    pub min: u16,
+    pub max: u16,
+    pub unit: &'static str,
+}
+
+/// The pages of the settings window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    General,
+    Look,
+    Popups,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 3] = [Tab::General, Tab::Look, Tab::Popups];
+
+    pub fn control(self) -> Control {
+        match self {
+            Tab::General => Control::TabGeneral,
+            Tab::Look => Control::TabLook,
+            Tab::Popups => Control::TabPopups,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::General => "General",
+            Tab::Look => "Look",
+            Tab::Popups => "Pop-ups",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
 }
 
 impl Control {
-    pub const ALL: [Control; 19] = [
+    pub const THEMES: [Control; 8] = [
+        Control::Theme0,
+        Control::Theme1,
+        Control::Theme2,
+        Control::Theme3,
+        Control::Theme4,
+        Control::Theme5,
+        Control::Theme6,
+        Control::Theme7,
+    ];
+
+    pub fn theme_index(self) -> Option<usize> {
+        Self::THEMES.iter().position(|&c| c == self)
+    }
+
+    pub fn tab(self) -> Option<Tab> {
+        Tab::ALL.into_iter().find(|t| t.control() == self)
+    }
+
+    /// The range of a slider control.
+    pub fn slider(self) -> Option<SliderSpec> {
+        use super::range as r;
+        let (range, unit) = match self {
+            Control::NotchW => (r::NOTCH_W, ""),
+            Control::NotchH => (r::NOTCH_H, ""),
+            Control::PillW => (r::PILL_W, ""),
+            Control::PillH => (r::PILL_H, ""),
+            Control::Margin => (r::MARGIN, ""),
+            Control::Corner => (r::CORNER, "%"),
+            Control::Bounce => (r::BOUNCE, "%"),
+            _ => return None,
+        };
+        Some(SliderSpec { min: range.0, max: range.1, unit })
+    }
+
+    pub const ALL: [Control; 38] = [
+        Control::TabGeneral,
+        Control::TabLook,
+        Control::TabPopups,
+        Control::NotchW,
+        Control::NotchH,
+        Control::PillW,
+        Control::PillH,
+        Control::Margin,
+        Control::Corner,
+        Control::Bounce,
+        Control::Theme0,
+        Control::Theme1,
+        Control::Theme2,
+        Control::Theme3,
+        Control::Theme4,
+        Control::Theme5,
+        Control::Theme6,
+        Control::Theme7,
         Control::Notch,
         Control::Pill,
         Control::Celsius,
@@ -76,13 +189,14 @@ impl Control {
         Control::CitySave,
         Control::CityCancel,
         Control::Startup,
+        Control::HideFullscreen,
         Control::Quit,
         Control::Minimize,
         Control::Close,
     ];
 
     pub fn index(self) -> usize {
-        self as usize
+        Self::ALL.iter().position(|&c| c == self).unwrap_or(0)
     }
 
     /// How much the control swells under the pointer and squashes when pressed.
@@ -93,11 +207,16 @@ impl Control {
             | Control::Music
             | Control::Clipboard
             | Control::Startup
+            | Control::HideFullscreen
             | Control::PopVolume
             | Control::PopCopy
             | Control::PopCaps
             | Control::PopPrivacy => (0.06, -0.1),
             Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
+            Control::TabGeneral | Control::TabLook | Control::TabPopups => (0.0, -0.03),
+            // The thumb of a slider.
+            Control::NotchW | Control::NotchH | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce => (0.18, 0.35),
+            c if c.theme_index().is_some() => (0.14, -0.12),
             _ => (0.04, -0.07),
         }
     }
@@ -110,6 +229,10 @@ pub enum Widget {
     Pair(Control, &'static str, Control, &'static str),
     Segmented(Control, &'static str, Control, &'static str),
     Button(Control, &'static str),
+    /// A slider with its value written beside it.
+    Slider(Control),
+    /// The colour theme swatches.
+    Swatches,
 }
 
 pub struct Row {
@@ -127,6 +250,8 @@ pub struct Group {
 }
 
 pub struct Layout {
+    /// The three page tabs, side by side under the title bar.
+    pub tabs: [Rect; 3],
     pub groups: Vec<Group>,
     /// The row that holds the city, which turns into a text field while it is edited.
     pub city_row: Rect,
@@ -138,7 +263,7 @@ pub struct Layout {
 
 type RowSpec = (&'static str, Widget);
 
-const GROUPS: &[(&str, &[RowSpec])] = &[
+const GENERAL: &[(&str, &[RowSpec])] = &[
     (
         "Island",
         &[
@@ -155,6 +280,23 @@ const GROUPS: &[(&str, &[RowSpec])] = &[
         ],
     ),
     (
+        "General",
+        &[("Start with Windows", Widget::Toggle(Control::Startup)), ("Hide over full-screen apps", Widget::Toggle(Control::HideFullscreen))],
+    ),
+];
+
+const LOOK: &[(&str, &[RowSpec])] = &[
+    ("Theme", &[("Colours", Widget::Swatches)]),
+    ("Notch", &[("Width", Widget::Slider(Control::NotchW)), ("Height", Widget::Slider(Control::NotchH))]),
+    (
+        "Pill",
+        &[("Width", Widget::Slider(Control::PillW)), ("Height", Widget::Slider(Control::PillH)), ("Gap above", Widget::Slider(Control::Margin))],
+    ),
+    ("Feel", &[("Corner roundness", Widget::Slider(Control::Corner)), ("Bounciness", Widget::Slider(Control::Bounce))]),
+];
+
+const POPUPS: &[(&str, &[RowSpec])] = &[
+    (
         "Clipboard",
         &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear"))],
     ),
@@ -165,8 +307,15 @@ const GROUPS: &[(&str, &[RowSpec])] = &[
             ("", Widget::Pair(Control::PopCaps, "Caps Lock", Control::PopPrivacy, "Mic & camera")),
         ],
     ),
-    ("General", &[("Start with Windows", Widget::Toggle(Control::Startup))]),
 ];
+
+fn groups_of(tab: Tab) -> &'static [(&'static str, &'static [RowSpec])] {
+    match tab {
+        Tab::General => GENERAL,
+        Tab::Look => LOOK,
+        Tab::Popups => POPUPS,
+    }
+}
 
 impl Row {
     /// The two switches of a `Pair` row: the right end of each half of the row.
@@ -175,14 +324,42 @@ impl Row {
         let switch = |right: f32| Rect { x: right - 14.0 - 44.0, ..self.widget_rect };
         (switch(self.rect.x + half), switch(self.rect.x + self.rect.w))
     }
+
+    /// The part of a slider row that follows the pointer; the value is written to its right.
+    pub fn slider_track(&self) -> Rect {
+        Rect { w: 136.0, ..self.widget_rect }
+    }
+
+    /// Swatch `i` of a `Swatches` row.
+    pub fn swatch(&self, i: usize) -> Rect {
+        let r = self.widget_rect;
+        let step = (r.w - 24.0) / 7.0;
+        Rect { x: r.x + step * i as f32, y: r.y, w: 24.0, h: 24.0 }
+    }
+}
+
+/// How tall the groups of a tab are, from the bottom of the tab bar.
+fn content_height(tab: Tab) -> f32 {
+    groups_of(tab).iter().map(|(_, rows)| HEAD_H + rows.len() as f32 * ROW_H + 2.0 * PAD + GAP).sum()
 }
 
 impl Layout {
     pub fn new() -> Self {
+        Self::for_tab(Tab::General)
+    }
+
+    /// The height of the window: it fits the tallest tab, so changing tab never resizes it.
+    pub fn window_height() -> f32 {
+        let tallest = Tab::ALL.into_iter().map(content_height).fold(0.0, f32::max);
+        TITLE_H + TAB_H + tallest + QUIT_H + MARGIN
+    }
+
+    pub fn for_tab(tab: Tab) -> Self {
         let inner = W - 2.0 * MARGIN;
-        let mut y = TITLE_H;
+        let height = Self::window_height();
+        let mut y = TITLE_H + TAB_H;
         let mut groups = Vec::new();
-        for &(title, rows) in GROUPS {
+        for &(title, rows) in groups_of(tab) {
             let heading = Rect { x: MARGIN, y, w: inner, h: HEAD_H };
             let card = Rect { x: MARGIN, y: y + HEAD_H, w: inner, h: rows.len() as f32 * ROW_H + 2.0 * PAD };
             let rows = rows
@@ -194,6 +371,8 @@ impl Layout {
                         Widget::Toggle(_) | Widget::Pair(..) => (44.0, 24.0),
                         Widget::Segmented(..) => (144.0, 28.0),
                         Widget::Button(..) => (96.0, 28.0),
+                        Widget::Slider(_) => (190.0, 24.0),
+                        Widget::Swatches => (212.0, 24.0),
                     };
                     let widget_rect = Rect { x: rect.x + rect.w - 14.0 - w, y: rect.y + (ROW_H - h) / 2.0, w, h };
                     Row { label, widget, rect, widget_rect }
@@ -207,9 +386,20 @@ impl Layout {
             .flat_map(|g| &g.rows)
             .find(|r| matches!(r.widget, Widget::Button(Control::City, _)))
             .map_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, |r| r.rect);
-        let quit = Rect { x: MARGIN, y, w: inner, h: QUIT_H };
+        let quit = Rect { x: MARGIN, y: height - MARGIN - QUIT_H, w: inner, h: QUIT_H };
         let button = |from_right: f32| Rect { x: W - 12.0 - from_right, y: 10.0, w: 32.0, h: 32.0 };
-        Self { groups, city_row, quit, minimize: button(68.0), close: button(32.0), height: y + QUIT_H + MARGIN }
+        let third = inner / 3.0;
+        let tabs = std::array::from_fn(|i| Rect { x: MARGIN + third * i as f32, y: TITLE_H + 2.0, w: third, h: 30.0 });
+        Self { tabs, groups, city_row, quit, minimize: button(68.0), close: button(32.0), height }
+    }
+
+    /// The value a slider takes for a pointer at `x` (DIPs): clamped to its ends.
+    pub fn slider_value(&self, control: Control, x: f32) -> Option<u16> {
+        let spec = control.slider()?;
+        let row = self.groups.iter().flat_map(|g| &g.rows).find(|r| matches!(r.widget, Widget::Slider(c) if c == control))?;
+        let track = row.slider_track();
+        let t = ((x - track.x) / track.w).clamp(0.0, 1.0);
+        Some((spec.min as f32 + t * (spec.max - spec.min) as f32).round() as u16)
     }
 
     /// The text field, accept and cancel buttons that replace the city row while it is edited.
@@ -234,6 +424,9 @@ impl Layout {
         if self.quit.contains(x, y) {
             return Some(Control::Quit);
         }
+        if let Some(i) = self.tabs.iter().position(|t| t.contains(x, y)) {
+            return Some(Tab::ALL[i].control());
+        }
         if editing && self.city_row.contains(x, y) {
             let (_, save, cancel) = self.city_edit();
             return if save.contains(x, y) {
@@ -255,6 +448,12 @@ impl Layout {
                     return Some(if x < row.widget_rect.x + row.widget_rect.w / 2.0 { left } else { right });
                 }
                 Widget::Button(control, _) if row.widget_rect.contains(x, y) => return Some(control),
+                Widget::Slider(control) if row.widget_rect.contains(x, y) => return Some(control),
+                Widget::Swatches => {
+                    if let Some(i) = (0..8).find(|&i| row.swatch(i).contains(x, y)) {
+                        return Some(Control::THEMES[i]);
+                    }
+                }
                 _ => {}
             }
         }
@@ -276,8 +475,13 @@ impl Layout {
             Control::CityCancel => return Some(self.city_edit().2),
             _ => {}
         }
+        if let Some(tab) = control.tab() {
+            return Some(self.tabs[tab.index()]);
+        }
         self.groups.iter().flat_map(|g| &g.rows).find_map(|row| match row.widget {
             Widget::Toggle(c) | Widget::Button(c, _) if c == control => Some(row.widget_rect),
+            Widget::Slider(c) if c == control => Some(row.slider_track()),
+            Widget::Swatches if control.theme_index().is_some() => control.theme_index().map(|i| row.swatch(i)),
             Widget::Pair(l, _, r, _) if l == control || r == control => {
                 let (first, second) = row.pair_switches();
                 Some(if l == control { first } else { second })
@@ -295,6 +499,7 @@ impl Layout {
 /// What the window draws.
 #[derive(Clone, Debug)]
 pub struct View {
+    pub tab: Tab,
     pub settings: Settings,
     pub startup: bool,
     pub city: Option<String>,
@@ -307,6 +512,21 @@ pub struct View {
 }
 
 impl View {
+    /// A slider's current value.
+    pub fn value_of(&self, control: Control) -> u16 {
+        let s = &self.settings;
+        match control {
+            Control::NotchW => s.notch_w,
+            Control::NotchH => s.notch_h,
+            Control::PillW => s.pill_w,
+            Control::PillH => s.pill_h,
+            Control::Margin => s.pill_margin,
+            Control::Corner => s.corner,
+            Control::Bounce => s.bounce,
+            _ => 0,
+        }
+    }
+
     pub fn is_on(&self, control: Control) -> bool {
         let s = &self.settings;
         match control {
@@ -318,10 +538,13 @@ impl View {
             Control::Music => s.music,
             Control::Clipboard => s.clipboard,
             Control::Startup => self.startup,
+            Control::HideFullscreen => s.hide_fullscreen,
             Control::PopVolume => s.pop_volume,
             Control::PopCopy => s.pop_copy,
             Control::PopCaps => s.pop_caps,
             Control::PopPrivacy => s.pop_privacy,
+            c if c.tab().is_some() => c.tab() == Some(self.tab),
+            c if c.theme_index().is_some() => c.theme_index() == Some(s.theme as usize),
             _ => false,
         }
     }
@@ -330,13 +553,16 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 8],
+    toggles: [Spring; 9],
     pub style: Spring,
     pub unit: Spring,
+    /// Which tab the highlight is on: 0, 1 or 2.
+    pub tab: Spring,
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 8] = [
+const TOGGLES: [Control; 9] = [
+    Control::HideFullscreen,
     Control::Flanks,
     Control::Music,
     Control::Clipboard,
@@ -358,6 +584,7 @@ impl Motion {
             toggles: std::array::from_fn(|_| spring(0.0, 380.0, 26.0)),
             style: spring(0.0, 380.0, 26.0),
             unit: spring(0.0, 380.0, 26.0),
+            tab: spring(0.0, 380.0, 26.0),
             swells: std::array::from_fn(|_| spring(0.0, 520.0, 15.0)),
         };
         m.aim(view);
@@ -374,6 +601,7 @@ impl Motion {
         }
         self.style.target = if view.is_on(Control::Pill) { 1.0 } else { 0.0 };
         self.unit.target = if view.is_on(Control::Fahrenheit) { 1.0 } else { 0.0 };
+        self.tab.target = view.tab.index() as f32;
         for control in Control::ALL {
             let (hover, press) = control.swell();
             self.swells[control.index()].target = if view.pressed == Some(control) {
@@ -397,7 +625,7 @@ impl Motion {
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        self.toggles.iter_mut().chain([&mut self.style, &mut self.unit]).chain(self.swells.iter_mut())
+        self.toggles.iter_mut().chain([&mut self.style, &mut self.unit, &mut self.tab]).chain(self.swells.iter_mut())
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -413,6 +641,7 @@ impl Motion {
         !(self.toggles.iter().all(Spring::at_rest)
             && self.style.at_rest()
             && self.unit.at_rest()
+            && self.tab.at_rest()
             && self.swells.iter().all(Spring::at_rest))
     }
 }
@@ -422,14 +651,23 @@ mod tests {
     use super::*;
 
     fn view() -> View {
-        View { settings: Settings::default(), startup: false, city: None, hover: None, pressed: None, edit: None, caret_on: true }
+        View { tab: Tab::General, settings: Settings::default(), startup: false, city: None, hover: None, pressed: None, edit: None, caret_on: true }
+    }
+
+    /// The layout of whichever tab draws `control`.
+    fn layout_with(control: Control) -> Layout {
+        Tab::ALL
+            .into_iter()
+            .map(Layout::for_tab)
+            .find(|l| l.rect_of(control).is_some())
+            .unwrap_or_else(|| panic!("{control:?} is on no tab"))
     }
 
     #[test]
     fn every_control_is_found_where_it_is_drawn() {
-        let layout = Layout::new();
         for control in Control::ALL {
-            let rect = layout.rect_of(control).unwrap_or_else(|| panic!("{control:?} has no place"));
+            let layout = layout_with(control);
+            let rect = layout.rect_of(control).unwrap();
             let (x, y) = rect.centre();
             let editing = matches!(control, Control::CitySave | Control::CityCancel);
             assert_eq!(layout.hit(x, y, editing), Some(control), "{control:?} at {x},{y}");
@@ -440,12 +678,48 @@ mod tests {
     }
 
     #[test]
+    fn the_window_is_one_height_for_every_tab_and_fits_a_laptop() {
+        let height = Layout::window_height();
+        for tab in Tab::ALL {
+            assert_eq!(Layout::for_tab(tab).height, height);
+        }
+        // 1080p at 150 % leaves about 670 DIPs below the taskbar.
+        assert!(height < 660.0, "{height}");
+    }
+
+    #[test]
+    fn sliders_follow_the_pointer_and_stop_at_their_ends() {
+        let layout = layout_with(Control::NotchW);
+        let track = layout.rect_of(Control::NotchW).unwrap();
+        let spec = Control::NotchW.slider().unwrap();
+        assert_eq!(layout.slider_value(Control::NotchW, track.x - 50.0), Some(spec.min));
+        assert_eq!(layout.slider_value(Control::NotchW, track.x + track.w + 50.0), Some(spec.max));
+        let middle = layout.slider_value(Control::NotchW, track.x + track.w / 2.0).unwrap();
+        assert!(middle > spec.min + 40 && middle < spec.max - 40);
+        assert_eq!(layout.slider_value(Control::City, 10.0), None);
+    }
+
+    #[test]
+    fn the_swatches_pick_the_theme_and_the_tabs_the_page() {
+        let look = Layout::for_tab(Tab::Look);
+        for (i, control) in Control::THEMES.into_iter().enumerate() {
+            let (x, y) = look.rect_of(control).unwrap().centre();
+            assert_eq!(look.hit(x, y, false), Some(control));
+            assert_eq!(control.theme_index(), Some(i));
+        }
+        let (x, y) = look.tabs[Tab::Popups.index()].centre();
+        assert_eq!(look.hit(x, y, false), Some(Control::TabPopups));
+        assert_eq!(Control::TabPopups.tab(), Some(Tab::Popups));
+    }
+
+    #[test]
     fn everything_fits_inside_the_window() {
-        let layout = Layout::new();
         for control in Control::ALL {
+            let layout = layout_with(control);
             let r = layout.rect_of(control).unwrap();
             assert!(r.x >= 0.0 && r.x + r.w <= W && r.y >= 0.0 && r.y + r.h <= layout.height, "{control:?} {r:?}");
         }
+        let layout = Layout::new();
         for group in &layout.groups {
             assert!(group.card.y + group.card.h <= layout.quit.y);
             for row in &group.rows {

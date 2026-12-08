@@ -32,6 +32,11 @@ thread_local! {
     pub static CLIP_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SETTINGS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static LIVE_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static FULLSCREEN_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static PEEK_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static VIS_TICK: Cell<bool> = const { Cell::new(false) };
+    /// The notch was hidden from the tray menu.
+    pub static MANUAL_HIDDEN: Cell<bool> = const { Cell::new(false) };
     /// A Caps Lock press that changed the state, until the main loop has shown it.
     pub static CAPS_EVENT: Cell<Option<bool>> = const { Cell::new(None) };
     static CAPS: RefCell<Option<crate::live::CapsTracker>> = const { RefCell::new(None) };
@@ -52,6 +57,8 @@ const CLOCK_TIMER: usize = 1;
 const STATS_TIMER: usize = 3;
 const WAVE_TIMER: usize = 4;
 const LIVE_TIMER: usize = 5;
+const FULLSCREEN_TIMER: usize = 6;
+const PEEK_TIMER: usize = 7;
 const PBT_APMRESUMESUSPEND: usize = 7;
 const PBT_APMRESUMEAUTOMATIC: usize = 18;
 
@@ -96,6 +103,53 @@ fn raw_key(lparam: LPARAM) {
     if let Some(state) = CAPS.with(|c| c.borrow_mut().as_mut().and_then(|t| t.key(pressed))) {
         CAPS_EVENT.set(Some(state));
         LIVE_TICK.set(true);
+    }
+}
+
+/// Looks for a full-screen app once a second.
+pub fn arm_fullscreen_timer(hwnd: HWND) {
+    unsafe {
+        SetTimer(Some(hwnd), FULLSCREEN_TIMER, 1000, None);
+    }
+}
+
+/// Watches the pointer for the top edge, only while a full-screen app has the notch hidden.
+pub fn set_peek_timer(hwnd: HWND, on: bool) {
+    unsafe {
+        if on {
+            SetTimer(Some(hwnd), PEEK_TIMER, 100, None);
+        } else {
+            let _ = KillTimer(Some(hwnd), PEEK_TIMER);
+        }
+    }
+}
+
+/// Shows or hides the window without taking the focus.
+pub fn set_visible(hwnd: HWND, on: bool) {
+    unsafe {
+        if on {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        } else {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+/// What a tray menu choice does.
+fn tray_command(hwnd: HWND, command: crate::tray::Command) {
+    use crate::tray::Command;
+    match command {
+        Command::Settings => crate::settings::open(),
+        Command::Pin => with_island(|i| i.pinned = !i.pinned),
+        Command::Hide => {
+            MANUAL_HIDDEN.set(!MANUAL_HIDDEN.get());
+            VIS_TICK.set(true);
+        }
+        Command::Quit => unsafe {
+            crate::tray::remove(hwnd);
+            PostQuitMessage(0);
+        },
     }
 }
 
@@ -431,6 +485,31 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // A right click anywhere on the notch, over a widget or not, pins it open or lets it go.
             WM_RBUTTONUP => {
                 with_island(|i| i.pinned = !i.pinned);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == FULLSCREEN_TIMER => {
+                FULLSCREEN_TICK.set(true);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == PEEK_TIMER => {
+                PEEK_TICK.set(true);
+                LRESULT(0)
+            }
+            crate::tray::WM_TRAY => {
+                match (lparam.0 & 0xffff) as u32 {
+                    WM_LBUTTONUP => crate::settings::open(),
+                    WM_RBUTTONUP => {
+                        let pinned = with_island(|i| i.pinned);
+                        if let Some(command) = crate::tray::menu(hwnd, pinned, MANUAL_HIDDEN.get()) {
+                            tray_command(hwnd, command);
+                        }
+                    }
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            m if m == crate::tray::taskbar_created() => {
+                crate::tray::add(hwnd);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == LIVE_TIMER => {

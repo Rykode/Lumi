@@ -12,6 +12,33 @@ pub const CANVAS_H: f32 = 541.0;
 const EXPANDED: (f32, f32) = (520.0, 242.0 + dashboard::BAR);
 const ARC_STEPS: usize = 16;
 
+/// The sizes, roundness and springiness the user can change in Settings.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Appearance {
+    /// The closed notch and pill, in DIPs.
+    pub notch: (f32, f32),
+    pub pill: (f32, f32),
+    /// The gap above the pill.
+    pub margin: f32,
+    /// Multiplies the corner radii: 1.0 is the default look.
+    pub corner: f32,
+    /// 0 is stiff and settles at once, 1 is very bouncy.
+    pub bounce: f32,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self { notch: (180.0, 30.0), pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5 }
+    }
+}
+
+impl Appearance {
+    /// Spring damping for the body: lower bounces more.
+    fn damping(&self) -> f32 {
+        36.0 - 22.0 * self.bounce.clamp(0.0, 1.0)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
     /// Attached to the top edge of the screen, with concave "ears".
@@ -21,23 +48,24 @@ pub enum Style {
 }
 
 impl Style {
-    pub fn top_margin(self) -> f32 {
+    pub fn top_margin(self, a: &Appearance) -> f32 {
         match self {
             Style::Notch => 0.0,
-            Style::Pill => 8.0,
+            Style::Pill => a.margin,
         }
     }
 
-    pub fn collapsed_size(self) -> (f32, f32) {
+    pub fn collapsed_size(self, a: &Appearance) -> (f32, f32) {
         match self {
-            Style::Notch => (180.0, 30.0),
-            Style::Pill => (140.0, 36.0),
+            Style::Notch => a.notch,
+            Style::Pill => a.pill,
         }
     }
 }
 
 pub struct Island {
     pub style: Style,
+    pub look: Appearance,
     pub w: Spring,
     pub h: Spring,
     pub hovered: bool,
@@ -59,12 +87,18 @@ pub struct Island {
 
 impl Island {
     pub fn new(style: Style) -> Self {
-        let (w, h) = style.collapsed_size();
+        Self::with_look(style, Appearance::default())
+    }
+
+    pub fn with_look(style: Style, look: Appearance) -> Self {
+        let (w, h) = style.collapsed_size(&look);
+        let damping = look.damping();
         // Slightly under-damped so it overshoots a little.
         Self {
             style,
-            w: Spring::new(w, 380.0, 24.0),
-            h: Spring::new(h, 380.0, 24.0),
+            look,
+            w: Spring::new(w, 380.0, damping),
+            h: Spring::new(h, 380.0, damping),
             hovered: false,
             pinned: false,
             dock: None,
@@ -95,15 +129,37 @@ impl Island {
     /// Switches between the notch and the pill, keeping hover and pin.
     pub fn set_style(&mut self, style: Style) {
         if self.style != style {
-            let (hovered, pinned) = (self.hovered, self.pinned);
-            *self = Island::new(style);
+            let (hovered, pinned, look) = (self.hovered, self.pinned, self.look);
+            *self = Island::with_look(style, look);
             self.hovered = hovered;
             self.pinned = pinned;
         }
     }
 
     pub fn collapsed_height(&self) -> f32 {
-        self.style.collapsed_size().1
+        self.collapsed_size().1
+    }
+
+    pub fn collapsed_size(&self) -> (f32, f32) {
+        self.style.collapsed_size(&self.look)
+    }
+
+    /// The closed notch including the room for the sensor icons: the size a live chip has to beat.
+    pub fn closed_size(&self) -> (f32, f32) {
+        let (w, h) = self.collapsed_size();
+        (w + 2.0 * self.wing(), h)
+    }
+
+    pub fn top_margin(&self) -> f32 {
+        self.style.top_margin(&self.look)
+    }
+
+    /// Applies new sizes and springiness; the body animates to them.
+    pub fn set_look(&mut self, look: Appearance) {
+        self.look = look;
+        let damping = look.damping();
+        self.w.damping = damping;
+        self.h.damping = damping;
     }
 
     pub fn expanded(&self) -> bool {
@@ -135,8 +191,7 @@ impl Island {
             (true, Some(dock)) => (520.0, DOCK_Y + self.dock_card(dock).h + 12.0),
             (true, None) => EXPANDED,
             _ => self.live.unwrap_or_else(|| {
-                let (w, h) = self.style.collapsed_size();
-                (w + 2.0 * self.wing(), h)
+                self.closed_size()
             }),
         };
         self.w.target = w;
@@ -154,7 +209,7 @@ impl Island {
 
     /// 0.0 collapsed .. 1.0 expanded.
     pub fn progress(&self) -> f32 {
-        let min_h = self.style.collapsed_size().1;
+        let min_h = self.collapsed_height();
         ((self.h.value - min_h) / (EXPANDED.1 - min_h)).clamp(0.0, 1.0)
     }
 
@@ -170,8 +225,8 @@ impl Island {
     fn corners(&self) -> (f32, f32) {
         let p = self.progress();
         match self.style {
-            Style::Notch => (10.0 + 16.0 * p, 8.0 + 6.0 * p),
-            Style::Pill => ((self.h.value / 2.0).min(34.0), 0.0),
+            Style::Notch => ((10.0 + 16.0 * p) * self.look.corner, (8.0 + 6.0 * p) * self.look.corner),
+            Style::Pill => ((self.h.value / 2.0).min(34.0) * self.look.corner.min(1.0), 0.0),
         }
     }
 
@@ -230,7 +285,7 @@ mod tests {
     fn notch_sits_flush_with_ears_at_rest() {
         let island = Island::new(Style::Notch);
         let (min_x, min_y, max_x, max_y) = bounds(&island.outline(1.0, 0.0));
-        let (w, h) = Style::Notch.collapsed_size();
+        let (w, h) = Style::Notch.collapsed_size(&Appearance::default());
         assert!(min_y.abs() < 0.01, "top edge must touch the screen edge");
         assert!((max_y - h).abs() < 0.01);
         assert!(((max_x - min_x) - (w + 2.0 * 8.0)).abs() < 0.01, "ears add 8 px each side");
@@ -259,7 +314,7 @@ mod tests {
         let island = Island::new(Style::Pill);
         let (_, min_y, _, _) = bounds(&island.outline(1.0, 0.0));
         assert!(min_y.abs() < 0.01);
-        assert_eq!(Style::Pill.top_margin(), 8.0);
+        assert_eq!(Style::Pill.top_margin(&Appearance::default()), 8.0);
     }
 
     #[test]
@@ -298,13 +353,13 @@ mod tests {
         island.hovered = false;
         island.live = None;
         island.retarget();
-        assert_eq!((island.w.target, island.h.target), Style::Notch.collapsed_size());
+        assert_eq!((island.w.target, island.h.target), Style::Notch.collapsed_size(&Appearance::default()));
     }
 
     #[test]
     fn sensor_icons_widen_the_closed_notch_on_both_sides() {
         let mut island = Island::new(Style::Notch);
-        let base = Style::Notch.collapsed_size();
+        let base = Style::Notch.collapsed_size(&Appearance::default());
         island.retarget();
         assert_eq!(island.w.target, base.0);
         for n in 1..=3 {
@@ -316,6 +371,31 @@ mod tests {
         island.hovered = true;
         island.retarget();
         assert_eq!(island.w.target, EXPANDED.0, "open, the wings are gone");
+    }
+
+    #[test]
+    fn the_chosen_sizes_gap_roundness_and_bounce_are_followed() {
+        let look = Appearance { notch: (220.0, 40.0), pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0 };
+        let mut island = Island::with_look(Style::Notch, look);
+        assert_eq!((island.w.value, island.h.value), (220.0, 40.0));
+        assert_eq!(island.top_margin(), 0.0);
+        assert!(island.w.damping < Island::new(Style::Notch).w.damping, "more bounce is less damping");
+
+        island.set_style(Style::Pill);
+        assert_eq!((island.w.value, island.h.value), (170.0, 44.0), "the pill keeps the chosen look");
+        assert_eq!(island.top_margin(), 24.0);
+
+        // Roundness scales the corners of the notch.
+        let notch = Island::with_look(Style::Notch, look);
+        let plain = Island::new(Style::Notch);
+        let radius = |i: &Island| i.corners().0;
+        assert!((radius(&notch) - radius(&plain) * 0.5).abs() < 0.01);
+
+        island.set_look(Appearance { notch: (200.0, 34.0), ..look });
+        island.retarget();
+        island.set_style(Style::Notch);
+        island.retarget();
+        assert_eq!((island.w.target, island.h.target), (200.0, 34.0));
     }
 
     #[test]

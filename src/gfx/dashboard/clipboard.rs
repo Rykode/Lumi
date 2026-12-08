@@ -27,7 +27,7 @@ impl Gfx {
         self.set_matrix(pose_matrix(center, Pose { scale: ((0.6 + 0.4 * a) * bubble).max(0.2), dy: 0.0 }));
         self.disc(center, radius, (0.0, 0.0, 0.0), a);
         // A faint rim keeps the black disc visible on a dark wallpaper.
-        self.color(TRACK, a * 0.7);
+        self.color(self.look.track, a * 0.7);
         let rim = D2D1_ELLIPSE { point: Vector2 { x: center.0, y: center.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
         unsafe { self.ctx.DrawEllipse(&rim, &self.brush, o.scale, None::<&ID2D1StrokeStyle>) };
         self.glyph(icons_data::GEAR, center, radius * 1.25, Ink::new(self.look.suffix, a));
@@ -48,14 +48,14 @@ impl Gfx {
         for page in [Page::Dashboard, Page::Clipboard] {
             let card = layout::tab(page);
             self.set_matrix(pose_matrix(about(&card), Pose { scale: (grow * swell(page)).max(0.2), dy: 0.0 }));
-            self.fill_round(o.at(card.x, card.y), size, radius, CARD, a);
+            self.fill_round(o.at(card.x, card.y), size, radius, self.look.card, a);
         }
 
         let near = if t < 0.5 { Page::Dashboard } else { Page::Clipboard };
         let lit_x = first.x + (second.x - first.x) * t;
         let lit = Card { x: lit_x, ..first };
         self.set_matrix(pose_matrix(about(&lit), Pose { scale: (grow * swell(near)).max(0.2), dy: 0.0 }));
-        self.fill_round(o.at(lit.x, lit.y), size, radius, CARD_ACTIVE, a);
+        self.fill_round(o.at(lit.x, lit.y), size, radius, self.look.card_active, a);
 
         let mix = |w: f32| {
             let (m, c) = (look.suffix, look.accent);
@@ -120,7 +120,7 @@ impl Gfx {
         let button = layout::CLIP_CLEAR;
         place(&button, scene.motion.bubbles.scale(Target::ClipClear));
         let size = (button.w * o.scale, button.h * o.scale);
-        self.fill_round(o.at(button.x, button.y), size, button.h / 2.0 * o.scale, TRACK, a * 0.8);
+        self.fill_round(o.at(button.x, button.y), size, button.h / 2.0 * o.scale, self.look.track, a * 0.8);
         self.text_at(&utf16("Clear"), &fonts.side_text, white, a, o.at(button.x + button.w / 2.0, button.y + 17.5), Align::Center);
 
         for (i, clip) in clips.iter().take(layout::CLIP_ROWS).enumerate() {

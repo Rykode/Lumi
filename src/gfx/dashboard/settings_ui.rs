@@ -115,7 +115,7 @@ impl Gfx {
         }
         let (w, h) = (crate::settings::ui::W, layout.height);
         self.fill_round((0.0, 0.0), at(w, h), p(20.0), BODY, 1.0);
-        self.color(TRACK, 0.7);
+        self.color(self.look.track, 0.7);
         let rim = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: 0.5, top: 0.5, right: p(w) - 0.5, bottom: p(h) - 0.5 }, radiusX: p(20.0), radiusY: p(20.0) };
         unsafe { self.ctx.DrawRoundedRectangle(&rim, &self.brush, 1.0, None::<&ID2D1StrokeStyle>) };
 
@@ -139,20 +139,36 @@ impl Gfx {
             self.clear_pose();
         }
 
+        // The page tabs, with a highlight that slides from one to the next.
+        let strip = Rect { x: layout.tabs[0].x, y: layout.tabs[0].y, w: layout.tabs[2].x + layout.tabs[2].w - layout.tabs[0].x, h: layout.tabs[0].h };
+        self.fill_round(at(strip.x, strip.y), size(&strip), p(strip.h / 2.0), WELL, 1.0);
+        let t = motion.tab.value.clamp(0.0, 2.0);
+        let lit = Rect { x: layout.tabs[0].x + (layout.tabs[1].x - layout.tabs[0].x) * t + 2.0, y: strip.y + 2.0, w: layout.tabs[0].w - 4.0, h: strip.h - 4.0 };
+        self.fill_round(at(lit.x, lit.y), size(&lit), p(lit.h / 2.0), LIT, 1.0);
+        for (i, tab) in crate::settings::ui::Tab::ALL.into_iter().enumerate() {
+            let near = (1.0 - (t - i as f32).abs()).clamp(0.0, 1.0);
+            let (cx, cy) = layout.tabs[i].centre();
+            self.text_at(&utf16(tab.label()), &fonts.side_text, mix(muted, accent, near), 1.0, at(cx, cy + 4.0), Align::Center);
+        }
+
         for group in &layout.groups {
             self.text_at(&utf16(group.title), &fonts.side_text, muted, 1.0, at(group.heading.x + 4.0, group.heading.y + 17.0), Align::Left);
-            self.fill_round(at(group.card.x, group.card.y), size(&group.card), p(14.0), CARD, 1.0);
+            self.fill_round(at(group.card.x, group.card.y), size(&group.card), p(14.0), self.look.card, 1.0);
 
             for (i, row) in group.rows.iter().enumerate() {
                 let r = row.rect;
                 if i > 0 {
-                    self.fill_round(at(r.x + 14.0, r.y), (p(r.w - 28.0), scale.max(1.0)), 0.0, TRACK, 0.4);
+                    self.fill_round(at(r.x + 14.0, r.y), (p(r.w - 28.0), scale.max(1.0)), 0.0, self.look.track, 0.4);
                 }
                 if view.edit.is_some() && matches!(row.widget, Widget::Button(Control::City, _)) {
                     self.city_editor(scene, scale);
                     continue;
                 }
-                if !row.label.is_empty() {
+                if matches!(row.widget, Widget::Swatches) {
+                    // The theme's own name stands in for the label.
+                    let name = crate::theme::NAMES[view.settings.theme.min(7) as usize];
+                    self.text_at(&utf16(name), &fonts.date, white, 1.0, at(r.x + 16.0, r.y + r.h / 2.0 + 4.5), Align::Left);
+                } else if !row.label.is_empty() {
                     self.text_at(&utf16(row.label), &fonts.date, white, 1.0, at(r.x + 16.0, r.y + r.h / 2.0 + 4.5), Align::Left);
                 }
                 let wr = row.widget_rect;
@@ -168,6 +184,29 @@ impl Gfx {
                         self.text_at(&utf16(second_text), &fonts.date, white, 1.0, at(r.x + half + 8.0, baseline), Align::Left);
                         self.switch(&a, first, scene, scale);
                         self.switch(&b, second, scene, scale);
+                    }
+                    Widget::Slider(control) => {
+                        let (Some(spec), track) = (control.slider(), row.slider_track()) else { continue };
+                        let value = view.value_of(control);
+                        let t = (value.saturating_sub(spec.min)) as f32 / (spec.max - spec.min).max(1) as f32;
+                        let cy = track.y + track.h / 2.0;
+                        self.fill_round(at(track.x, cy - 2.5), (p(track.w), p(5.0)), p(2.5), self.look.track, 1.0);
+                        self.fill_round(at(track.x, cy - 2.5), (p(track.w * t).max(p(5.0)), p(5.0)), p(2.5), accent, 1.0);
+                        self.disc(at(track.x + track.w * t, cy), p(7.0 * motion.scale(control)), white, 1.0);
+                        let text = utf16(&format!("{value}{}", spec.unit));
+                        self.text_at(&text, &fonts.side_num, white, 1.0, at(wr.x + wr.w - 2.0, cy + 4.5), Align::Right);
+                    }
+                    Widget::Swatches => {
+                        for (i, control) in Control::THEMES.into_iter().enumerate() {
+                            let (cx, cy) = row.swatch(i).centre();
+                            let radius = p(9.0 * motion.scale(control));
+                            self.disc(at(cx, cy), radius, crate::theme::accent(i as u16), 1.0);
+                            if view.is_on(control) {
+                                self.color(white, 1.0);
+                                let ring = D2D1_ELLIPSE { point: Vector2 { x: p(cx), y: p(cy) }, radiusX: p(12.5), radiusY: p(12.5) };
+                                unsafe { self.ctx.DrawEllipse(&ring, &self.brush, p(1.6), None::<&ID2D1StrokeStyle>) };
+                            }
+                        }
                     }
                     Widget::Segmented(left, left_text, _, right_text) => {
                         let t = if left == Control::Notch { motion.style.value } else { motion.unit.value }.clamp(0.0, 1.0);

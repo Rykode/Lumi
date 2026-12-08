@@ -15,7 +15,7 @@ use windows::{
 };
 
 use super::edit::TextEdit;
-use super::ui::{Control, Layout, Motion, View, W};
+use super::ui::{Control, Layout, Motion, Tab, View, W};
 use super::startup;
 use crate::gfx::{Gfx, SettingsScene};
 use crate::island::Style;
@@ -37,6 +37,8 @@ struct Ui {
     typed: Instant,
     /// A high surrogate waiting for its pair (WM_CHAR delivers UTF-16 units).
     high: Option<u16>,
+    /// The slider being dragged, with the mouse captured.
+    drag: Option<Control>,
 }
 
 thread_local! {
@@ -115,6 +117,7 @@ unsafe fn create() -> Result<()> {
             None,
         )?;
         let view = View {
+            tab: Tab::General,
             settings: super::get(),
             startup: startup::enabled(),
             city: crate::weather::city(),
@@ -131,7 +134,7 @@ unsafe fn create() -> Result<()> {
             }
         };
         let motion = Motion::new(&view);
-        UI.with(|ui| *ui.borrow_mut() = Some(Ui { gfx, layout, view, motion, scale, last: Instant::now(), tracking: false, typed: Instant::now(), high: None }));
+        UI.with(|ui| *ui.borrow_mut() = Some(Ui { gfx, layout, view, motion, scale, last: Instant::now(), tracking: false, typed: Instant::now(), high: None, drag: None }));
         WINDOW.set(window);
         draw(window);
         // Tests build the window without showing it, so they never steal focus.
@@ -148,6 +151,7 @@ unsafe fn create() -> Result<()> {
 fn draw(hwnd: HWND) {
     let moving = with_ui(|ui| {
         ui.view.settings = super::get();
+        ui.gfx.set_look(crate::theme::look(ui.view.settings.theme));
         ui.motion.aim(&ui.view);
         let now = Instant::now();
         let dt = (now - ui.last).as_secs_f32().min(0.05);
@@ -224,6 +228,24 @@ fn editing() -> bool {
     with_ui(|ui| ui.view.edit.is_some()).unwrap_or(false)
 }
 
+/// Applies the value a slider has for a pointer at `lparam`.
+fn drag_slider(control: Control, lparam: LPARAM) {
+    let (x, _) = dip(lparam);
+    let Some(value) = with_ui(|ui| ui.layout.slider_value(control, x)).flatten() else {
+        return;
+    };
+    super::update(|s| match control {
+        Control::NotchW => s.notch_w = value,
+        Control::NotchH => s.notch_h = value,
+        Control::PillW => s.pill_w = value,
+        Control::PillH => s.pill_h = value,
+        Control::Margin => s.pill_margin = value,
+        Control::Corner => s.corner = value,
+        Control::Bounce => s.bounce = value,
+        _ => {}
+    });
+}
+
 fn activate(hwnd: HWND, control: Control) {
     match control {
         Control::Notch => super::update(|s| s.style = Style::Notch),
@@ -233,6 +255,7 @@ fn activate(hwnd: HWND, control: Control) {
         Control::Flanks => super::update(|s| s.flanks = !s.flanks),
         Control::Music => super::update(|s| s.music = !s.music),
         Control::Clipboard => super::update(|s| s.clipboard = !s.clipboard),
+        Control::HideFullscreen => super::update(|s| s.hide_fullscreen = !s.hide_fullscreen),
         Control::PopVolume => super::update(|s| s.pop_volume = !s.pop_volume),
         Control::PopCopy => super::update(|s| s.pop_copy = !s.pop_copy),
         Control::PopCaps => super::update(|s| s.pop_caps = !s.pop_caps),
@@ -253,6 +276,20 @@ fn activate(hwnd: HWND, control: Control) {
         Control::CityCancel => {
             with_ui(|ui| ui.view.edit = None);
         }
+        c if c.tab().is_some() => {
+            if let Some(tab) = c.tab() {
+                // Another page: whatever was being typed is dropped.
+                with_ui(|ui| {
+                    ui.view.tab = tab;
+                    ui.view.edit = None;
+                    ui.layout = Layout::for_tab(tab);
+                });
+            }
+        }
+        c if c.theme_index().is_some() => {
+            let theme = c.theme_index().unwrap_or(0) as u16;
+            super::update(|s| s.theme = theme);
+        }
         Control::Startup => {
             // The switch shows what the registry really holds, so a refused write leaves it as it was.
             startup::set(!startup::enabled());
@@ -269,6 +306,8 @@ fn activate(hwnd: HWND, control: Control) {
             let _ = DestroyWindow(hwnd);
             PostQuitMessage(0);
         },
+        // The sliders act while they are dragged, not when they are clicked.
+        _ => {}
     }
     draw(hwnd);
 }
@@ -284,6 +323,11 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 LRESULT(if drags { HTCAPTION as isize } else { HTCLIENT as isize })
             }
             WM_MOUSEMOVE => {
+                if let Some(control) = with_ui(|ui| ui.drag).flatten()
+                    && wparam.0 & 1 != 0
+                {
+                    drag_slider(control, lparam);
+                }
                 let hover = control_at(lparam);
                 let need_leave = with_ui(|ui| {
                     ui.view.hover = hover;
@@ -306,16 +350,29 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             WM_LBUTTONDOWN => {
                 let hit = control_at(lparam);
-                with_ui(|ui| ui.view.pressed = hit);
+                with_ui(|ui| {
+                    ui.view.pressed = hit;
+                    ui.drag = hit.filter(|c| c.slider().is_some());
+                });
                 if hit.is_some() {
                     SetCapture(hwnd);
+                }
+                // A slider takes its value from the first press, and then follows the pointer.
+                if let Some(control) = hit.filter(|c| c.slider().is_some()) {
+                    drag_slider(control, lparam);
                 }
                 draw(hwnd);
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
                 let pressed = with_ui(|ui| ui.view.pressed.take()).flatten();
+                let dragged = with_ui(|ui| ui.drag.take()).flatten();
                 let _ = ReleaseCapture();
+                if let Some(control) = dragged {
+                    drag_slider(control, lparam);
+                    draw(hwnd);
+                    return LRESULT(0);
+                }
                 // Only a release on the same control counts as a click.
                 match pressed {
                     Some(control) if control_at(lparam) == Some(control) => activate(hwnd, control),
@@ -324,7 +381,10 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 LRESULT(0)
             }
             WM_CAPTURECHANGED => {
-                with_ui(|ui| ui.view.pressed = None);
+                with_ui(|ui| {
+                    ui.view.pressed = None;
+                    ui.drag = None;
+                });
                 LRESULT(0)
             }
             WM_SETCURSOR if (lparam.0 & 0xffff) as u32 == HTCLIENT => {
@@ -482,17 +542,30 @@ mod tests {
         click(Control::Pill);
         click(Control::Fahrenheit);
         click(Control::Flanks);
+        click(Control::TabPopups);
         click(Control::Clipboard);
         let s = super::super::get();
         assert_eq!(s.style, Style::Pill);
         assert!(s.fahrenheit && !s.flanks && !s.clipboard && s.music);
         assert_eq!(super::super::load(), s, "saved to the file");
+        click(Control::TabGeneral);
         click(Control::Flanks);
         assert!(super::super::get().flanks, "a switch flips back");
 
         crate::clipboard::with_history(|h| h.push("keep me", Instant::now()));
+        click(Control::TabPopups);
         click(Control::ClearHistory);
         assert_eq!(crate::clipboard::count(), 0);
+
+        // The look: a swatch picks the theme, and a slider follows a click on its track.
+        click(Control::TabLook);
+        click(Control::Theme3);
+        assert_eq!(super::super::get().theme, 3);
+        click(Control::NotchW);
+        let width = super::super::get().notch_w;
+        assert!(width > 170 && width < 230, "a click in the middle of the track: {width}");
+        assert_eq!(super::super::load().notch_w, width, "saved");
+        click(Control::TabGeneral);
 
         // The city is typed in the window itself.
         let key = |vk: VIRTUAL_KEY| unsafe { SendMessageW(window, WM_KEYDOWN, Some(WPARAM(vk.0 as usize)), Some(LPARAM(0))) };

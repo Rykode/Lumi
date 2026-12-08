@@ -14,6 +14,20 @@ use crate::island::Style;
 
 pub use window::{open, open_city};
 
+/// Allowed values (inclusive) of the number settings.
+pub mod range {
+    pub const NOTCH_W: (u16, u16) = (140, 260);
+    pub const NOTCH_H: (u16, u16) = (24, 44);
+    pub const PILL_W: (u16, u16) = (110, 240);
+    pub const PILL_H: (u16, u16) = (28, 52);
+    pub const MARGIN: (u16, u16) = (0, 48);
+    /// Percent of the default corner radius.
+    pub const CORNER: (u16, u16) = (0, 150);
+    /// Percent.
+    pub const BOUNCE: (u16, u16) = (0, 100);
+    pub const THEME: (u16, u16) = (0, 7);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Settings {
     pub style: Style,
@@ -29,16 +43,47 @@ pub struct Settings {
     pub pop_copy: bool,
     pub pop_caps: bool,
     pub pop_privacy: bool,
+    /// Hide the notch while a full-screen app is in front (the pointer at the top edge brings it back).
+    pub hide_fullscreen: bool,
+    /// How the island looks: sizes in DIPs, roundness and bounce in percent, and the colour theme.
+    pub notch_w: u16,
+    pub notch_h: u16,
+    pub pill_w: u16,
+    pub pill_h: u16,
+    pub pill_margin: u16,
+    pub corner: u16,
+    pub bounce: u16,
+    pub theme: u16,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { style: Style::Notch, fahrenheit: false, flanks: true, music: true, clipboard: true, pop_volume: true, pop_copy: true, pop_caps: true, pop_privacy: true }
+        Self {
+            style: Style::Notch,
+            fahrenheit: false,
+            flanks: true,
+            music: true,
+            clipboard: true,
+            pop_volume: true,
+            pop_copy: true,
+            pop_caps: true,
+            pop_privacy: true,
+            hide_fullscreen: true,
+            notch_w: 180,
+            notch_h: 30,
+            pill_w: 140,
+            pill_h: 36,
+            pill_margin: 8,
+            corner: 100,
+            bounce: 50,
+            theme: 0,
+        }
     }
 }
 
 impl Settings {
-    /// Reads `key=value` lines. Anything unknown or unreadable keeps its default.
+    /// Reads `key=value` lines. Anything unknown or unreadable keeps its default, and numbers are
+    /// held to their allowed range.
     pub fn parse(text: &str) -> Self {
         let mut s = Self::default();
         for line in text.lines() {
@@ -47,6 +92,7 @@ impl Settings {
             };
             let on = |v: &str| v.trim().eq_ignore_ascii_case("true");
             let value = value.trim();
+            let number = |range: (u16, u16), keep: u16| value.parse::<u16>().map_or(keep, |v| v.clamp(range.0, range.1));
             match key.trim() {
                 "style" => {
                     s.style = if value.eq_ignore_ascii_case("pill") { Style::Pill } else { Style::Notch };
@@ -59,6 +105,15 @@ impl Settings {
                 "pop_copy" => s.pop_copy = on(value),
                 "pop_caps" => s.pop_caps = on(value),
                 "pop_privacy" => s.pop_privacy = on(value),
+                "hide_fullscreen" => s.hide_fullscreen = on(value),
+                "notch_w" => s.notch_w = number(range::NOTCH_W, s.notch_w),
+                "notch_h" => s.notch_h = number(range::NOTCH_H, s.notch_h),
+                "pill_w" => s.pill_w = number(range::PILL_W, s.pill_w),
+                "pill_h" => s.pill_h = number(range::PILL_H, s.pill_h),
+                "pill_margin" => s.pill_margin = number(range::MARGIN, s.pill_margin),
+                "corner" => s.corner = number(range::CORNER, s.corner),
+                "bounce" => s.bounce = number(range::BOUNCE, s.bounce),
+                "theme" => s.theme = number(range::THEME, s.theme),
                 _ => {}
             }
         }
@@ -68,9 +123,36 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\n",
-            self.fahrenheit, self.flanks, self.music, self.clipboard, self.pop_volume, self.pop_copy, self.pop_caps, self.pop_privacy
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\nhide_fullscreen={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\ntheme={}\n",
+            self.fahrenheit,
+            self.flanks,
+            self.music,
+            self.clipboard,
+            self.pop_volume,
+            self.pop_copy,
+            self.pop_caps,
+            self.pop_privacy,
+            self.hide_fullscreen,
+            self.notch_w,
+            self.notch_h,
+            self.pill_w,
+            self.pill_h,
+            self.pill_margin,
+            self.corner,
+            self.bounce,
+            self.theme
         )
+    }
+
+    /// The sizes, roundness and bounce for the island.
+    pub fn appearance(&self) -> crate::island::Appearance {
+        crate::island::Appearance {
+            notch: (self.notch_w as f32, self.notch_h as f32),
+            pill: (self.pill_w as f32, self.pill_h as f32),
+            margin: self.pill_margin as f32,
+            corner: self.corner as f32 / 100.0,
+            bounce: self.bounce as f32 / 100.0,
+        }
     }
 }
 
@@ -159,7 +241,26 @@ mod tests {
 
     #[test]
     fn settings_round_trip_through_text() {
-        let s = Settings { style: Style::Pill, fahrenheit: true, flanks: false, music: false, clipboard: false, pop_volume: false, pop_copy: false, pop_caps: true, pop_privacy: false };
+        let s = Settings {
+            style: Style::Pill,
+            fahrenheit: true,
+            flanks: false,
+            music: false,
+            clipboard: false,
+            pop_volume: false,
+            pop_copy: false,
+            pop_caps: true,
+            pop_privacy: false,
+            hide_fullscreen: false,
+            notch_w: 200,
+            notch_h: 34,
+            pill_w: 170,
+            pill_h: 40,
+            pill_margin: 20,
+            corner: 60,
+            bounce: 80,
+            theme: 3,
+        };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(&Settings::default().to_text()), Settings::default());
     }
@@ -169,6 +270,26 @@ mod tests {
         let s = Settings::parse("\u{feff} style = PILL \nfahrenheit=TRUE\nfuture=1\nmusic=false\r\n");
         assert_eq!(s.style, Style::Pill);
         assert!(s.fahrenheit && !s.music && s.flanks);
+    }
+
+    #[test]
+    fn numbers_are_held_to_their_range_and_bad_ones_keep_the_default() {
+        let s = Settings::parse("notch_w=9999\nnotch_h=1\npill_margin=abc\ncorner=-5\ntheme=99\nbounce=40");
+        assert_eq!(s.notch_w, range::NOTCH_W.1);
+        assert_eq!(s.notch_h, range::NOTCH_H.0);
+        assert_eq!(s.pill_margin, Settings::default().pill_margin);
+        assert_eq!(s.corner, Settings::default().corner, "negative is not a number here");
+        assert_eq!(s.theme, range::THEME.1);
+        assert_eq!(s.bounce, 40);
+    }
+
+    #[test]
+    fn the_appearance_follows_the_settings() {
+        let a = Settings { notch_w: 200, corner: 50, bounce: 100, ..Settings::default() }.appearance();
+        assert_eq!(a.notch.0, 200.0);
+        assert_eq!(a.corner, 0.5);
+        assert_eq!(a.bounce, 1.0);
+        assert_eq!(Settings::default().appearance(), crate::island::Appearance::default());
     }
 
     #[test]
