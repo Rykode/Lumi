@@ -119,7 +119,7 @@ impl Gfx {
         let button = layout::CLIP_CLEAR;
         place(&button, scene.motion.bubbles.scale(Target::ClipClear));
         let size = (button.w * o.scale, button.h * o.scale);
-        self.fill_round(o.at(button.x, button.y), size, self.r_row() * o.scale, self.look.track, a * 0.8);
+        self.fill_round(o.at(button.x, button.y), size, button.h / 2.0 * o.scale, self.look.track, a * 0.8);
         self.text_at(&utf16("Clear"), &fonts.side_text, white, a, o.at(button.x + button.w / 2.0, button.y + 17.5), Align::Center);
 
         for (i, clip) in clips.iter().take(layout::CLIP_ROWS).enumerate() {
