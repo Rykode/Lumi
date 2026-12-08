@@ -397,7 +397,7 @@ fn main() -> Result<()> {
                 i.live_index = live.index(now);
                 i.live_park = showing && live.download_on_show(now);
                 i.restore = live.parked() && !downloads::active().is_empty();
-                if i.live_count < 2 {
+                if i.side_buttons().is_empty() {
                     i.arrow_hot = 0;
                 }
                 i.retarget();

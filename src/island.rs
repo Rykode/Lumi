@@ -16,6 +16,8 @@ const NUDGE: (f32, f32) = (72.0, 4.0);
 /// The area around it that brings the notch out, and how long the pointer stays before it opens.
 const HOT_ZONE: (f32, f32) = (170.0, 6.0);
 const PEEK_DELAY: std::time::Duration = std::time::Duration::from_millis(350);
+/// How long the pointer stays on the notch before it opens while buttons are beside it.
+const BUTTON_DWELL: std::time::Duration = std::time::Duration::from_millis(500);
 const ARC_STEPS: usize = 16;
 /// How far the bottom ripples reach beyond the body, in DIPs: the window region leaves room for it.
 pub const WAVE_ROOM: f32 = 4.0;
@@ -341,10 +343,14 @@ impl Island {
         if self.hover_lock {
             return;
         }
-        if !self.autohide_on() || self.expanded() {
+        // The pointer has to stay a moment before the island opens when it is hidden behind its nudge, and
+        // when round buttons sit beside the notch: on the way to one the pointer crosses the notch, and that
+        // must not open the island and take the button away.
+        let dwell = self.autohide_on() || !self.side_buttons().is_empty();
+        if !dwell || self.expanded() {
             self.hovered = true;
         } else if let Some(since) = self.peek_since {
-            if now.duration_since(since) >= PEEK_DELAY {
+            if now.duration_since(since) >= if self.autohide_on() { PEEK_DELAY } else { BUTTON_DWELL } {
                 self.hovered = true;
             }
         } else {
@@ -870,5 +876,38 @@ mod tests {
         let later = island.bottom_line(1.0, Some(Wave::calm(2.6, 2.4)), 0.0);
         let at = |l: &[LinePoint]| l.iter().enumerate().max_by(|a, b| a.1.swell.total_cmp(&b.1.swell)).map(|(i, _)| i).unwrap();
         assert_ne!(at(&line), at(&later));
+    }
+
+    #[test]
+    fn crossing_the_notch_towards_a_side_button_does_not_open_the_island() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut island = Island::new(Style::Notch);
+        // Nothing beside the notch: it opens at once, as ever.
+        island.pointer_moved(t0);
+        assert!(island.hovered);
+        island.pointer_left();
+        // A download chip with its put-away button: the pointer has to rest on the notch first.
+        island.live = Some((380.0, 66.0));
+        island.live_park = true;
+        island.pointer_moved(t0);
+        assert!(!island.hovered, "passing over");
+        island.pointer_moved(t0 + Duration::from_millis(200));
+        assert!(!island.hovered);
+        island.pointer_moved(t0 + Duration::from_millis(600));
+        assert!(island.hovered, "resting opens it");
+        // The same for the button that brings a download back beside the plain notch.
+        island.pointer_left();
+        island.live = None;
+        island.live_park = false;
+        island.restore = true;
+        island.pointer_moved(t0);
+        assert!(!island.hovered);
+        // Reaching a button (the window clears the wait) starts it afresh.
+        island.peek_since = None;
+        island.pointer_moved(t0 + Duration::from_secs(5));
+        assert!(!island.hovered);
+        island.pointer_left();
+        assert!(island.peek_since.is_none());
     }
 }

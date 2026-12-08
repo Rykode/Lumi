@@ -527,6 +527,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     i.arrow_hot = arrow.unwrap_or(0);
                     if arrow.is_none() {
                         i.pointer_moved(Instant::now());
+                    } else {
+                        // Reaching a button starts the wait on the notch afresh.
+                        i.peek_since = None;
                     }
                 });
                 if arrow.is_some() {
@@ -1113,7 +1116,10 @@ mod tests {
             SendMessageW(hwnd, WM_MOUSELEAVE, None, None);
             SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(0.0, 16.0)));
         }
-        assert_eq!(with_island(|i| (i.arrow_hot, i.hovered)), (0, true));
+        // With buttons beside it the pointer has to rest on the notch a moment before it opens.
+        assert_eq!(with_island(|i| (i.arrow_hot, i.hovered)), (0, false));
+        with_island(|i| i.pointer_moved(Instant::now() + std::time::Duration::from_millis(700)));
+        assert!(with_island(|i| i.hovered), "and then it opens");
         with_island(|i| {
             i.hovered = false;
             i.live_count = 1;
@@ -1188,6 +1194,58 @@ mod tests {
         });
         with_island(|i| i.restore = false);
         assert!(with_island(|i| i.restore_spot()).is_none());
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// Sweeps the pointer over the put-away button from every side, as a person reaches for it.
+    #[test]
+    fn moving_the_pointer_onto_the_put_away_button_never_opens_the_island() {
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        for style in [Style::Notch, Style::Pill] {
+            with_island(|i| {
+                *i = Island::new(style);
+                i.live = Some((380.0, 66.0));
+                i.live_count = 1;
+                i.live_park = true;
+                i.retarget();
+                i.w.snap();
+                i.h.snap();
+            });
+            let ((bx, by), r) = with_island(|i| i.park_spot()).unwrap();
+            let at = |dx: f32, dy: f32| {
+                let (x, y) = (((CANVAS_W / 2.0 + dx) * SCALE.get()) as i32, (dy * SCALE.get()) as i32);
+                LPARAM((x as isize & 0xffff) | ((y as isize & 0xffff) << 16))
+            };
+            // From the far right, from below and from above, in small steps, ending in the middle of the button.
+            let paths: Vec<Vec<(f32, f32)>> = vec![
+                (0..=40).map(|k| (bx + 80.0 - 2.0 * k as f32 - 0.0, by)).collect(),
+                (0..=40).map(|k| (bx, by + 60.0 - 1.5 * k as f32)).collect(),
+                (0..=40).map(|k| (bx + 40.0 - k as f32, by - 30.0 + 0.75 * k as f32)).collect(),
+            ];
+            for path in paths {
+                unsafe {
+                    SendMessageW(hwnd, WM_MOUSELEAVE, None, None);
+                }
+                for (x, y) in path {
+                    unsafe {
+                        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(x, y)));
+                    }
+                    let near = ((x - bx).powi(2) + (y - by).powi(2)).sqrt() <= r + 4.0;
+                    let (hot, hovered) = with_island(|i| (i.arrow_hot, i.hovered));
+                    if near {
+                        assert_eq!((hot, hovered), (2, false), "{style:?} at ({x}, {y}) on the button");
+                    }
+                    // Wherever the pointer is, once the island has opened it would be a glitch only if it was over the button.
+                    assert!(!hovered || !near);
+                    if hovered {
+                        with_island(|i| i.hovered = false);
+                    }
+                }
+            }
+        }
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
