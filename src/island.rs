@@ -121,6 +121,8 @@ pub struct Island {
     pub live: Option<(f32, f32)>,
     /// How many live activities are going on, which is on show, and which arrow the pointer is on (-1, 0, 1).
     pub live_count: usize,
+    /// How many downloads the chip can scroll through, while it shows one.
+    pub live_downloads: usize,
     pub live_index: usize,
     pub arrow_hot: i8,
     /// The activity on show is a download, so a button can put it away; and a download is going on but
@@ -169,6 +171,7 @@ impl Island {
             page: Page::Dashboard,
             live: None,
             live_count: 0,
+            live_downloads: 0,
             live_index: 0,
             arrow_hot: 0,
             live_park: false,

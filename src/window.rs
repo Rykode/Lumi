@@ -38,6 +38,7 @@ thread_local! {
     pub static NOTES_TICK: Cell<bool> = const { Cell::new(false) };
     /// The arrow of the live chip that was clicked (-1, 1), and the pointer resting on one.
     pub static LIVE_NAV: Cell<i32> = const { Cell::new(0) };
+    pub static DL_STEP: Cell<i32> = const { Cell::new(0) };
     pub static LIVE_HOLD: Cell<bool> = const { Cell::new(false) };
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static DOWNLOAD_TICK: Cell<bool> = const { Cell::new(false) };
@@ -745,6 +746,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // Down is forward. A list scrolls while it can; at its end (or on a page with nothing
                 // to scroll) the wheel turns the page, once per flick.
                 let step = if notches < 0 { 1 } else { -1 };
+                // Over a download chip with several downloads, the wheel scrolls through them.
+                if notches != 0 && with_island(|i| !i.expanded() && i.live_downloads > 1) {
+                    DL_STEP.set(step);
+                    LIVE_HOLD.set(true);
+                    return LRESULT(0);
+                }
                 // Over the live chip while several things are going on, the wheel moves between them.
                 if notches != 0 && with_island(|i| !i.expanded() && i.live_count > 1) {
                     LIVE_NAV.set(step);
@@ -1032,6 +1039,29 @@ mod tests {
             SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(at));
             SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(at));
         }
+    }
+
+    #[test]
+    fn the_wheel_scrolls_between_downloads_on_the_chip() {
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.live = Some((340.0, 60.0));
+            i.live_downloads = 3;
+            i.live_count = 1;
+        });
+        let wheel = |notches: i16| unsafe {
+            SendMessageW(hwnd, WM_MOUSEWHEEL, Some(WPARAM((notches as u16 as usize) << 16)), Some(LPARAM(0)));
+        };
+        wheel(-120);
+        assert_eq!(DL_STEP.take(), 1, "down goes to the next download");
+        wheel(120);
+        assert_eq!(DL_STEP.take(), -1);
+        with_island(|i| i.live_downloads = 1);
+        wheel(-120);
+        assert_eq!(DL_STEP.take(), 0, "one download has nothing to scroll");
+        LIVE_HOLD.set(false);
     }
 
     /// Pins and unpins clipboard rows by clicking their pins in the real window, as a person does:

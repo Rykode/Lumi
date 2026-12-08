@@ -116,6 +116,7 @@ fn main() -> Result<()> {
     let mut vis = visibility::Visibility::default();
     let mut shown_now = true;
     let mut live = live::Live::default();
+    let mut dl_pick: Option<String> = None;
     let mut volume_seen = live::volume().2;
     let mut usage = privacy::Usage::default();
     let mut usage_seen = 0;
@@ -257,9 +258,8 @@ fn main() -> Result<()> {
                 if on && let Some(done) = downloads::take_finished() {
                     live.show(live::Kind::Downloaded { name: done.name, bytes: done.bytes }, Instant::now());
                     redraw = true;
-                } else if on && let Some(first) = downloads::active().into_iter().next() {
-                    let count = downloads::active().len();
-                    live.show(live::Kind::Download { name: first.name, bytes: first.bytes, total: first.total, speed: first.speed, count }, Instant::now());
+                } else if on && let Some(kind) = pick_download(&mut dl_pick, 0) {
+                    live.show(kind, Instant::now());
                     redraw = true;
                 }
                 if redraw && let Some(left) = live.remaining(Instant::now()) {
@@ -370,14 +370,18 @@ fn main() -> Result<()> {
                 // Bring it back, as it was last seen.
                 3 => {
                     live.unpark();
-                    if let Some(first) = downloads::active().into_iter().next() {
-                        let count = downloads::active().len();
-                        live.show(live::Kind::Download { name: first.name, bytes: first.bytes, total: first.total, speed: first.speed, count }, now);
+                    if let Some(kind) = pick_download(&mut dl_pick, 0) {
+                        live.show(kind, now);
                         window::arm_live_timer(hwnd, 2300);
                     }
                     redraw = true;
                 }
                 dir => redraw |= live.step(dir, now),
+            }
+            let dl_step = window::DL_STEP.take();
+            if dl_step != 0 && let Some(kind) = pick_download(&mut dl_pick, dl_step) {
+                live.show(kind, now);
+                redraw = true;
             }
             if live.parked() && downloads::active().is_empty() {
                 live.unpark();
@@ -394,6 +398,10 @@ fn main() -> Result<()> {
                 i.player = media.active;
                 i.live = if showing { live.size(i.closed_size()) } else { None };
                 i.live_count = if showing { live.count(now) } else { 0 };
+                i.live_downloads = match live.kind() {
+                    Some(live::Kind::Download { count, .. }) if showing => *count,
+                    _ => 0,
+                };
                 i.live_index = live.index(now);
                 i.live_park = showing && live.download_on_show(now);
                 i.restore = live.parked() && !downloads::active().is_empty();
@@ -514,4 +522,18 @@ fn update_region(hwnd: HWND, scale: f32) {
         shapes
     });
     apply_region(hwnd, &shapes);
+}
+
+/// The download to show: the one picked by name (else the first), moved by `step` and wrapping round.
+fn pick_download(pick: &mut Option<String>, step: i32) -> Option<live::Kind> {
+    let items = downloads::active();
+    let count = items.len();
+    if count == 0 {
+        return None;
+    }
+    let at = pick.as_ref().and_then(|n| items.iter().position(|i| &i.name == n)).unwrap_or(0);
+    let to = (at as i32 + step).rem_euclid(count as i32) as usize;
+    let item = items.into_iter().nth(to)?;
+    *pick = Some(item.name.clone());
+    Some(live::Kind::Download { name: item.name, bytes: item.bytes, total: item.total, speed: item.speed, count })
 }
