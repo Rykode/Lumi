@@ -162,11 +162,12 @@ struct FileState {
     seen: HashSet<String>,
 }
 
-/// Reads Claude Code's session logs (`~/.claude/projects/**/*.jsonl`), only what was added since
-/// the last time, and only files touched within the history window.
-#[derive(Default)]
-pub struct ClaudeScanner {
+/// Reads a tool's session logs (`*.jsonl` under a folder), only what was added since the last
+/// time, and only files touched within the history window. `parse` turns one log line into the
+/// usage it holds and a key that is the same for repeats of the same answer.
+pub struct LogScanner {
     files: HashMap<PathBuf, FileState>,
+    parse: fn(&str) -> Option<(String, Event)>,
 }
 
 pub fn claude_root() -> Option<PathBuf> {
@@ -207,7 +208,57 @@ fn claude_event(line: &str) -> Option<(String, Event)> {
     Some((id, e))
 }
 
-impl ClaudeScanner {
+/// Codex's session logs: a `token_count` event after each answer, with that answer's usage.
+fn codex_event(line: &str) -> Option<(String, Event)> {
+    if !line.contains("token_count") {
+        return None;
+    }
+    let j = json::parse(line)?;
+    let at_ms = parse_iso(j.get("timestamp")?.str()?)?;
+    let payload = j.get("payload")?;
+    if payload.get("type")?.str()? != "token_count" {
+        return None;
+    }
+    let info = payload.get("info")?;
+    let last = info.get("last_token_usage")?;
+    let n = |k: &str| last.get(k).and_then(json::Json::num).unwrap_or(0.0).max(0.0) as u64;
+    let cached = n("cached_input_tokens");
+    let e = Event { at_ms, input: n("input_tokens").saturating_sub(cached), output: n("output_tokens"), cache_read: cached, cache_write: 0, cost: 0.0 };
+    let total = info.path("total_token_usage.total_tokens").and_then(json::Json::num).unwrap_or(0.0);
+    Some((format!("{at_ms}:{total}"), e))
+}
+
+pub fn codex_root() -> Option<PathBuf> {
+    let home = std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| Path::new(&h).join(".codex")))?;
+    Some(home.join("sessions"))
+}
+
+pub fn opencode_db() -> Option<PathBuf> {
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| Path::new(&h).join(".local").join("share")))?;
+    Some(data.join("opencode").join("opencode.db"))
+}
+
+/// OpenCode keeps every message in a SQLite database; the assistant's carry the tokens and cost.
+pub fn opencode_events(db: &Path, since_ms: i64) -> Result<Vec<Event>, String> {
+    let db = crate::sqlite::Db::open_read(&db.to_string_lossy())?;
+    let mut events = Vec::new();
+    let sql = "SELECT time_created, ifnull(json_extract(data,'$.tokens.input'),0), ifnull(json_extract(data,'$.tokens.output'),0) + ifnull(json_extract(data,'$.tokens.reasoning'),0), ifnull(json_extract(data,'$.tokens.cache.read'),0), ifnull(json_extract(data,'$.tokens.cache.write'),0), ifnull(json_extract(data,'$.cost'),0.0) FROM session_message WHERE type = 'assistant' AND time_created >= ?1";
+    db.query(sql, since_ms, 5, 1, |i, d| {
+        let n = |v: i64| v.max(0) as u64;
+        events.push(Event { at_ms: i[0], input: n(i[1]), output: n(i[2]), cache_read: n(i[3]), cache_write: n(i[4]), cost: d[0] });
+    })?;
+    Ok(events)
+}
+
+impl LogScanner {
+    pub fn claude() -> Self {
+        Self { files: HashMap::new(), parse: claude_event }
+    }
+
+    pub fn codex() -> Self {
+        Self { files: HashMap::new(), parse: codex_event }
+    }
+
     /// The events since `since_ms` in every log under `root`.
     pub fn scan(&mut self, root: &Path, since_ms: i64) -> Vec<Event> {
         let mut found = Vec::new();
@@ -240,7 +291,7 @@ impl ClaudeScanner {
                     break;
                 }
                 state.offset += n as u64;
-                if let Some((id, e)) = std::str::from_utf8(&buf).ok().and_then(claude_event)
+                if let Some((id, e)) = std::str::from_utf8(&buf).ok().and_then(self.parse)
                     && e.at_ms >= since_ms
                     && (id.is_empty() || state.seen.insert(id))
                 {
@@ -321,7 +372,7 @@ mod tests {
         text += &line("msg_0", "2026-11-01T00:00:00Z", 500, 500);
         std::fs::write(&log, &text).unwrap();
 
-        let mut scanner = ClaudeScanner::default();
+        let mut scanner = LogScanner::claude();
         let since = at - DAY_MS;
         let events = scanner.scan(&dir, since);
         assert_eq!(events.len(), 2, "{events:?}");
@@ -348,6 +399,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn codex_token_counts_split_cached_input_and_ignore_other_lines() {
+        let line = r#"{"timestamp":"2026-12-09T05:00:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":900},"last_token_usage":{"input_tokens":1000,"cached_input_tokens":700,"output_tokens":50,"reasoning_output_tokens":20,"total_tokens":1050}}}}"#;
+        let (key, e) = codex_event(line).unwrap();
+        assert_eq!((e.input, e.cache_read, e.output), (300, 700, 50));
+        assert_eq!(e.at_ms, parse_iso("2026-12-09T05:00:00Z").unwrap());
+        assert!(key.ends_with(":900"));
+        let nothing = r#"{"timestamp":"2026-12-09T05:00:00Z","type":"event_msg","payload":{"type":"token_count","info":null}}"#;
+        assert_eq!(codex_event(nothing), None, "no usage yet");
+        assert_eq!(codex_event(r#"{"timestamp":"2026-12-09T05:00:00Z","type":"response_item","payload":{"type":"message"}}"#), None);
+    }
+
+    #[test]
+    fn opencode_messages_come_out_of_its_database() {
+        let path = std::env::temp_dir().join(format!("lumi-opencode-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let db = crate::sqlite::Db::create(&path.to_string_lossy()).expect("create");
+            db.exec("CREATE TABLE session_message (id text, type text, time_created integer, data text)").unwrap();
+            let msg = |id: &str, kind: &str, at: i64, data: &str| format!("INSERT INTO session_message VALUES ('{id}','{kind}',{at},'{data}')");
+            let tokens = r#"{"cost":0.25,"tokens":{"input":100,"output":40,"reasoning":10,"cache":{"read":500,"write":7}}}"#;
+            db.exec(&msg("a", "assistant", 2000, tokens)).unwrap();
+            db.exec(&msg("b", "assistant", 500, tokens)).unwrap();
+            db.exec(&msg("c", "user", 2500, "{}")).unwrap();
+            db.exec(&msg("d", "assistant", 3000, r#"{"cost":0,"tokens":{"input":1,"output":1}}"#)).unwrap();
+        }
+        let events = opencode_events(&path, 1000).expect("query");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(events.len(), 2, "the old one and the user's are left out: {events:?}");
+        assert_eq!(events[0], Event { at_ms: 2000, input: 100, output: 50, cache_read: 500, cache_write: 7, cost: 0.25 });
+        assert_eq!((events[1].input, events[1].cache_read), (1, 0), "missing numbers are zero");
+    }
+
+    /// Reads OpenCode's real database: `cargo test live_opencode -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_opencode() {
+        let db = opencode_db().expect("a home folder");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let events = opencode_events(&db, now - HISTORY_DAYS * DAY_MS).expect("query");
+        let u = summarize(&events, now, 5 * HOUR_MS);
+        println!("{} events; 5h {:?}; today {:?}; days {:?}", events.len(), u.last_5h, u.today, u.days);
+    }
+
     /// Reads this PC's real logs: `cargo test live_claude -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -355,7 +450,7 @@ mod tests {
         let root = claude_root().expect("a home folder");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
         let started = std::time::Instant::now();
-        let mut scanner = ClaudeScanner::default();
+        let mut scanner = LogScanner::claude();
         let events = scanner.scan(&root, now - HISTORY_DAYS * DAY_MS);
         println!("{} events in {:?}", events.len(), started.elapsed());
         let u = summarize(&events, now, 5 * HOUR_MS);

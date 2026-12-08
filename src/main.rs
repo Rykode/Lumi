@@ -18,6 +18,7 @@ mod privacy;
 mod media;
 mod motion;
 mod settings;
+mod sqlite;
 mod spring;
 mod system;
 mod theme;
