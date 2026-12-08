@@ -32,6 +32,9 @@ thread_local! {
     pub static CLIP_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SETTINGS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static LIVE_TICK: Cell<bool> = const { Cell::new(false) };
+    /// A Caps Lock press that changed the state, until the main loop has shown it.
+    pub static CAPS_EVENT: Cell<Option<bool>> = const { Cell::new(None) };
+    static CAPS: RefCell<Option<crate::live::CapsTracker>> = const { RefCell::new(None) };
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
     /// The slider being dragged (seek or volume), with the mouse captured.
@@ -58,6 +61,41 @@ pub fn arm_clock_timer(hwnd: HWND) {
         let now = GetLocalTime();
         let wait = ms_until_next_minute(now.wSecond, now.wMilliseconds) + 30;
         SetTimer(Some(hwnd), CLOCK_TIMER, wait, None);
+    }
+}
+
+/// Listens for keyboard events even while another window has the focus, to notice Caps Lock.
+pub fn watch_keyboard(hwnd: HWND) {
+    use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
+    let on = unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 != 0;
+    CAPS.with(|c| *c.borrow_mut() = Some(crate::live::CapsTracker::new(on)));
+    let device = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x06, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd };
+    unsafe {
+        let _ = RegisterRawInputDevices(&[device], size_of::<RAWINPUTDEVICE>() as u32);
+    }
+}
+
+/// Reads a raw keyboard event and notes a Caps Lock press.
+fn raw_key(lparam: LPARAM) {
+    use windows::Win32::UI::Input::{GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT};
+    const RIM_TYPEKEYBOARD: u32 = 1;
+    const RI_KEY_BREAK: u16 = 1;
+    let mut raw = RAWINPUT::default();
+    let mut size = size_of::<RAWINPUT>() as u32;
+    let read = unsafe {
+        GetRawInputData(HRAWINPUT(lparam.0 as *mut _), RID_INPUT, Some(&mut raw as *mut _ as *mut _), &mut size, size_of::<RAWINPUTHEADER>() as u32)
+    };
+    if read == u32::MAX || raw.header.dwType != RIM_TYPEKEYBOARD {
+        return;
+    }
+    let key = unsafe { raw.data.keyboard };
+    if key.VKey != VK_CAPITAL.0 {
+        return;
+    }
+    let pressed = key.Flags & RI_KEY_BREAK == 0;
+    if let Some(state) = CAPS.with(|c| c.borrow_mut().as_mut().and_then(|t| t.key(pressed))) {
+        CAPS_EVENT.set(Some(state));
+        LIVE_TICK.set(true);
     }
 }
 
@@ -400,6 +438,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LIVE_TICK.set(true);
                 LRESULT(0)
             }
+            WM_INPUT => {
+                raw_key(lparam);
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
             crate::live::WM_LIVE => {
                 LIVE_TICK.set(true);
                 LRESULT(0)
@@ -465,6 +507,69 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 mod tests {
     use super::*;
     use crate::dashboard::{BUBBLE_ROOM, Floating};
+
+    extern "system" fn caps_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        unsafe {
+            if msg == WM_INPUT {
+                raw_key(lparam);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+    }
+
+    /// Presses Caps Lock twice through SendInput, so it flips and comes back:
+    /// `cargo test live_caps -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_caps() {
+        unsafe {
+            let hinstance: HINSTANCE = GetModuleHandleW(None).unwrap().into();
+            let class = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(caps_proc),
+                hInstance: hinstance,
+                lpszClassName: w!("LumiCapsTest"),
+                ..Default::default()
+            };
+            RegisterClassExW(&class);
+            let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), w!("LumiCapsTest"), w!("caps"), WS_POPUP, 0, 0, 1, 1, None, None, Some(hinstance), None).unwrap();
+            watch_keyboard(hwnd);
+            let before = GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0;
+
+            let press = |down: bool| {
+                let flags = if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP };
+                let input = INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_CAPITAL, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+                };
+                SendInput(&[input], size_of::<INPUT>() as i32);
+            };
+            let pump = || {
+                let mut msg = MSG::default();
+                let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+                while std::time::Instant::now() < until {
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&msg);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            };
+
+            CAPS_EVENT.set(None);
+            press(true);
+            press(false);
+            pump();
+            let first = CAPS_EVENT.take();
+            press(true);
+            press(false);
+            pump();
+            let second = CAPS_EVENT.take();
+            println!("caps before={before} first={first:?} second={second:?}");
+            let _ = DestroyWindow(hwnd);
+            assert_eq!(first, Some(!before));
+            assert_eq!(second, Some(before));
+        }
+    }
 
     #[test]
     fn the_region_covers_the_island_and_its_buttons_only() {

@@ -23,6 +23,7 @@ pub enum Kind {
     Volume { level: f32, muted: bool },
     /// Something was copied; `preview` is its first line.
     Copied { preview: String },
+    Caps(bool),
 }
 
 impl Kind {
@@ -31,6 +32,7 @@ impl Kind {
         match self {
             Kind::Volume { .. } => Duration::from_millis(1600),
             Kind::Copied { .. } => Duration::from_millis(1500),
+            Kind::Caps(_) => Duration::from_millis(1400),
         }
     }
 
@@ -40,6 +42,7 @@ impl Kind {
         match self {
             Kind::Volume { .. } => (250.0, height),
             Kind::Copied { .. } => (300.0, height),
+            Kind::Caps(_) => (230.0, height),
         }
     }
 }
@@ -70,6 +73,32 @@ impl Live {
     /// How long until it ends, if it is showing.
     pub fn remaining(&self, now: Instant) -> Option<Duration> {
         self.until.and_then(|until| until.checked_duration_since(now)).filter(|d| !d.is_zero())
+    }
+}
+
+/// Follows Caps Lock from the keyboard's key events. Windows keeps the real state per thread, and
+/// a thread that is not typing into gets a stale one, so the state is counted instead: it starts
+/// from what Windows says and flips on every press.
+pub struct CapsTracker {
+    on: bool,
+    down: bool,
+}
+
+impl CapsTracker {
+    pub fn new(on: bool) -> Self {
+        Self { on, down: false }
+    }
+
+    /// A Caps Lock key event. Returns the new state when this press changed it. Holding the key
+    /// down (auto-repeat) does not toggle again.
+    pub fn key(&mut self, pressed: bool) -> Option<bool> {
+        let was_down = std::mem::replace(&mut self.down, pressed);
+        if pressed && !was_down {
+            self.on = !self.on;
+            Some(self.on)
+        } else {
+            None
+        }
     }
 }
 
@@ -152,6 +181,18 @@ mod tests {
         }
         let master = audio::master().expect("an output device");
         println!("master: {:?}", audio::master_state(&master));
+    }
+
+    #[test]
+    fn caps_lock_toggles_once_per_press_even_while_held() {
+        let mut caps = CapsTracker::new(false);
+        assert_eq!(caps.key(true), Some(true));
+        assert_eq!(caps.key(true), None, "auto-repeat");
+        assert_eq!(caps.key(false), None, "release");
+        assert_eq!(caps.key(true), Some(false));
+        assert_eq!(caps.key(false), None);
+        let mut from_on = CapsTracker::new(true);
+        assert_eq!(from_on.key(true), Some(false));
     }
 
     #[test]

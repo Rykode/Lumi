@@ -72,6 +72,7 @@ fn main() -> Result<()> {
     media::start(hwnd);
     clipboard::start(hwnd);
     live::start(hwnd);
+    window::watch_keyboard(hwnd);
     let mut live = live::Live::default();
     let mut volume_seen = live::volume().2;
     let mut clips = clipboard::snapshot();
@@ -134,6 +135,11 @@ fn main() -> Result<()> {
                     if settings::get().pop_volume {
                         live.show(live::Kind::Volume { level, muted }, Instant::now());
                     }
+                }
+                if let Some(on) = window::CAPS_EVENT.take()
+                    && settings::get().pop_caps
+                {
+                    live.show(live::Kind::Caps(on), Instant::now());
                 }
                 if let Some(left) = live.remaining(Instant::now()) {
                     window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);

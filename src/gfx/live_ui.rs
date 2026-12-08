@@ -17,6 +17,13 @@ impl Gfx {
         let (left, right, cy) = (mid - w / 2.0, mid + w / 2.0, top + h / 2.0);
 
         match kind {
+            Kind::Caps(on) => {
+                let ink = if *on { accent } else { look.suffix };
+                self.glyph(icons_data::CAPS, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ink, a));
+                self.text_at(&"Caps Lock".encode_utf16().collect::<Vec<u16>>(), &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
+                let (word, rgb) = if *on { ("On", accent) } else { ("Off", look.suffix) };
+                self.text_at(&word.encode_utf16().collect::<Vec<u16>>(), &fonts.track, rgb, a, (p(right - 22.0), p(cy + 5.0)), Align::Right);
+            }
             Kind::Copied { preview } => {
                 self.glyph(icons_data::CHECK_CIRCLE, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
                 let title: Vec<u16> = "Copied".encode_utf16().collect();
