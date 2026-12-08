@@ -325,6 +325,19 @@ impl Island {
         }
     }
 
+    /// The flat bottom edge as a line from the left corner to the right, in pixels, rippled like the
+    /// outline's (`wave` as in `outline_waved`).
+    pub fn bottom_line(&self, scale: f32, wave: Option<(f32, f32)>) -> Vec<(f32, f32)> {
+        let (l, _, r, b) = self.rect();
+        let (l, r, b) = (l * scale, r * scale, b * scale);
+        let (radius, _) = self.corners();
+        let radius = (radius * scale).min((r - l) / 2.0).min(b / 2.0);
+        let mut pts = vec![(l + radius, b)];
+        ripple(&mut pts, (l + radius, r - radius, b), wave, scale);
+        pts.push((r - radius, b));
+        pts
+    }
+
     /// Outline polygon in pixels. `grow` pads it outwards, used for the hit region.
     pub fn outline(&self, scale: f32, grow: f32) -> Vec<(f32, f32)> {
         self.outline_waved(scale, grow, None)

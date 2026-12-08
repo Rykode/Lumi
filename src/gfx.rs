@@ -33,6 +33,8 @@ use crate::system::Stats;
 const TRANSPARENT: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
 /// A string, the scale and width it was cut for, and the cut text.
+/// A colour as red, green and blue from 0 to 1.
+type Rgb = (f32, f32, f32);
 type Fitted = (String, (u32, u32), Vec<u16>);
 
 pub struct Gfx {
@@ -51,6 +53,8 @@ pub struct Gfx {
     art: std::cell::RefCell<Option<(u64, ID2D1Bitmap)>>,
     /// Thumbnails of copied pictures as Direct2D bitmaps, by picture key, oldest first.
     thumbs: std::cell::RefCell<Vec<(u64, ID2D1Bitmap)>>,
+    /// The colour of the current cover, by picture id.
+    cover_tint: std::cell::RefCell<Option<(u64, Option<Rgb>)>>,
     _dcomp_device: IDCompositionDevice,
     _dcomp_target: Option<IDCompositionTarget>,
     _dcomp_visual: IDCompositionVisual,
@@ -139,6 +143,7 @@ impl Gfx {
                 fit_cache: Default::default(),
                 art: Default::default(),
                 thumbs: Default::default(),
+                cover_tint: Default::default(),
                 _dcomp_device: dcomp_device,
                 _dcomp_target: dcomp_target,
                 _dcomp_visual: dcomp_visual,
@@ -420,6 +425,36 @@ impl Gfx {
         line
     }
 
+    /// The colour of the cover, worked out once per picture; the theme's accent without one.
+    fn cover_accent(&self, media: &Media) -> (f32, f32, f32) {
+        let Some(art) = media.art.as_ref() else {
+            return self.look.accent;
+        };
+        let mut cache = self.cover_tint.borrow_mut();
+        if cache.as_ref().is_none_or(|(id, _)| *id != art.id) {
+            *cache = Some((art.id, crate::art_color::accent(&art.bgra, art.size)));
+        }
+        cache.as_ref().and_then(|(_, c)| *c).unwrap_or(self.look.accent)
+    }
+
+    /// A line along the rippled bottom edge in the cover's colour, with a brighter stretch that runs along it.
+    fn wave_line(&self, island: &Island, media: &Media, ripple: f32, phase: f32, time: f32, scale: f32) {
+        let points = island.bottom_line(scale, Some((2.8 * ripple, phase)));
+        let tint = self.cover_accent(media);
+        let head = (time / crate::dashboard::WAVE_PERIOD).fract();
+        let length = points.len().max(2) - 1;
+        for (i, pair) in points.windows(2).enumerate() {
+            let u = i as f32 / length as f32;
+            // Distance to the travelling head, around the loop.
+            let d = ((u - head + 0.5).rem_euclid(1.0) - 0.5).abs();
+            let glow = (1.0 - d / 0.18).clamp(0.0, 1.0);
+            let lit = (tint.0 + (1.0 - tint.0) * glow * 0.45, tint.1 + (1.0 - tint.1) * glow * 0.45, tint.2 + (1.0 - tint.2) * glow * 0.45);
+            // Pulled up a little so the line sits just inside the body.
+            let lift = |p: &(f32, f32)| (p.0, p.1 - 1.4 * scale);
+            self.stroke_path(&[lift(&pair[0]), lift(&pair[1])], (1.6 + 1.0 * glow) * scale, lit, ripple * (0.8 + 0.2 * glow));
+        }
+    }
+
     /// A brush that paints the cover art, placed by `place`.
     fn art_brush(&self, art: &Art, place: Matrix3x2, opacity: f32) -> Option<ID2D1BitmapBrush1> {
         let mut cache = self.art.borrow_mut();
@@ -520,6 +555,9 @@ impl Gfx {
             let phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
             let shape = self.shape(&island.outline_waved(scale, 0.0, Some((2.8 * ripple, phase))))?;
             self.ctx.FillGeometry(&shape, &self.brush, None);
+            if ripple > 0.02 {
+                self.wave_line(island, media, ripple, phase, time, scale);
+            }
 
             let p = island.progress();
             let (mid, top) = ((l + r) / 2.0, t);

@@ -5,6 +5,7 @@
 mod notification_spike;
 mod agents;
 mod apps;
+mod art_color;
 mod audio;
 mod calendar;
 mod calendar_feed;
