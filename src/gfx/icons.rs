@@ -15,12 +15,18 @@ fn v(x: f32, y: f32) -> Vector2 {
 }
 
 impl Gfx {
-    /// Draws an icon centred on (cx, cy), `size` pixels across.
-    pub(super) fn weather_icon(&self, kind: Kind, day: bool, (cx, cy): (f32, f32), size: f32, alpha: f32, pose: Pose) {
+    /// Draws an icon centred on (cx, cy), `size` pixels across, under its own pose.
+    pub(super) fn weather_icon(&self, kind: Kind, day: bool, at: (f32, f32), size: f32, alpha: f32, pose: Pose) {
         if alpha <= 0.0 {
             return;
         }
-        self.set_pose_at((cx, cy), pose);
+        self.set_pose_at(at, pose);
+        self.draw_icon(kind, day, at, size, alpha);
+        self.clear_pose();
+    }
+
+    /// The same under the current transform.
+    pub(super) fn draw_icon(&self, kind: Kind, day: bool, (cx, cy): (f32, f32), size: f32, alpha: f32) {
         let u = size / 48.0;
         let o = (cx, cy - 2.0 * u);
         let a = alpha.min(1.0);
@@ -63,7 +69,6 @@ impl Gfx {
                 }
             }
         }
-        self.clear_pose();
     }
 
     fn dot(&self, at: (f32, f32), radius: f32) {

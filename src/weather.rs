@@ -21,6 +21,9 @@ pub struct Weather {
     pub code: u8,
     pub is_day: bool,
     pub city: String,
+    /// Today's highest and lowest temperature.
+    pub high: i32,
+    pub low: i32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -228,7 +231,7 @@ fn fetch_city(query: &str, place: &mut Option<Place>) -> std::result::Result<Wea
     }
     let p = place.as_ref().ok_or(FetchError::NotFound)?;
     let path = format!(
-        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&temperature_unit=celsius",
+        "/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto&temperature_unit=celsius",
         p.lat, p.lon
     );
     let body = get("api.open-meteo.com", &path)?;
@@ -237,17 +240,31 @@ fn fetch_city(query: &str, place: &mut Option<Place>) -> std::result::Result<Wea
 
 fn parse_current(body: &str, city: &str) -> Option<Weather> {
     let current = &body[body.find("\"current\":{")?..];
+    let temp = number_after(current, "temperature_2m")?.round() as i32;
+    // `daily_units` repeats the key names, so start at the data block.
+    let daily = body.find("\"daily\":{").map(|i| &body[i..]);
+    let today = |key: &str| daily.and_then(|d| first_of_array(d, key)).map_or(temp, |v| v.round() as i32);
     Some(Weather {
-        temp: number_after(current, "temperature_2m")?.round() as i32,
+        temp,
         code: number_after(current, "weather_code")? as u8,
         is_day: number_after(current, "is_day")? != 0.0,
         city: city.to_string(),
+        high: today("temperature_2m_max").max(temp),
+        low: today("temperature_2m_min").min(temp),
     })
 }
 
 fn number_after(json: &str, key: &str) -> Option<f64> {
     let start = json.find(&format!("\"{key}\":"))? + key.len() + 3;
     let rest = json[start..].trim_start();
+    let end = rest.find(|c: char| !matches!(c, '-' | '+' | '.' | 'e' | 'E' | '0'..='9')).unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+/// The first number of `"key":[1.5,2.5]`.
+fn first_of_array(json: &str, key: &str) -> Option<f64> {
+    let start = json.find(&format!("\"{key}\":["))? + key.len() + 4;
+    let rest = &json[start..];
     let end = rest.find(|c: char| !matches!(c, '-' | '+' | '.' | 'e' | 'E' | '0'..='9')).unwrap_or(rest.len());
     rest[..end].parse().ok()
 }
@@ -353,7 +370,7 @@ fn get(host: &str, path: &str) -> std::result::Result<String, String> {
 mod tests {
     use super::*;
 
-    const FORECAST: &str = r#"{"latitude":51.49,"current_units":{"time":"iso8601","temperature_2m":"°C","weather_code":"wmo code","is_day":""},"current":{"time":"2026-12-08T15:00","interval":900,"temperature_2m":9.4,"weather_code":3,"is_day":1}}"#;
+    const FORECAST: &str = r#"{"latitude":51.49,"current_units":{"time":"iso8601","temperature_2m":"°C","weather_code":"wmo code","is_day":""},"current":{"time":"2026-12-08T15:00","interval":900,"temperature_2m":9.4,"weather_code":3,"is_day":1},"daily_units":{"time":"iso8601","temperature_2m_max":"°C","temperature_2m_min":"°C"},"daily":{"time":["2026-12-08"],"temperature_2m_max":[10.6,12.0],"temperature_2m_min":[5.8,4.0]}}"#;
 
     /// Talks to the real service: `cargo test -- --ignored live`.
     #[test]
@@ -369,7 +386,7 @@ mod tests {
     #[test]
     fn reads_the_current_block_not_the_units() {
         let w = parse_current(FORECAST, "London").unwrap();
-        assert_eq!(w, Weather { temp: 9, code: 3, is_day: true, city: "London".into() });
+        assert_eq!(w, Weather { temp: 9, code: 3, is_day: true, city: "London".into(), high: 11, low: 6 });
     }
 
     #[test]

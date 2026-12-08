@@ -1,5 +1,9 @@
 use windows::{
-    Win32::{Globalization::*, System::SystemInformation::GetLocalTime},
+    Win32::{
+        Foundation::SYSTEMTIME,
+        Globalization::*,
+        System::SystemInformation::GetLocalTime,
+    },
     core::*,
 };
 
@@ -9,6 +13,21 @@ pub struct Clock {
     pub date: Vec<u16>,
     /// Short form for the collapsed notch, like "Tue 8".
     pub day: Vec<u16>,
+    pub hour: u16,
+    /// ISO week number.
+    pub week: u32,
+    /// Monday is 0.
+    pub weekday: usize,
+    /// First letter of each weekday name, Monday first.
+    pub initials: Vec<String>,
+}
+
+fn format_date(pattern: PCWSTR, st: &SYSTEMTIME, capacity: usize) -> Vec<u16> {
+    let mut buf = vec![0u16; capacity];
+    let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), Some(st), pattern, Some(&mut buf), PCWSTR::null()) };
+    // The returned count includes the trailing null.
+    buf.truncate((n.max(1) - 1) as usize);
+    buf
 }
 
 impl Clock {
@@ -17,33 +36,77 @@ impl Clock {
             let st = GetLocalTime();
             let mut time = [0u16; 64];
             let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&st), PCWSTR::null(), Some(&mut time));
-            let mut date = [0u16; 64];
-            let m = GetDateFormatEx(
-                PCWSTR::null(),
-                ENUM_DATE_FORMATS_FLAGS(0),
-                Some(&st),
-                w!("ddd, d MMM"),
-                Some(&mut date),
-                PCWSTR::null(),
-            );
-            let mut day = [0u16; 32];
-            let d = GetDateFormatEx(
-                PCWSTR::null(),
-                ENUM_DATE_FORMATS_FLAGS(0),
-                Some(&st),
-                w!("ddd d"),
-                Some(&mut day),
-                PCWSTR::null(),
-            );
-            // The returned counts include the trailing null.
-            let cut = |buf: &[u16], n: i32| buf[..(n.max(1) - 1) as usize].to_vec();
-            Self { time: cut(&time, n), date: cut(&date, m), day: cut(&day, d) }
+
+            // 1 January 2024 was a Monday.
+            let initials = (0..7)
+                .map(|i| {
+                    let day = SYSTEMTIME { wYear: 2024, wMonth: 1, wDay: 1 + i, ..Default::default() };
+                    let name = String::from_utf16_lossy(&format_date(w!("ddd"), &day, 32));
+                    name.chars().next().map(String::from).unwrap_or_default()
+                })
+                .collect();
+
+            Self {
+                time: time[..(n.max(1) - 1) as usize].to_vec(),
+                date: format_date(w!("ddd, d MMM"), &st, 64),
+                day: format_date(w!("ddd d"), &st, 32),
+                hour: st.wHour,
+                week: iso_week(i32::from(st.wYear), u32::from(st.wMonth), u32::from(st.wDay)),
+                weekday: (usize::from(st.wDayOfWeek) + 6) % 7,
+                initials,
+            }
+        }
+    }
+
+    /// Tuesday 8 December 2026, for tests and previews.
+    #[cfg(test)]
+    pub fn fixed(time: &str) -> Self {
+        let utf16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        Self {
+            time: utf16(time),
+            date: utf16("Tue, 8 Dec"),
+            day: utf16("Tue 8"),
+            hour: 19,
+            week: 50,
+            weekday: 1,
+            initials: "MTWTFSS".chars().map(String::from).collect(),
         }
     }
 }
 
 pub fn ms_until_next_minute(second: u16, millis: u16) -> u32 {
     60_000 - (second as u32 * 1000 + millis as u32)
+}
+
+fn is_leap(year: i32) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/// 0 is Sunday.
+fn weekday_sunday0(year: i32, month: u32, day: u32) -> i32 {
+    const OFFSET: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = year - i32::from(month < 3);
+    (y + y / 4 - y / 100 + y / 400 + OFFSET[month as usize - 1] + day as i32) % 7
+}
+
+fn weeks_in_year(year: i32) -> i32 {
+    let p = |y: i32| (y + y / 4 - y / 100 + y / 400) % 7;
+    if p(year) == 4 || p(year - 1) == 3 { 53 } else { 52 }
+}
+
+pub fn iso_week(year: i32, month: u32, day: u32) -> u32 {
+    const BEFORE_MONTH: [i32; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    let leap = i32::from(is_leap(year) && month > 2);
+    let ordinal = BEFORE_MONTH[month as usize - 1] + day as i32 + leap;
+    let weekday = (weekday_sunday0(year, month, day) + 6) % 7 + 1;
+    let week = (ordinal - weekday + 10) / 7;
+    if week < 1 {
+        weeks_in_year(year - 1) as u32
+    } else if week > weeks_in_year(year) {
+        1
+    } else {
+        week as u32
+    }
 }
 
 #[cfg(test)]
@@ -62,5 +125,26 @@ mod tests {
         let c = Clock::now();
         assert!(!c.time.is_empty());
         assert!(!c.date.is_empty());
+        assert!(!c.day.is_empty());
+        assert_eq!(c.initials.len(), 7);
+        assert!(c.initials.iter().all(|i| !i.is_empty()));
+        assert!(c.weekday < 7 && (1..=53).contains(&c.week));
+    }
+
+    #[test]
+    fn iso_weeks_match_known_dates() {
+        assert_eq!(iso_week(2026, 12, 8), 50);
+        assert_eq!(iso_week(2026, 1, 1), 1);
+        assert_eq!(iso_week(2021, 1, 1), 53);
+        assert_eq!(iso_week(2024, 12, 30), 1);
+        assert_eq!(iso_week(2020, 12, 31), 53);
+        assert_eq!(iso_week(2024, 3, 1), 9);
+    }
+
+    #[test]
+    fn weekdays_match_known_dates() {
+        assert_eq!(weekday_sunday0(2026, 12, 8), 2);
+        assert_eq!(weekday_sunday0(2024, 1, 1), 1);
+        assert_eq!(weekday_sunday0(2000, 2, 29), 2);
     }
 }

@@ -16,12 +16,14 @@ use windows::{
     core::*,
 };
 
+mod dashboard;
 mod icons;
 
 use crate::clock::Clock;
 use crate::island::{Island, Style};
 use crate::weather::{self, Report};
 use crate::motion::Motion;
+use crate::system::Stats;
 
 const TRANSPARENT: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
@@ -177,22 +179,6 @@ impl Gfx {
         self.layout(text, font, None).map_or(0.0, |l| l.1)
     }
 
-    /// "Label · City", with the city cut until the line fits `max` DIPs.
-    fn fit_label(&self, label: &str, city: &str, max: f32, scale: f32) -> Vec<u16> {
-        let mut name: Vec<char> = city.chars().collect();
-        let mut cut = false;
-        loop {
-            let text: String = name.iter().collect();
-            let ellipsis = if cut { "\u{2026}" } else { "" };
-            let line: Vec<u16> = format!("{label} \u{b7} {text}{ellipsis}").encode_utf16().collect();
-            if name.is_empty() || self.measure(&line, &self.fonts.date) / scale <= max {
-                return line;
-            }
-            name.pop();
-            cut = true;
-        }
-    }
-
     /// A top-aligned layout with its width and the distance from its top to the baseline.
     /// `weight` overrides the font's weight axis, for the swell on a changing digit.
     fn layout(&self, text: &[u16], font: &Font, weight: Option<f32>) -> Option<(IDWriteTextLayout, f32, f32)> {
@@ -218,16 +204,8 @@ impl Gfx {
     }
 
     /// Scales about `center` and shifts down by `dy` pixels.
-    fn set_pose_at(&self, (cx, cy): (f32, f32), pose: Pose) {
-        let m = Matrix3x2 {
-            m11: pose.scale,
-            m12: 0.0,
-            m21: 0.0,
-            m22: pose.scale,
-            m31: cx * (1.0 - pose.scale),
-            m32: cy * (1.0 - pose.scale) + pose.dy,
-        };
-        unsafe { self.ctx.SetTransform(&m) };
+    fn set_pose_at(&self, center: (f32, f32), pose: Pose) {
+        self.set_matrix(pose_matrix(center, pose));
     }
 
     fn clear_pose(&self) {
@@ -244,25 +222,33 @@ impl Gfx {
         if alpha <= 0.0 {
             return;
         }
+        self.set_pose(at, font.px, pose);
+        self.text_at(text, font, rgb, alpha, at, Align::Center);
+        self.clear_pose();
+    }
+
+    /// Text with its baseline on `at.1`, aligned to `at.0`. Draws under the current transform.
+    fn text_at(&self, text: &[u16], font: &Font, rgb: (f32, f32, f32), alpha: f32, at: (f32, f32), align: Align) {
+        if alpha <= 0.0 {
+            return;
+        }
         let Some((layout, width, baseline)) = self.layout(text, font, None) else {
             return;
         };
-        self.set_pose(at, font.px, pose);
+        let x = match align {
+            Align::Left => at.0,
+            Align::Center => at.0 - width / 2.0,
+            Align::Right => at.0 - width,
+        };
         self.color(rgb, alpha);
         unsafe {
-            self.ctx.DrawTextLayout(
-                Vector2 { x: at.0 - width / 2.0, y: at.1 - baseline },
-                &layout,
-                &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-            );
+            self.ctx.DrawTextLayout(Vector2 { x, y: at.1 - baseline }, &layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
         }
-        self.clear_pose();
     }
 
     /// Width of the time as `time` draws it, each part in its own font.
     fn time_width(&self, text: &[u16], fonts: &TimeFonts) -> f32 {
-        if text.iter().any(|&u| u >= 0x300 && !matches!(u, 0x2009 | 0x200A | 0x202F)) {
+        if !plain_text(text) {
             return self.measure(text, &fonts.hour);
         }
         parts(text)
@@ -272,15 +258,25 @@ impl Gfx {
             .sum()
     }
 
-    /// The time, one character at a time so hours, colon, minutes and AM/PM get their own
-    /// weight and colour and each changed digit can hop (`hops`, in ems) and swell.
     fn time(&self, text: &[u16], fonts: &TimeFonts, alpha: f32, at: (f32, f32), pose: Pose, hops: &[f32]) {
         if alpha <= 0.0 {
             return;
         }
+        self.set_pose(at, fonts.hour.px, pose);
+        self.time_raw(text, fonts, alpha, at, hops);
+        self.clear_pose();
+    }
+
+    /// The time, one character at a time so hours, colon, minutes and AM/PM get their own
+    /// weight and colour and each changed digit can hop (`hops`, in ems) and swell.
+    /// Centred on `at.0`, baseline on `at.1`, under the current transform.
+    fn time_raw(&self, text: &[u16], fonts: &TimeFonts, alpha: f32, at: (f32, f32), hops: &[f32]) {
+        if alpha <= 0.0 {
+            return;
+        }
         // Per-character drawing loses shaping, so anything beyond plain Latin goes out whole.
-        if text.iter().any(|&u| u >= 0x300 && !matches!(u, 0x2009 | 0x200A | 0x202F)) {
-            return self.text_line(text, &fonts.hour, self.look.hour, alpha, at, pose);
+        if !plain_text(text) {
+            return self.text_at(text, &fonts.hour, self.look.hour, alpha, at, Align::Center);
         }
         let look = &self.look;
         let mut cells = Vec::with_capacity(text.len());
@@ -301,7 +297,6 @@ impl Gfx {
             cells.push((layout, width, baseline, rgb, hop * fonts.hour.px));
         }
 
-        self.set_pose(at, fonts.hour.px, pose);
         let total: f32 = cells.iter().map(|c| c.1).sum();
         let mut x = at.0 - total / 2.0;
         for (layout, width, baseline, rgb, dy) in &cells {
@@ -316,7 +311,25 @@ impl Gfx {
             }
             x += width;
         }
-        self.clear_pose();
+    }
+
+    fn set_matrix(&self, m: Matrix3x2) {
+        unsafe { self.ctx.SetTransform(&m) };
+    }
+
+    /// `text` cut with an ellipsis until it is at most `max` DIPs wide.
+    fn fit_text(&self, text: &str, font: &Font, max: f32, scale: f32) -> Vec<u16> {
+        let mut chars: Vec<char> = text.chars().collect();
+        let mut cut = false;
+        loop {
+            let body: String = chars.iter().collect();
+            let line: Vec<u16> = format!("{body}{}", if cut { "\u{2026}" } else { "" }).encode_utf16().collect();
+            if chars.is_empty() || self.measure(&line, font) / scale <= max {
+                return line;
+            }
+            chars.pop();
+            cut = true;
+        }
     }
 
     pub fn resize(&mut self, width: u32, height: u32, scale: f32) -> Result<()> {
@@ -331,12 +344,13 @@ impl Gfx {
         }
     }
 
-    pub fn draw(&self, island: &Island, clock: &Clock, report: &Report, motion: &Motion, scale: f32) -> Result<()> {
-        self.render(island, clock, report, motion, scale)?;
+    pub fn draw(&self, scene: &Scene, scale: f32) -> Result<()> {
+        self.render(scene, scale)?;
         unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok() }
     }
 
-    pub fn render(&self, island: &Island, clock: &Clock, report: &Report, motion: &Motion, scale: f32) -> Result<()> {
+    pub fn render(&self, scene: &Scene, scale: f32) -> Result<()> {
+        let Scene { island, clock, report, motion, .. } = *scene;
         unsafe {
             let (l, t, r, b) = island.rect();
 
@@ -350,18 +364,12 @@ impl Gfx {
             let p = island.progress();
             let (mid, top) = ((l + r) / 2.0, t);
             let px = |v: f32| v * scale;
-
-            // A line fades in once the bottom edge has passed it, so it is never cut off.
             let height = b - t;
-            let reveal = |from: f32, to: f32| ((height - from) / (to - from)).clamp(0.0, 1.0);
+            let half = (r - l) / 2.0;
 
             let hops: Vec<f32> = motion.hops.iter().map(|s| s.value).collect();
             // dy is given in DIPs.
             let pose = |size: f32, dy: f32| Pose { scale: size.max(0.2), dy: dy * scale };
-
-            let half = (r - l) / 2.0;
-            // Content also fades with the notch's width, so the side edges never cut it.
-            let fade_h = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 6.0) / 12.0).clamp(0.0, 1.0);
             let wide = |text: &[u16], font: &Font| self.measure(text, font) / scale;
 
             let idle_pose = pose(0.6 + 0.4 * motion.closed_time.value, 0.0);
@@ -370,7 +378,7 @@ impl Gfx {
             self.time(&clock.time, &self.fonts.idle, idle_alpha, (px(mid), px(idle_base)), idle_pose, &hops);
             // Only the notch is wide enough; the pill keeps just the time.
             if let (true, Style::Notch, Report::Ready(w)) = (self.look.flanks, island.style, report) {
-                // Tighter margins than `fade_h`, so the flanks are fully bright at rest.
+                // Fully bright at rest, fading only if the body is narrower than that.
                 let fade_side = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
                 let (base, offset) = (idle_base - 0.3, 58.0);
                 let dim = idle_alpha * 0.9;
@@ -390,63 +398,59 @@ impl Gfx {
                 self.text_line(&temp, &self.fonts.side_num, self.look.suffix, a, (px(mid + temp_x), px(base)), idle_pose);
             }
 
-            let (muted, white) = (self.look.accent, self.look.hour);
-            let (clock_x, weather_x) = (-92.0_f32, 96.0_f32);
-            let (time_base, text_base) = (top + 60.0, top + 86.0);
-
-            if height > 50.0 {
-                let top_row = reveal(52.0, 68.0);
-                let low_row = reveal(78.0, 94.0);
-
-                let time_w = self.time_width(&clock.time, &self.fonts.big) / scale;
-                let fit = (176.0 / time_w.max(1.0)).min(1.0);
-                let big = pose((0.7 + 0.3 * motion.open_time.value) * fit, (1.0 - motion.open_time.value) * -10.0);
-                let a = top_row.min(fade_h(clock_x, time_w * fit));
-                self.time(&clock.time, &self.fonts.big, a, (px(mid + clock_x), px(time_base)), big, &hops);
-
-                let date = pose(0.8 + 0.2 * motion.open_date.value, (1.0 - motion.open_date.value) * -6.0);
-                let a = low_row.min(fade_h(clock_x, wide(&clock.date, &self.fonts.date)));
-                self.text_line(&clock.date, &self.fonts.date, muted, a, (px(mid + clock_x), px(text_base)), date);
-
-                // The weather pops with the date spring, so it trails the time.
-                let wpose = pose(0.8 + 0.2 * motion.open_date.value, (1.0 - motion.open_date.value) * -8.0);
-                match report {
-                    Report::Ready(w) => {
-                        // Icon and temperature sit together, centred as a pair.
-                        let temp: Vec<u16> = format!("{}\u{b0}", w.temp).encode_utf16().collect();
-                        let temp_w = wide(&temp, &self.fonts.temp);
-                        let group = 46.0 + 8.0 + temp_w;
-                        let icon_x = weather_x - group / 2.0 + 23.0;
-                        let temp_x = weather_x + group / 2.0 - temp_w / 2.0;
-
-                        let icon_at = (px(mid + icon_x), px(top + 41.0));
-                        let a = top_row.min(fade_h(icon_x, 46.0));
-                        self.weather_icon(weather::kind(w.code), w.is_day, icon_at, px(46.0), a, wpose);
-
-                        let a = top_row.min(fade_h(temp_x, temp_w));
-                        self.text_line(&temp, &self.fonts.temp, white, a, (px(mid + temp_x), px(time_base)), wpose);
-
-                        let text = self.fit_label(weather::label(w.code), &w.city, 172.0, scale);
-                        let a = low_row.min(fade_h(weather_x, wide(&text, &self.fonts.date)));
-                        self.text_line(&text, &self.fonts.date, muted, a, (px(mid + weather_x), px(text_base)), wpose);
-                    }
-                    other => {
-                        let hint = match other {
-                            Report::NoCity => "No city set \u{b7} click to add",
-                            Report::UnknownCity => "City not found \u{b7} click to change",
-                            Report::Offline => "Weather offline",
-                            _ => "Loading\u{2026}",
-                        };
-                        let hint: Vec<u16> = hint.encode_utf16().collect();
-                        let a = top_row.min(fade_h(weather_x, wide(&hint, &self.fonts.date)));
-                        self.text_line(&hint, &self.fonts.date, muted, a, (px(mid + weather_x), px(top + 50.0)), wpose);
-                    }
-                }
+            if height > 40.0 {
+                self.dashboard(scene, (mid, top, half, height), scale);
             }
 
             self.ctx.EndDraw(None, None)
         }
     }
+}
+
+/// Everything one frame shows.
+#[derive(Clone, Copy)]
+pub struct Scene<'a> {
+    pub island: &'a Island,
+    pub clock: &'a Clock,
+    pub report: &'a Report,
+    pub stats: &'a Stats,
+    pub motion: &'a Motion,
+}
+
+#[derive(Clone, Copy)]
+enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// Scale about `center`, then shift down by the pose's `dy`.
+fn pose_matrix((cx, cy): (f32, f32), pose: Pose) -> Matrix3x2 {
+    Matrix3x2 {
+        m11: pose.scale,
+        m12: 0.0,
+        m21: 0.0,
+        m22: pose.scale,
+        m31: cx * (1.0 - pose.scale),
+        m32: cy * (1.0 - pose.scale) + pose.dy,
+    }
+}
+
+/// The transform that applies `a`, then `b` (both are scale and shift only).
+fn then(a: Matrix3x2, b: Matrix3x2) -> Matrix3x2 {
+    Matrix3x2 {
+        m11: a.m11 * b.m11,
+        m12: 0.0,
+        m21: 0.0,
+        m22: a.m22 * b.m22,
+        m31: a.m31 * b.m11 + b.m31,
+        m32: a.m32 * b.m22 + b.m32,
+    }
+}
+
+/// Plain text that is safe to draw a character at a time (no shaping needed).
+fn plain_text(text: &[u16]) -> bool {
+    text.iter().all(|&u| u < 0x300 || matches!(u, 0x2009 | 0x200A | 0x202F))
 }
 
 #[derive(Clone, Copy)]
@@ -512,6 +516,8 @@ struct Fonts {
     temp: Font,
     side_text: Font,
     side_num: Font,
+    greeting: Font,
+    label: Font,
 }
 
 impl TimeFonts {
@@ -538,15 +544,17 @@ impl Fonts {
                 suffix: words(600.0, 10.0)?,
             },
             big: TimeFonts {
-                hour: numerals(look.big.0, 56.0)?,
-                colon: numerals(look.big.1, 56.0)?,
-                minute: numerals(look.big.2, 56.0)?,
+                hour: numerals(look.big.0, 50.0)?,
+                colon: numerals(look.big.1, 50.0)?,
+                minute: numerals(look.big.2, 50.0)?,
                 suffix: words(500.0, 16.0)?,
             },
             date: words(400.0, 13.0)?,
             temp: numerals(300.0, 34.0)?,
             side_text: words(500.0, 11.0)?,
             side_num: numerals(500.0, 12.5)?,
+            greeting: words(500.0, 12.0)?,
+            label: words(400.0, 12.0)?,
         })
     }
 }
@@ -610,65 +618,60 @@ mod preview {
     use crate::island::Style;
     use crate::weather::Weather;
 
-    fn utf16(s: &str) -> Vec<u16> {
-        s.encode_utf16().collect()
+    pub fn weather() -> Report {
+        Report::Ready(Weather { temp: 3, code: 2, is_day: true, city: "Paris".into(), high: 5, low: 1 })
     }
 
-    /// Draws the notch offscreen and returns BGRA pixels (premultiplied) for the 500x140 DIP canvas.
-    pub fn render_state(open: bool, scale: f32, time: &str, report: &Report) -> (u32, u32, Vec<u8>) {
-        let (w, h) = ((crate::island::CANVAS_W * scale) as u32, (crate::island::CANVAS_H * scale) as u32);
-        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
-        let mut island = Island::new(Style::Notch);
+    pub fn stats() -> Stats {
+        Stats { cpu: 0.23, ram: 0.61, uptime_secs: 3 * 86_400 + 4 * 3600 }
+    }
+
+    fn island(style: Style, open: bool) -> Island {
+        let mut island = Island::new(style);
         island.hovered = open;
         island.retarget();
         island.w.snap();
         island.h.snap();
-        let clock = Clock { time: utf16(time), date: utf16("Tue, 8 Dec"), day: utf16("Tue 8") };
+        island
+    }
+
+    fn settled(open: bool, time: &str) -> Motion {
         let mut motion = Motion::new();
-        motion.on_time(&clock.time);
+        motion.on_time(&Clock::fixed(time).time);
         motion.set_open(open);
         for _ in 0..600 {
             motion.step(1.0 / 120.0);
         }
-        gfx.render(&island, &clock, report, &motion, scale).expect("render");
+        motion
+    }
+
+    fn size(scale: f32) -> (u32, u32) {
+        ((crate::island::CANVAS_W * scale) as u32, (crate::island::CANVAS_H * scale) as u32)
+    }
+
+    /// Draws one scene offscreen and returns BGRA pixels (premultiplied).
+    fn shoot(scale: f32, scene: &Scene) -> (u32, u32, Vec<u8>) {
+        let (w, h) = size(scale);
+        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.render(scene, scale).expect("render");
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
+    }
+
+    pub fn render_state(style: Style, open: bool, scale: f32, time: &str, report: &Report) -> (u32, u32, Vec<u8>) {
+        let (island, clock, motion) = (island(style, open), Clock::fixed(time), settled(open, time));
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), motion: &motion })
     }
 
     /// A digit part-way through its hop in the open notch.
     pub fn render_hop(scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
-        let (w, h) = ((crate::island::CANVAS_W * scale) as u32, (crate::island::CANVAS_H * scale) as u32);
-        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
-        let mut island = Island::new(Style::Notch);
-        island.hovered = true;
-        island.retarget();
-        island.w.snap();
-        island.h.snap();
-        let mut clock = Clock { time: utf16("12:43"), date: utf16("Tue, 8 Dec"), day: utf16("Tue 8") };
-        let mut motion = Motion::new();
-        motion.on_time(&clock.time);
-        motion.set_open(true);
-        for _ in 0..600 {
-            motion.step(1.0 / 120.0);
-        }
-        clock.time = utf16("12:44");
+        let island = island(Style::Notch, true);
+        let mut motion = settled(true, "12:43");
+        let clock = Clock::fixed("12:44");
         motion.on_time(&clock.time);
         for _ in 0..5 {
             motion.step(1.0 / 120.0);
         }
-        gfx.render(&island, &clock, report, &motion, scale).expect("render");
-        (w, h, gfx.snapshot(w, h).expect("snapshot"))
-    }
-
-    /// The pill style, collapsed.
-    pub fn render_pill(scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
-        let (w, h) = ((crate::island::CANVAS_W * scale) as u32, (crate::island::CANVAS_H * scale) as u32);
-        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
-        let island = Island::new(Style::Pill);
-        let clock = Clock { time: utf16("12:44"), date: utf16("Tue, 8 Dec"), day: utf16("Tue 8") };
-        let mut motion = Motion::new();
-        motion.on_time(&clock.time);
-        gfx.render(&island, &clock, report, &motion, scale).expect("render");
-        (w, h, gfx.snapshot(w, h).expect("snapshot"))
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), motion: &motion })
     }
 
     /// `LUMI_PREVIEW_DIR=<dir> cargo test preview -- --ignored` writes raw BGRA files to look at.
@@ -679,19 +682,20 @@ mod preview {
             return;
         };
         let dir = std::path::PathBuf::from(dir);
-        let weather = Report::Ready(Weather { temp: 3, code: 2, is_day: true, city: "Paris".into() });
-        for (name, open, scale, time) in [
-            ("idle", false, 3.0, "12:44"),
-            ("idle_1x", false, 1.0, "12:44"),
-            ("open", true, 2.0, "12:44"),
-            ("open_wide", true, 2.0, "12:44 PM"),
-        ] {
-            let (w, h, pixels) = render_state(open, scale, time, &weather);
+        let ready = weather();
+        let mut shots = vec![
+            ("idle", render_state(Style::Notch, false, 3.0, "12:44", &ready)),
+            ("idle_1x", render_state(Style::Notch, false, 1.0, "12:44", &ready)),
+            ("open", render_state(Style::Notch, true, 2.0, "12:44", &ready)),
+            ("open_1x", render_state(Style::Notch, true, 1.0, "12:44", &ready)),
+            ("open_wide", render_state(Style::Notch, true, 2.0, "12:44 PM", &ready)),
+            ("open_nocity", render_state(Style::Notch, true, 2.0, "12:44", &Report::NoCity)),
+            ("pill", render_state(Style::Pill, false, 3.0, "12:44", &ready)),
+            ("pill_open", render_state(Style::Pill, true, 2.0, "12:44", &ready)),
+        ];
+        shots.push(("hop", render_hop(3.0, &ready)));
+        for (name, (w, h, pixels)) in shots {
             std::fs::write(dir.join(format!("{name}_{w}x{h}.bgra")), pixels).unwrap();
         }
-        let (w, h, pixels) = render_hop(3.0, &weather);
-        std::fs::write(dir.join(format!("hop_{w}x{h}.bgra")), pixels).unwrap();
-        let (w, h, pixels) = render_pill(3.0, &weather);
-        std::fs::write(dir.join(format!("pill_{w}x{h}.bgra")), pixels).unwrap();
     }
 }

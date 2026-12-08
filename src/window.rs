@@ -23,11 +23,13 @@ thread_local! {
     pub static RELAYOUT: Cell<bool> = const { Cell::new(false) };
     pub static CLOCK_TICK: Cell<bool> = const { Cell::new(false) };
     pub static WEATHER_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static STATS_TICK: Cell<bool> = const { Cell::new(false) };
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
 }
 
 const CLOCK_TIMER: usize = 1;
+const STATS_TIMER: usize = 3;
 const PBT_APMRESUMESUSPEND: usize = 7;
 const PBT_APMRESUMEAUTOMATIC: usize = 18;
 
@@ -51,12 +53,22 @@ pub fn set_scale(scale: f32) {
     SCALE.set(scale);
 }
 
-/// The weather half of the open notch, in window pixels.
+/// The weather card of the open notch, for a point in window pixels.
 fn over_weather(x: i32, y: i32) -> bool {
     let s = SCALE.get();
-    let (dx, dy) = (x as f32 / s, y as f32 / s);
-    let mid = CANVAS_W / 2.0;
-    with_island(|i| i.progress() > 0.5) && dx > mid + 4.0 && dx < mid + 196.0 && dy > 8.0 && dy < 98.0
+    let (dx, dy) = (x as f32 / s - CANVAS_W / 2.0, y as f32 / s);
+    with_island(|i| i.progress() > 0.5) && crate::dashboard::WEATHER.contains(dx, dy)
+}
+
+/// A one-second timer for the dashboard's live numbers, running only while the notch is open.
+pub fn set_stats_timer(hwnd: HWND, on: bool) {
+    unsafe {
+        if on {
+            SetTimer(Some(hwnd), STATS_TIMER, 1000, None);
+        } else {
+            let _ = KillTimer(Some(hwnd), STATS_TIMER);
+        }
+    }
 }
 
 pub fn with_island<R>(f: impl FnOnce(&mut Island) -> R) -> R {
@@ -180,6 +192,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // No tray icon yet, so right click is the way out.
             WM_RBUTTONUP => {
                 PostQuitMessage(0);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == STATS_TIMER => {
+                STATS_TICK.set(true);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == CLOCK_TIMER => {

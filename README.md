@@ -17,17 +17,19 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 
 ## Controls
 
-- Hover: expand
-- Left click: pin open or closed
+- Hover: expand into the dashboard (clock and week, weather, CPU and memory)
+- Left click: pin open or closed; on the weather card, set your city
 - Right click: quit
 
 ## Source
 
 - `main.rs`: DPI setup and the event loop
 - `window.rs`: the window, input, click-through, monitor and DPI changes
-- `gfx.rs`: D3D11, swap chain, DirectComposition, drawing
+- `gfx.rs`: D3D11, swap chain, DirectComposition, text drawing (`gfx/dashboard.rs` draws the cards)
 - `island.rs`: island state, sizes and shape
-- `clock.rs`: formatted time and date, minute timer maths
+- `clock.rs`: formatted time and date, week number, minute timer maths
+- `dashboard.rs`: where the three cards sit, greeting, uptime text
+- `system.rs`: CPU, memory and uptime readings
 - `motion.rs`: the bouncy clock animation
 - `weather.rs`: Open-Meteo weather on a background thread (WinHTTP)
 - `gfx/icons.rs`: the weather icons
@@ -39,5 +41,5 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 - Doesn't draw over exclusive-fullscreen apps
 - Doesn't re-assert topmost when another topmost window covers it
 - No recovery after a GPU reset
-- Only widgets are the clock and the weather
+- Only the dashboard's three cards: clock, weather, system
 - Style is only picked with `--pill`; no settings yet

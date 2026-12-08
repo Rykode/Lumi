@@ -5,10 +5,10 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use crate::spring::Spring;
 
 /// Fixed size of the window the island is drawn inside.
-pub const CANVAS_W: f32 = 500.0;
-pub const CANVAS_H: f32 = 140.0;
+pub const CANVAS_W: f32 = 600.0;
+pub const CANVAS_H: f32 = 220.0;
 
-const EXPANDED: (f32, f32) = (400.0, 104.0);
+const EXPANDED: (f32, f32) = (520.0, 176.0);
 const ARC_STEPS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -3,10 +3,12 @@
 
 mod city_dialog;
 mod clock;
+mod dashboard;
 mod gfx;
 mod island;
 mod motion;
 mod spring;
+mod system;
 mod weather;
 mod window;
 
@@ -20,11 +22,11 @@ use windows::{
     core::*,
 };
 
-use gfx::Gfx;
+use gfx::{Gfx, Scene};
 use clock::Clock;
 use island::Style;
 use motion::Motion;
-use window::{CLOCK_TICK, RELAYOUT, WEATHER_TICK, apply_region, with_island};
+use window::{CLOCK_TICK, RELAYOUT, STATS_TICK, WEATHER_TICK, apply_region, set_stats_timer, with_island};
 
 fn main() -> Result<()> {
     unsafe {
@@ -44,6 +46,9 @@ fn main() -> Result<()> {
     let mut clock = Clock::now();
     let mut motion = Motion::new();
     let mut report = weather::current();
+    let mut sampler = system::Sampler::default();
+    let mut stats = system::Stats::default();
+    let mut stats_on = false;
     weather::start(hwnd);
     motion.on_time(&clock.time);
 
@@ -53,7 +58,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(i, &clock, &report, &motion, scale))?;
+        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, motion: &motion }, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -112,7 +117,21 @@ fn main() -> Result<()> {
                 was
             });
 
-            motion.set_open(with_island(|i| i.expanded()));
+            let expanded = with_island(|i| i.expanded());
+            motion.set_open(expanded);
+            if expanded != stats_on {
+                stats_on = expanded;
+                set_stats_timer(hwnd, expanded);
+                if expanded {
+                    sampler.reset();
+                    stats = sampler.sample();
+                    redraw = true;
+                }
+            }
+            if STATS_TICK.replace(false) && stats_on {
+                stats = sampler.sample();
+                redraw = true;
+            }
             let moving = motion.animating();
             if moving {
                 motion.step(dt);
@@ -120,7 +139,7 @@ fn main() -> Result<()> {
 
             if animating || moving || redraw {
                 update_region(hwnd, scale);
-                with_island(|i| gfx.draw(i, &clock, &report, &motion, scale))?;
+                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, motion: &motion }, scale))?;
             }
         }
     }
