@@ -508,7 +508,7 @@ pub struct Scene<'a> {
     pub stats: &'a Stats,
     pub media: &'a Media,
     pub motion: &'a Motion,
-    /// Seconds since the app started, for things that move on their own.
+    /// Seconds into the wave's cycle (`dashboard::WAVE_PERIOD`), kept small so it stays precise.
     pub time: f32,
 }
 

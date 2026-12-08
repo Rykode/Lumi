@@ -66,7 +66,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: started.elapsed().as_secs_f32() }, scale))?;
+        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -86,6 +86,8 @@ fn main() -> Result<()> {
             }
 
             let mut redraw = first;
+            // The window shape only changes when the island moves or the window is laid out again.
+            let mut reshape = first;
             first = false;
 
             if MEDIA_TICK.replace(false) {
@@ -112,6 +114,7 @@ fn main() -> Result<()> {
                 scale = s;
                 window::set_scale(s);
                 redraw = true;
+                reshape = true;
             }
 
             let now = Instant::now();
@@ -142,7 +145,11 @@ fn main() -> Result<()> {
             }
             // The wave moves only while it is on screen and music is playing.
             let playing = media.active && media.playing;
-            motion.set_playing(playing);
+            if stats_on {
+                motion.set_playing(playing);
+            } else {
+                motion.park_wave();
+            }
             if (stats_on && playing) != wave_on {
                 wave_on = stats_on && playing;
                 set_wave_timer(hwnd, wave_on);
@@ -160,8 +167,10 @@ fn main() -> Result<()> {
             }
 
             if animating || moving || redraw {
-                update_region(hwnd, scale);
-                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: started.elapsed().as_secs_f32() }, scale))?;
+                if animating || reshape {
+                    update_region(hwnd, scale);
+                }
+                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
             }
         }
     }

@@ -47,10 +47,14 @@ impl Card {
     }
 }
 
+/// Seconds for the wave's crests to travel one wavelength.
+pub const WAVE_PERIOD: f32 = 1.6;
+
 /// Points of the music progress wave from `x0` to `x1` around the line `cy`.
 /// `phase` (radians) slides the crests along; the height eases in over the first few pixels
 /// so the line starts flat under its round cap.
 pub fn wave(x0: f32, x1: f32, cy: f32, amplitude: f32, wavelength: f32, phase: f32, step: f32) -> Vec<(f32, f32)> {
+    let (step, wavelength) = (step.max(0.1), wavelength.max(1.0));
     let count = ((x1 - x0) / step).ceil().max(1.0) as usize;
     (0..=count)
         .map(|i| {

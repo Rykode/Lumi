@@ -38,6 +38,12 @@ impl Motion {
         self.wave.target = if playing { 1.0 } else { 0.0 };
     }
 
+    /// The wave is not on screen: drop it at once rather than animating it away unseen.
+    pub fn park_wave(&mut self) {
+        self.wave.target = 0.0;
+        self.wave.snap();
+    }
+
     pub fn set_open(&mut self, open: bool) {
         let (o, c) = if open { (1.0, 0.0) } else { (0.0, 1.0) };
         self.open_time.target = o;

@@ -75,7 +75,7 @@ impl Gfx {
         let s = o.scale;
         let (x0, x1, cy) = (c.x + 72.0, c.x + 292.0, c.y + 52.0);
         let amplitude = 3.0 * scene.motion.wave.value.clamp(0.0, 1.0);
-        let phase = scene.time * std::f32::consts::TAU / 1.6;
+        let phase = scene.time / layout::WAVE_PERIOD * std::f32::consts::TAU;
         let to_px = |points: Vec<(f32, f32)>| -> Vec<(f32, f32)> { points.into_iter().map(|(x, y)| o.at(x, y)).collect() };
         let width = 3.4 * s;
 
