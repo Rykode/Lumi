@@ -77,7 +77,8 @@ fn each_session(mut f: impl FnMut(String, &ISimpleAudioVolume, bool)) {
             if state == AudioSessionStateExpired {
                 continue;
             }
-            let name = if details.IsSystemSoundsSession().is_ok() {
+            // S_OK means yes; S_FALSE (1) means no, and `is_ok` would count that as success too.
+            let name = if details.IsSystemSoundsSession().0 == 0 {
                 "System sounds".to_string()
             } else {
                 match details.GetProcessId().ok().and_then(exe_name) {
