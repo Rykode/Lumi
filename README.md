@@ -24,6 +24,7 @@ Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 - `gfx.rs`: D3D11, swap chain, DirectComposition, drawing
 - `island.rs`: island state, sizes and shape
 - `clock.rs`: formatted time and date, minute timer maths
+- `motion.rs`: the bouncy clock animation
 - `spring.rs`: the spring behind every animation
 
 ## Not done yet

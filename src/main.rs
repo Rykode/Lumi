@@ -4,6 +4,7 @@
 mod clock;
 mod gfx;
 mod island;
+mod motion;
 mod spring;
 mod window;
 
@@ -20,6 +21,7 @@ use windows::{
 use gfx::Gfx;
 use clock::Clock;
 use island::Style;
+use motion::Motion;
 use window::{CLOCK_TICK, RELAYOUT, apply_region, with_island};
 
 fn main() -> Result<()> {
@@ -37,6 +39,8 @@ fn main() -> Result<()> {
     let mut gfx = Gfx::new(hwnd, w, h, scale)?;
     window::arm_clock_timer(hwnd);
     let mut clock = Clock::now();
+    let mut motion = Motion::new();
+    motion.on_time(&clock.time);
 
     let mut first = true;
     let mut last = Instant::now();
@@ -44,11 +48,11 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(i, &clock, scale))?;
+        with_island(|i| gfx.draw(i, &clock, &motion, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
-            if with_island(|i| i.animating()) {
+            if with_island(|i| i.animating()) || motion.animating() {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT {
                         break 'run;
@@ -70,6 +74,7 @@ fn main() -> Result<()> {
 
             if CLOCK_TICK.replace(false) {
                 clock = Clock::now();
+                motion.on_time(&clock.time);
                 redraw = true;
             }
 
@@ -98,9 +103,15 @@ fn main() -> Result<()> {
                 was
             });
 
-            if animating || redraw {
+            motion.set_open(with_island(|i| i.expanded()));
+            let moving = motion.animating();
+            if moving {
+                motion.step(dt);
+            }
+
+            if animating || moving || redraw {
                 update_region(hwnd, scale);
-                with_island(|i| gfx.draw(i, &clock, scale))?;
+                with_island(|i| gfx.draw(i, &clock, &motion, scale))?;
             }
         }
     }

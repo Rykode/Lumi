@@ -1,7 +1,7 @@
 use std::mem::ManuallyDrop;
 
 use windows::{
-    Foundation::Numerics::Vector2,
+    Foundation::Numerics::{Matrix3x2, Vector2},
     Win32::{
         Foundation::*,
         Graphics::{
@@ -18,6 +18,7 @@ use windows::{
 
 use crate::clock::Clock;
 use crate::island::Island;
+use crate::motion::Motion;
 
 const TRANSPARENT: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
@@ -130,20 +131,91 @@ impl Gfx {
         }
     }
 
-    fn text(&self, text: &[u16], font: &IDWriteTextFormat, rect: &D2D_RECT_F, rgb: (f32, f32, f32), alpha: f32) {
+    /// Scales about the rect's centre and shifts it down by `dy` pixels.
+    fn set_pose(&self, rect: &D2D_RECT_F, pose: Pose) {
+        let cx = (rect.left + rect.right) / 2.0;
+        let cy = (rect.top + rect.bottom) / 2.0;
+        let m = Matrix3x2 {
+            m11: pose.scale,
+            m12: 0.0,
+            m21: 0.0,
+            m22: pose.scale,
+            m31: cx * (1.0 - pose.scale),
+            m32: cy * (1.0 - pose.scale) + pose.dy,
+        };
+        unsafe { self.ctx.SetTransform(&m) };
+    }
+
+    fn clear_pose(&self) {
+        let identity = Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: 0.0, m32: 0.0 };
+        unsafe { self.ctx.SetTransform(&identity) };
+    }
+
+    fn text(&self, text: &[u16], font: &Font, rect: &D2D_RECT_F, rgb: (f32, f32, f32), alpha: f32, pose: Pose) {
         if alpha <= 0.0 {
             return;
         }
         unsafe {
+            self.set_pose(rect, pose);
             self.brush.SetColor(&D2D1_COLOR_F { r: rgb.0, g: rgb.1, b: rgb.2, a: alpha.min(1.0) });
             self.ctx.DrawText(
                 text,
-                font,
+                &font.format,
                 rect,
                 &self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
+            self.clear_pose();
+        }
+    }
+
+    /// Draws a string one character at a time so each can hop by its own `hops` offset (in ems).
+    #[allow(clippy::too_many_arguments)]
+    fn digits(
+        &self,
+        text: &[u16],
+        font: &Font,
+        rect: &D2D_RECT_F,
+        rgb: (f32, f32, f32),
+        alpha: f32,
+        pose: Pose,
+        hops: &[f32],
+    ) {
+        if alpha <= 0.0 {
+            return;
+        }
+        // Per-character drawing loses shaping, so anything beyond plain Latin goes out whole.
+        if text.iter().any(|&u| u >= 0x300) {
+            return self.text(text, font, rect, rgb, alpha, pose);
+        }
+        unsafe {
+            let height = rect.bottom - rect.top;
+            let mut cells = Vec::with_capacity(text.len());
+            for ch in text {
+                let Ok(layout) = self.dwrite.CreateTextLayout(std::slice::from_ref(ch), &font.format, 1000.0, height)
+                else {
+                    return;
+                };
+                let mut m = DWRITE_TEXT_METRICS::default();
+                if layout.GetMetrics(&mut m).is_err() {
+                    return;
+                }
+                let _ = layout.SetMaxWidth(m.widthIncludingTrailingWhitespace);
+                cells.push((layout, m.widthIncludingTrailingWhitespace));
+            }
+
+            self.set_pose(rect, pose);
+            self.brush.SetColor(&D2D1_COLOR_F { r: rgb.0, g: rgb.1, b: rgb.2, a: alpha.min(1.0) });
+            let total: f32 = cells.iter().map(|c| c.1).sum();
+            let mut x = (rect.left + rect.right - total) / 2.0;
+            for (i, (layout, width)) in cells.iter().enumerate() {
+                let hop = hops.get(i).copied().unwrap_or(0.0) * font.px;
+                let origin = Vector2 { x, y: rect.top + hop };
+                self.ctx.DrawTextLayout(origin, layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                x += width;
+            }
+            self.clear_pose();
         }
     }
 
@@ -159,7 +231,7 @@ impl Gfx {
         }
     }
 
-    pub fn draw(&self, island: &Island, clock: &Clock, scale: f32) -> Result<()> {
+    pub fn draw(&self, island: &Island, clock: &Clock, motion: &Motion, scale: f32) -> Result<()> {
         unsafe {
             let (l, t, r, b) = island.rect();
 
@@ -184,9 +256,18 @@ impl Gfx {
             let reveal = |from: f32, to: f32| ((height - from) / (to - from)).clamp(0.0, 1.0);
 
             let collapsed = island.collapsed_height();
-            self.text(&clock.time, &self.fonts.small, &slot(0.0, collapsed), (0.93, 0.95, 1.0), 1.0 - p * 3.0);
-            self.text(&clock.time, &self.fonts.big, &slot(8.0, 68.0), (0.96, 0.97, 1.0), reveal(50.0, 66.0));
-            self.text(&clock.date, &self.fonts.date, &slot(66.0, 94.0), (0.50, 0.69, 1.0), reveal(76.0, 96.0));
+            let hops: Vec<f32> = motion.hops.iter().map(|s| s.value).collect();
+            // dy is given in DIPs.
+            let pose = |size: f32, dy: f32| Pose { scale: size.max(0.2), dy: dy * scale };
+
+            let small = pose(0.6 + 0.4 * motion.closed_time.value, 0.0);
+            self.digits(&clock.time, &self.fonts.small, &slot(0.0, collapsed), (0.93, 0.95, 1.0), 1.0 - p * 3.0, small, &hops);
+
+            let big = pose(0.7 + 0.3 * motion.open_time.value, (1.0 - motion.open_time.value) * -10.0);
+            self.digits(&clock.time, &self.fonts.big, &slot(8.0, 68.0), (0.96, 0.97, 1.0), reveal(50.0, 66.0), big, &hops);
+
+            let date = pose(0.8 + 0.2 * motion.open_date.value, (1.0 - motion.open_date.value) * -6.0);
+            self.text(&clock.date, &self.fonts.date, &slot(66.0, 94.0), (0.50, 0.69, 1.0), reveal(76.0, 96.0), date);
 
             self.ctx.EndDraw(None, None)?;
             self.swap.Present(1, DXGI_PRESENT(0)).ok()
@@ -194,23 +275,36 @@ impl Gfx {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Pose {
+    scale: f32,
+    /// Vertical shift in pixels.
+    dy: f32,
+}
+
+struct Font {
+    format: IDWriteTextFormat,
+    /// Size in pixels.
+    px: f32,
+}
+
 struct Fonts {
-    small: IDWriteTextFormat,
-    big: IDWriteTextFormat,
-    date: IDWriteTextFormat,
+    small: Font,
+    big: Font,
+    date: Font,
 }
 
 impl Fonts {
     fn new(dwrite: &IDWriteFactory, scale: f32) -> Result<Self> {
         Ok(Self {
-            small: format(dwrite, w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0 * scale)?,
-            big: format(dwrite, w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_LIGHT, 46.0 * scale)?,
-            date: format(dwrite, w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 13.0 * scale)?,
+            small: font(dwrite, w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0 * scale)?,
+            big: font(dwrite, w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_LIGHT, 46.0 * scale)?,
+            date: font(dwrite, w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 13.0 * scale)?,
         })
     }
 }
 
-fn format(dwrite: &IDWriteFactory, family: PCWSTR, weight: DWRITE_FONT_WEIGHT, size: f32) -> Result<IDWriteTextFormat> {
+fn font(dwrite: &IDWriteFactory, family: PCWSTR, weight: DWRITE_FONT_WEIGHT, px: f32) -> Result<Font> {
     unsafe {
         let format = dwrite.CreateTextFormat(
             family,
@@ -218,11 +312,11 @@ fn format(dwrite: &IDWriteFactory, family: PCWSTR, weight: DWRITE_FONT_WEIGHT, s
             weight,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
-            size,
+            px,
             w!("en-us"),
         )?;
         format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
         format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-        Ok(format)
+        Ok(Font { format, px })
     }
 }

@@ -5,11 +5,20 @@ pub struct Spring {
     pub target: f32,
     pub stiffness: f32,
     pub damping: f32,
+    /// Distance and speed below which the spring counts as settled.
+    pub epsilon: f32,
+    pub speed_epsilon: f32,
 }
 
 impl Spring {
     pub fn new(value: f32, stiffness: f32, damping: f32) -> Self {
-        Self { value, velocity: 0.0, target: value, stiffness, damping }
+        Self { value, velocity: 0.0, target: value, stiffness, damping, epsilon: 0.05, speed_epsilon: 0.05 }
+    }
+
+    pub fn with_epsilon(mut self, position: f32, speed: f32) -> Self {
+        self.epsilon = position;
+        self.speed_epsilon = speed;
+        self
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -24,7 +33,7 @@ impl Spring {
     }
 
     pub fn at_rest(&self) -> bool {
-        (self.target - self.value).abs() < 0.05 && self.velocity.abs() < 0.05
+        (self.target - self.value).abs() < self.epsilon && self.velocity.abs() < self.speed_epsilon
     }
 
     pub fn snap(&mut self) {
