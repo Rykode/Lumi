@@ -67,6 +67,42 @@ impl Gfx {
         }
     }
 
+    /// Material 3 Expressive style progress: the played part is a moving wave, the rest a flat
+    /// track, with a thumb between them. The wave flattens when paused.
+    fn progress_wave(&self, scene: &Scene, o: Origin, a: f32) {
+        let (media, accent) = (scene.media, self.look.accent);
+        let c = layout::MEDIA;
+        let s = o.scale;
+        let (x0, x1, cy) = (c.x + 72.0, c.x + 292.0, c.y + 52.0);
+        let amplitude = 3.0 * scene.motion.wave.value.clamp(0.0, 1.0);
+        let phase = scene.time * std::f32::consts::TAU / 1.6;
+        let to_px = |points: Vec<(f32, f32)>| -> Vec<(f32, f32)> { points.into_iter().map(|(x, y)| o.at(x, y)).collect() };
+        let width = 3.4 * s;
+
+        let Some(done) = media.progress().filter(|_| media.active) else {
+            // Nothing playing or no length: a flat track, or a wave across the whole line for a live stream.
+            let points = if media.active {
+                layout::wave(x0, x1, cy, amplitude, 40.0, phase, 1.0)
+            } else {
+                vec![(x0, cy), (x1, cy)]
+            };
+            let (rgb, alpha) = if media.active { (accent, a) } else { (TRACK, a) };
+            self.stroke_path(&to_px(points), width, rgb, alpha);
+            return;
+        };
+
+        let at = x0 + (x1 - x0) * done;
+        let gap = 5.0;
+        if at - gap > x0 {
+            self.stroke_path(&to_px(layout::wave(x0, at - gap, cy, amplitude, 40.0, phase, 1.0)), width, accent, a);
+        }
+        if at + gap < x1 {
+            self.stroke_path(&to_px(vec![(at + gap, cy), (x1, cy)]), width, TRACK, a);
+        }
+        let thumb = (4.0 * s, 16.0 * s);
+        self.fill_round(o.at(at - 2.0, cy - 8.0), thumb, 2.0 * s, accent, a);
+    }
+
     fn media_panel(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
         if a <= 0.0 {
             return;
@@ -115,12 +151,7 @@ impl Gfx {
         }
         let artist = self.cached_fit(2, artist, &fonts.label, artist_room.max(40.0), s);
         self.text_at(&artist, &fonts.label, accent, a, o.at(left, c.y + 41.0), Align::Left);
-        let bar = (220.0 * s, 4.0 * s);
-        let origin = o.at(left, c.y + 49.0);
-        self.fill_round(origin, bar, bar.1 / 2.0, TRACK, a);
-        if let Some(done) = media.progress().filter(|&p| p > 0.0) {
-            self.fill_round(origin, ((bar.0 * done).max(bar.1), bar.1), bar.1 / 2.0, accent, a);
-        }
+        self.progress_wave(scene, o, a);
 
         for control in layout::Control::ALL {
             let (cx, cy, _) = control.spot();

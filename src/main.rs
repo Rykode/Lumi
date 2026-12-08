@@ -27,7 +27,10 @@ use gfx::{Gfx, Scene};
 use clock::Clock;
 use island::Style;
 use motion::Motion;
-use window::{CLOCK_TICK, MEDIA_TICK, RELAYOUT, STATS_TICK, WEATHER_TICK, apply_region, set_stats_timer, with_island};
+use window::{
+    CLOCK_TICK, MEDIA_TICK, RELAYOUT, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
+    with_island,
+};
 
 fn main() -> Result<()> {
     unsafe {
@@ -50,6 +53,8 @@ fn main() -> Result<()> {
     let mut sampler = system::Sampler::default();
     let mut stats = sampler.sample();
     let mut stats_on = false;
+    let mut wave_on = false;
+    let started = Instant::now();
     weather::start(hwnd);
     let mut media = media::current();
     media::start(hwnd);
@@ -61,7 +66,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion }, scale))?;
+        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: started.elapsed().as_secs_f32() }, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -135,6 +140,16 @@ fn main() -> Result<()> {
                 stats = sampler.sample();
                 redraw = expanded || redraw;
             }
+            // The wave moves only while it is on screen and music is playing.
+            let playing = media.active && media.playing;
+            motion.set_playing(playing);
+            if (stats_on && playing) != wave_on {
+                wave_on = stats_on && playing;
+                set_wave_timer(hwnd, wave_on);
+            }
+            if WAVE_TICK.replace(false) && wave_on {
+                redraw = true;
+            }
             if STATS_TICK.replace(false) && stats_on {
                 stats = sampler.sample();
                 redraw = true;
@@ -146,7 +161,7 @@ fn main() -> Result<()> {
 
             if animating || moving || redraw {
                 update_region(hwnd, scale);
-                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion }, scale))?;
+                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: started.elapsed().as_secs_f32() }, scale))?;
             }
         }
     }

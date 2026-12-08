@@ -27,12 +27,14 @@ thread_local! {
     pub static WEATHER_TICK: Cell<bool> = const { Cell::new(false) };
     pub static STATS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static MEDIA_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static WAVE_TICK: Cell<bool> = const { Cell::new(false) };
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
 }
 
 const CLOCK_TIMER: usize = 1;
 const STATS_TIMER: usize = 3;
+const WAVE_TIMER: usize = 4;
 const PBT_APMRESUMESUSPEND: usize = 7;
 const PBT_APMRESUMEAUTOMATIC: usize = 18;
 
@@ -88,6 +90,17 @@ pub fn set_stats_timer(hwnd: HWND, on: bool) {
             SetTimer(Some(hwnd), STATS_TIMER, 1000, None);
         } else {
             let _ = KillTimer(Some(hwnd), STATS_TIMER);
+        }
+    }
+}
+
+/// About 30 redraws a second for the moving progress wave, only while it is visible.
+pub fn set_wave_timer(hwnd: HWND, on: bool) {
+    unsafe {
+        if on {
+            SetTimer(Some(hwnd), WAVE_TIMER, 33, None);
+        } else {
+            let _ = KillTimer(Some(hwnd), WAVE_TIMER);
         }
     }
 }
@@ -215,6 +228,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // No tray icon yet, so right click is the way out.
             WM_RBUTTONUP => {
                 PostQuitMessage(0);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == WAVE_TIMER => {
+                WAVE_TICK.set(true);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == STATS_TIMER => {

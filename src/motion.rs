@@ -6,6 +6,8 @@ pub struct Motion {
     pub open_time: Spring,
     pub open_date: Spring,
     pub closed_time: Spring,
+    /// How tall the music progress wave is: 1 while playing, 0 when paused.
+    pub wave: Spring,
     /// One spring per character of the time, in fractions of the font size.
     pub hops: Vec<Spring>,
     last: Vec<u16>,
@@ -26,9 +28,14 @@ impl Motion {
             // Softer, so the date trails the time.
             open_date: pop(0.0, 180.0, 11.0),
             closed_time: pop(1.0, 260.0, 12.0),
+            wave: pop(0.0, 120.0, 18.0),
             hops: Vec::new(),
             last: Vec::new(),
         }
+    }
+
+    pub fn set_playing(&mut self, playing: bool) {
+        self.wave.target = if playing { 1.0 } else { 0.0 };
     }
 
     pub fn set_open(&mut self, open: bool) {
@@ -57,7 +64,7 @@ impl Motion {
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.open_time, &mut self.open_date, &mut self.closed_time]
+        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave]
             .into_iter()
             .chain(self.hops.iter_mut())
     }
@@ -75,6 +82,7 @@ impl Motion {
         !(self.open_time.at_rest()
             && self.open_date.at_rest()
             && self.closed_time.at_rest()
+            && self.wave.at_rest()
             && self.hops.iter().all(Spring::at_rest))
     }
 }

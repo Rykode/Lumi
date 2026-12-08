@@ -39,6 +39,8 @@ pub struct Gfx {
     dwrite: IDWriteFactory,
     fonts: Fonts,
     look: Look,
+    /// Round caps and joins, for the wavy progress line.
+    round: ID2D1StrokeStyle,
     /// Texts cut to fit (city, track title, artist), each for one string and scale.
     fit_cache: std::cell::RefCell<[Option<Fitted>; 3]>,
     /// The cover art as a Direct2D bitmap, by picture id.
@@ -86,6 +88,21 @@ impl Gfx {
             let d2d_device = factory.CreateDevice(&dxgi_device)?;
             let ctx = d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let brush = ctx.CreateSolidColorBrush(&TRANSPARENT, None)?;
+            let round = factory
+                .CreateStrokeStyle(
+                    &D2D1_STROKE_STYLE_PROPERTIES1 {
+                        startCap: D2D1_CAP_STYLE_ROUND,
+                        endCap: D2D1_CAP_STYLE_ROUND,
+                        dashCap: D2D1_CAP_STYLE_ROUND,
+                        lineJoin: D2D1_LINE_JOIN_ROUND,
+                        miterLimit: 10.0,
+                        dashStyle: D2D1_DASH_STYLE_SOLID,
+                        dashOffset: 0.0,
+                        transformType: D2D1_STROKE_TRANSFORM_TYPE_NORMAL,
+                    },
+                    None,
+                )?
+                .cast::<ID2D1StrokeStyle>()?;
 
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let look = Look::default();
@@ -112,6 +129,7 @@ impl Gfx {
                 dwrite,
                 fonts,
                 look,
+                round,
                 fit_cache: Default::default(),
                 art: Default::default(),
                 _dcomp_device: dcomp_device,
@@ -327,6 +345,30 @@ impl Gfx {
         unsafe { self.ctx.SetTransform(&m) };
     }
 
+    /// A rounded line through `points`, `width` pixels thick.
+    fn stroke_path(&self, points: &[(f32, f32)], width: f32, rgb: (f32, f32, f32), alpha: f32) {
+        let Some((first, rest)) = points.split_first() else {
+            return;
+        };
+        let at = |p: &(f32, f32)| Vector2 { x: p.0, y: p.1 };
+        let path = || -> Result<ID2D1PathGeometry1> {
+            unsafe {
+                let geometry = self.factory.CreatePathGeometry()?;
+                let sink = geometry.Open()?;
+                sink.BeginFigure(at(first), D2D1_FIGURE_BEGIN_HOLLOW);
+                let rest: Vec<Vector2> = rest.iter().map(at).collect();
+                sink.AddLines(&rest);
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.Close()?;
+                Ok(geometry)
+            }
+        };
+        if let Ok(geometry) = path() {
+            self.color(rgb, alpha);
+            unsafe { self.ctx.DrawGeometry(&geometry, &self.brush, width, Some(&self.round)) };
+        }
+    }
+
     /// `fit_text`, remembered per `slot` so an unchanged string is not re-measured every frame.
     fn cached_fit(&self, slot: usize, text: &str, font: &Font, max: f32, scale: f32) -> Vec<u16> {
         let key = (scale.to_bits(), max.to_bits());
@@ -466,6 +508,8 @@ pub struct Scene<'a> {
     pub stats: &'a Stats,
     pub media: &'a Media,
     pub motion: &'a Motion,
+    /// Seconds since the app started, for things that move on their own.
+    pub time: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -720,6 +764,7 @@ mod preview {
         let mut motion = Motion::new();
         motion.on_time(&Clock::fixed(time).time);
         motion.set_open(open);
+        motion.set_playing(true);
         for _ in 0..600 {
             motion.step(1.0 / 120.0);
         }
@@ -744,7 +789,7 @@ mod preview {
 
     pub fn render_with(style: Style, open: bool, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
         let (island, clock, motion) = (island(style, open), Clock::fixed(time), settled(open, time));
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, time: 0.4 })
     }
 
     /// A digit part-way through its hop in the open notch.
@@ -756,7 +801,7 @@ mod preview {
         for _ in 0..5 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, time: 0.4 })
     }
 
     /// Draws whatever this PC is playing, with its real cover: `LUMI_PREVIEW_DIR=<dir> cargo test live_music -- --ignored`.
@@ -772,6 +817,23 @@ mod preview {
         println!("active={} title={:?} art={:?}", live.active, live.title, live.art.as_ref().map(|a| a.size));
         let (w, h, pixels) = render_with(Style::Notch, true, 2.0, "12:44", &weather(), &live);
         std::fs::write(std::path::PathBuf::from(dir).join(format!("live_{w}x{h}.bgra")), pixels).unwrap();
+    }
+
+    /// How long one open-notch frame takes: `cargo test frame_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn frame_cost() {
+        let scale = 1.0;
+        let (w, h) = size(scale);
+        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        let (island, clock, motion) = (island(Style::Notch, true), Clock::fixed("12:44"), settled(true, "12:44"));
+        let (report, media, stats) = (weather(), media(true), stats());
+        let started = std::time::Instant::now();
+        for i in 0..200 {
+            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, time: i as f32 / 30.0 };
+            gfx.render(&scene, scale).unwrap();
+        }
+        println!("open frame: {:.2} ms each", started.elapsed().as_secs_f64() * 1000.0 / 200.0);
     }
 
     /// `LUMI_PREVIEW_DIR=<dir> cargo test preview -- --ignored` writes raw BGRA files to look at.

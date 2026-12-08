@@ -47,6 +47,20 @@ impl Card {
     }
 }
 
+/// Points of the music progress wave from `x0` to `x1` around the line `cy`.
+/// `phase` (radians) slides the crests along; the height eases in over the first few pixels
+/// so the line starts flat under its round cap.
+pub fn wave(x0: f32, x1: f32, cy: f32, amplitude: f32, wavelength: f32, phase: f32, step: f32) -> Vec<(f32, f32)> {
+    let count = ((x1 - x0) / step).ceil().max(1.0) as usize;
+    (0..=count)
+        .map(|i| {
+            let x = (x0 + i as f32 * step).min(x1);
+            let ease = ((x - x0) / (wavelength / 4.0)).clamp(0.0, 1.0);
+            (x, cy + amplitude * ease * (std::f32::consts::TAU * (x - x0) / wavelength - phase).sin())
+        })
+        .collect()
+}
+
 pub fn greeting(hour: u16) -> &'static str {
     match hour {
         5..=11 => "Good morning",
@@ -69,6 +83,18 @@ pub fn uptime(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wave_stays_within_its_height_and_starts_flat() {
+        let points = wave(10.0, 110.0, 50.0, 3.0, 40.0, 1.0, 1.0);
+        assert_eq!(points.first().map(|p| p.0), Some(10.0));
+        assert_eq!(points.last().map(|p| p.0), Some(110.0));
+        assert!(points.iter().all(|p| (p.1 - 50.0).abs() <= 3.0 + 1e-4));
+        assert!((points[0].1 - 50.0).abs() < 1e-3, "a wave starts on the centre line");
+        // A different phase moves the crests; no amplitude gives a straight line.
+        assert_ne!(points[40].1, wave(10.0, 110.0, 50.0, 3.0, 40.0, 2.0, 1.0)[40].1);
+        assert!(wave(10.0, 110.0, 50.0, 0.0, 40.0, 1.0, 1.0).iter().all(|p| p.1 == 50.0));
+    }
 
     #[test]
     fn greeting_follows_the_hour() {
