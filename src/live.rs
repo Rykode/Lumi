@@ -61,14 +61,14 @@ impl Kind {
             Kind::Insert(_) => 250.0,
             Kind::Sensor { .. } => 330.0,
             Kind::Notice(_) => 400.0,
-            Kind::Download { .. } => 380.0,
+            Kind::Download { .. } => 340.0,
             Kind::Downloaded { .. } => 360.0,
         };
         // A notification has two lines.
         // A notification has two lines, and a download three: the label, the name and its bar.
         let extra = match self {
             Kind::Notice(_) => 22.0,
-            Kind::Download { .. } => 36.0,
+            Kind::Download { .. } => 28.0,
             _ => 4.0,
         };
         // Always clearly wider than the closed notch, whatever size the user chose.

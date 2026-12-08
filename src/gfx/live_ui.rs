@@ -61,20 +61,20 @@ impl Gfx {
                 }
             }
             Kind::Download { name, bytes, total, speed, count } => {
-                self.glyph(icons_data::DOWNLOAD, (p(left + 30.0), p(cy - 2.0)), p(20.0), Ink::new(accent, a));
-                let room = right - 26.0 - (left + 56.0);
+                self.glyph(icons_data::DOWNLOAD, (p(left + 27.0), p(cy - 2.0)), p(18.0), Ink::new(accent, a));
+                let room = right - 22.0 - (left + 50.0);
                 let label = if *count > 1 { format!("Downloading {count} files") } else { "Downloading".to_string() };
-                self.text_at(&utf16(&label), &fonts.side_text, look.suffix, a, (p(left + 56.0), p(cy - 12.0)), Align::Left);
+                self.text_at(&utf16(&label), &fonts.side_text, look.suffix, a, (p(left + 50.0), p(cy - 10.0)), Align::Left);
                 // With a known size: how far along it is, and of how much.
                 let amount = match total {
                     Some(t) => format!("{} of {}", crate::downloads::bytes_text(*bytes), crate::downloads::bytes_text(*t)),
                     None => crate::downloads::bytes_text(*bytes),
                 };
                 let detail = if *speed >= 1.0 { format!("{amount} \u{b7} {}/s", crate::downloads::bytes_text(*speed as u64)) } else { amount };
-                self.text_at(&utf16(&detail), &fonts.side_text, look.suffix, a, (p(right - 26.0), p(cy - 12.0)), Align::Right);
+                self.text_at(&utf16(&detail), &fonts.side_text, look.suffix, a, (p(right - 22.0), p(cy - 10.0)), Align::Right);
                 let shown = self.fit_text(&crate::downloads::display_name(name), &fonts.date, room, scale);
-                self.text_at(&shown, &fonts.date, white, a, (p(left + 56.0), p(cy + 8.0)), Align::Left);
-                let (x0, x1, y) = (left + 56.0, right - 26.0, cy + 22.0);
+                self.text_at(&shown, &fonts.date, white, a, (p(left + 50.0), p(cy + 7.0)), Align::Left);
+                let (x0, x1, y) = (left + 50.0, right - 22.0, cy + 19.0);
                 let wavy = crate::settings::get().wavy_download;
                 let phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
                 // The path of a stretch of the bar from `from` to `to`: straight, or a wave that travels along it.
