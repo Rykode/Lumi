@@ -814,7 +814,14 @@ impl Gfx {
                     let rim = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
                     self.ctx.DrawEllipse(&rim, &self.brush, scale, None::<&ID2D1StrokeStyle>);
                 }
-                self.glyph(icon, (centre.0 + f32::from(id.clamp(-1, 1)) * -0.5 * scale, centre.1), size * scale, Ink::new(ink, a));
+                if id == 2 {
+                    // The button that puts the download away shows the time: that is where it goes back to.
+                    let time_text = String::from_utf16_lossy(&clock.time);
+                    let short: Vec<u16> = time_text.split_whitespace().next().unwrap_or("").encode_utf16().collect();
+                    self.text_at(&short, &self.fonts.side_num, if hot { self.look.hour } else { self.look.suffix }, a, (centre.0, centre.1 + 4.6 * scale), Align::Center);
+                } else {
+                    self.glyph(icon, (centre.0 + f32::from(id.clamp(-1, 1)) * -0.5 * scale, centre.1), size * scale, Ink::new(ink, a));
+                }
                 self.clear_pose();
             }
 
