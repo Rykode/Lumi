@@ -324,11 +324,11 @@ pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f3
 
 /// The clipboard page: one card holding a header and the newest entries.
 pub const CLIP_CARD: Card = Card { x: -248.0, y: 14.0 + BAR, w: 496.0, h: 214.0 };
-pub const CLIP_CLEAR: Card = Card { x: 248.0 - 82.0, y: 14.0 + BAR + 10.0, w: 70.0, h: 26.0 };
+pub const CLIP_CLEAR: Card = Card { x: 248.0 - 82.0, y: 14.0 + BAR + 6.0, w: 70.0, h: 26.0 };
 pub const CLIP_ROWS: usize = 6;
 
 pub fn clip_row(i: usize) -> Card {
-    Card { x: -248.0 + 12.0, y: 14.0 + BAR + 46.0 + 28.0 * i as f32, w: 472.0, h: 26.0 }
+    Card { x: -248.0 + 12.0, y: 14.0 + BAR + 40.0 + 28.0 * i as f32, w: 472.0, h: 26.0 }
 }
 
 /// Which parts of the open notch are drawn, and so can be hit.
@@ -457,15 +457,6 @@ pub fn link_text(bits_per_sec: u64) -> String {
     }
 }
 
-pub fn greeting(hour: u16) -> &'static str {
-    match hour {
-        5..=11 => "Good morning",
-        12..=17 => "Good afternoon",
-        18..=21 => "Good evening",
-        _ => "Good night",
-    }
-}
-
 /// "3d 4h", "5h 12m" or "12m".
 pub fn uptime(seconds: u64) -> String {
     let (days, hours, minutes) = (seconds / 86_400, seconds / 3_600 % 24, seconds / 60 % 60);
@@ -490,16 +481,6 @@ mod tests {
         // A different phase moves the crests; no amplitude gives a straight line.
         assert_ne!(points[40].1, wave(10.0, 110.0, 50.0, 3.0, 40.0, 2.0, 1.0)[40].1);
         assert!(wave(10.0, 110.0, 50.0, 0.0, 40.0, 1.0, 1.0).iter().all(|p| p.1 == 50.0));
-    }
-
-    #[test]
-    fn greeting_follows_the_hour() {
-        assert_eq!(greeting(4), "Good night");
-        assert_eq!(greeting(5), "Good morning");
-        assert_eq!(greeting(12), "Good afternoon");
-        assert_eq!(greeting(18), "Good evening");
-        assert_eq!(greeting(22), "Good night");
-        assert_eq!(greeting(0), "Good night");
     }
 
     #[test]

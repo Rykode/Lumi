@@ -13,7 +13,6 @@ pub struct Clock {
     pub date: Vec<u16>,
     /// Short form for the collapsed notch, like "Tue 8".
     pub day: Vec<u16>,
-    pub hour: u16,
     /// ISO week number.
     pub week: u32,
     /// Monday is 0.
@@ -56,7 +55,6 @@ impl Clock {
                 time: time[..(n.max(1) - 1) as usize].to_vec(),
                 date: format_date(w!("ddd, d MMM"), &st, 64),
                 day: format_date(w!("ddd d"), &st, 32),
-                hour: st.wHour,
                 week: iso_week(i32::from(st.wYear), u32::from(st.wMonth), u32::from(st.wDay)),
                 weekday: (usize::from(st.wDayOfWeek) + 6) % 7,
                 year: i32::from(st.wYear),
@@ -76,7 +74,6 @@ impl Clock {
             time: utf16(time),
             date: utf16("Tue, 8 Dec"),
             day: utf16("Tue 8"),
-            hour: 19,
             week: 50,
             weekday: 1,
             year: 2026,

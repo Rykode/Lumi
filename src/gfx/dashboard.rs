@@ -165,7 +165,7 @@ impl Gfx {
         let c = layout::MEDIA;
         let m = self.begin_card(&c, o, a, pose);
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
-        let (white, accent, muted) = (look.hour, look.accent, look.suffix);
+        let (white, muted) = (look.hour, look.suffix);
         let s = o.scale;
         let left = c.x + 72.0;
 
@@ -187,7 +187,7 @@ impl Gfx {
             self.text_at(&times, &fonts.side_num, muted, a, o.at(left + 220.0, c.y + 41.0), Align::Right);
         }
         let artist = self.cached_fit(2, artist, &fonts.label, artist_room.max(40.0), s);
-        self.text_at(&artist, &fonts.label, accent, a, o.at(left, c.y + 41.0), Align::Left);
+        self.text_at(&artist, &fonts.label, muted, a, o.at(left, c.y + 41.0), Align::Left);
         self.progress_wave(scene, o, a);
 
         for control in layout::Button::ALL {
@@ -211,7 +211,7 @@ impl Gfx {
                     self.fill_round((centre.0 - disc / 2.0, centre.1 - disc / 2.0), (disc, disc), disc / 2.0, white, alpha);
                     let ink = (0.0, 0.0, 0.0);
                     let glyph = if media.playing { icons_data::PAUSE } else { icons_data::PLAY };
-                    self.glyph(glyph, centre, 18.0 * s, Ink::new(ink, alpha));
+                    self.glyph(glyph, centre, 20.0 * s, Ink::new(ink, alpha));
                 }
             }
             self.set_matrix(m);
@@ -230,7 +230,7 @@ impl Gfx {
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let left = c.x + 14.0;
 
-        self.text_at(&utf16(layout::greeting(clock.hour)), &fonts.greeting, muted, a, o.at(left, c.y + 26.0), Align::Left);
+        self.text_at(&utf16("Local time"), &fonts.greeting, muted, a, o.at(left, c.y + 26.0), Align::Left);
 
         // The time is left-aligned; a long 12-hour time is scaled down to fit.
         let hops: Vec<f32> = scene.motion.hops.iter().map(|s| s.value).collect();
@@ -243,7 +243,7 @@ impl Gfx {
         self.set_matrix(m);
 
         let date = format!("{} \u{b7} Week {}", String::from_utf16_lossy(&clock.date), clock.week);
-        self.text_at(&utf16(&date), &fonts.date, accent, a, o.at(left, c.y + 104.0), Align::Left);
+        self.text_at(&utf16(&date), &fonts.date, muted, a, o.at(left, c.y + 104.0), Align::Left);
 
         // The week, with today in a circle.
         let cell = 168.0 / 7.0;
@@ -268,7 +268,7 @@ impl Gfx {
         let lit = scene.island.dock == Some(layout::Dock::Weather);
         self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
         let (look, fonts) = (&self.look, &self.fonts);
-        let (white, accent, muted) = (look.hour, look.accent, look.suffix);
+        let (white, muted) = (look.hour, look.suffix);
         let left = c.x + 14.0;
 
         match scene.report {
@@ -276,7 +276,7 @@ impl Gfx {
                 self.draw_icon(weather::kind(w.code), w.is_day, o.at(c.x + 36.0, c.y + 45.0), 44.0 * o.scale, a);
                 let temp = utf16(&format!("{}\u{b0}", crate::settings::temp(w.temp)));
                 self.text_at(&temp, &fonts.temp, white, a, o.at(c.x + 70.0, c.y + 59.0), Align::Left);
-                self.text_at(&utf16(weather::label(w.code)), &fonts.date, accent, a, o.at(left, c.y + 92.0), Align::Left);
+                self.text_at(&utf16(weather::label(w.code)), &fonts.date, muted, a, o.at(left, c.y + 92.0), Align::Left);
                 let city = self.cached_fit(0, &w.city, &fonts.label, c.w - 28.0, o.scale);
                 self.text_at(&city, &fonts.label, white, a, o.at(left, c.y + 112.0), Align::Left);
                 let range = utf16(&format!("H {}\u{b0}   L {}\u{b0}", crate::settings::temp(w.high), crate::settings::temp(w.low)));

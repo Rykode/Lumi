@@ -48,7 +48,7 @@ impl Gfx {
         self.set_matrix(then(pose_matrix(o.at(ax, ay), Pose { scale: swell, dy: 0.0 }), m));
         self.fill_round(o.at(ax - r + 1.0, ay - r + 1.0), (2.0 * (r - 1.0) * s, 2.0 * (r - 1.0) * s), (r - 1.0) * s, self.look.track, a * 0.55);
         let chevron = if scene.island.sources_open { icons_data::CARET_UP } else { icons_data::CARET_DOWN };
-        self.glyph(chevron, o.at(ax, ay), 17.0 * s, Ink::new((0.85, 0.89, 0.97), a));
+        self.glyph(chevron, o.at(ax, ay), 16.0 * s, Ink::new((0.85, 0.89, 0.97), a));
         self.set_matrix(m);
 
         // Every source of sound: the system, then each app, with the music app highlighted.

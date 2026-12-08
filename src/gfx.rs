@@ -656,16 +656,16 @@ impl Default for Look {
         Self {
             hour: (0.96, 0.97, 1.0),
             minute: accent,
-            colon: (0.34, 0.47, 0.72),
-            suffix: (0.50, 0.58, 0.72),
+            colon: (0.33, 0.40, 0.55),
+            suffix: (0.56, 0.59, 0.65),
             accent,
             idle: (520.0, 420.0, 520.0),
             big: (600.0, 300.0, 300.0),
             swell: 180.0,
             flanks: true,
-            card: (0.075, 0.085, 0.105),
-            card_active: (0.105, 0.13, 0.18),
-            track: (0.16, 0.18, 0.23),
+            card: (0.082, 0.084, 0.09),
+            card_active: (0.12, 0.13, 0.15),
+            track: (0.165, 0.17, 0.19),
             corner: 1.0,
         }
     }
@@ -729,10 +729,10 @@ impl Fonts {
             date: words(400.0, 13.0)?,
             temp: numerals(300.0, 34.0)?,
             side_text: words(500.0, 11.0)?,
-            side_num: numerals(500.0, 12.5)?,
+            side_num: numerals(500.0, 12.0)?,
             greeting: words(500.0, 12.0)?,
             label: words(400.0, 12.0)?,
-            track: words(600.0, 14.0)?,
+            track: words(500.0, 14.0)?,
         })
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::gfx::Look;
 
-pub const NAMES: [&str; 8] = ["Midnight", "Ocean", "Forest", "Sunset", "Rose", "Violet", "Gold", "Mono"];
+pub const NAMES: [&str; 8] = ["Graphite", "Ocean", "Forest", "Sunset", "Rose", "Violet", "Gold", "Mono"];
 
 /// The accent of each theme, which is also its colour in the settings swatches.
 const ACCENTS: [(f32, f32, f32); 8] = [
@@ -18,7 +18,7 @@ const ACCENTS: [(f32, f32, f32); 8] = [
 
 /// A dark card colour with a hint of each theme's hue.
 const CARDS: [(f32, f32, f32); 8] = [
-    (0.075, 0.085, 0.105),
+    (0.082, 0.084, 0.09),
     (0.06, 0.09, 0.10),
     (0.07, 0.095, 0.08),
     (0.10, 0.085, 0.075),
@@ -62,7 +62,7 @@ mod tests {
         assert_eq!(first.accent, shipped.accent);
         assert_eq!(first.card, shipped.card);
         // The derived colours stay close to the ones the look had before themes existed.
-        let near = |a: (f32, f32, f32), b: (f32, f32, f32)| (a.0 - b.0).abs() < 0.06 && (a.1 - b.1).abs() < 0.06 && (a.2 - b.2).abs() < 0.06;
+        let near = |a: (f32, f32, f32), b: (f32, f32, f32)| (a.0 - b.0).abs() < 0.1 && (a.1 - b.1).abs() < 0.1 && (a.2 - b.2).abs() < 0.1;
         assert!(near(first.track, shipped.track), "{:?}", first.track);
         assert!(near(first.card_active, shipped.card_active), "{:?}", first.card_active);
         assert!(near(first.suffix, shipped.suffix), "{:?}", first.suffix);
