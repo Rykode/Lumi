@@ -8,6 +8,11 @@ fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
+thread_local! {
+    /// 1 while the download bar ripples, easing to 0 when it is paused.
+    static FLATTEN: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
 const MIC: (f32, f32, f32) = (1.0, 0.62, 0.18);
 const CAMERA: (f32, f32, f32) = (0.3, 0.85, 0.45);
 const LOCATION: (f32, f32, f32) = (0.45, 0.68, 1.0);
@@ -60,10 +65,15 @@ impl Gfx {
                     }
                 }
             }
-            Kind::Download { name, bytes, total, speed, count } => {
+            Kind::Download { name, bytes, total, speed, count, paused } => {
                 self.glyph(icons_data::DOWNLOAD, (p(left + 27.0), p(cy - 2.0)), p(18.0), Ink::new(accent, a));
                 let room = right - 22.0 - (left + 50.0);
-                let label = if *count > 1 { format!("Downloading {count} files") } else { "Downloading".to_string() };
+                let label = match (*paused, *count > 1) {
+                    (true, true) => format!("Paused \u{b7} {count} files"),
+                    (true, false) => "Paused".to_string(),
+                    (false, true) => format!("Downloading {count} files"),
+                    (false, false) => "Downloading".to_string(),
+                };
                 self.text_at(&utf16(&label), &fonts.side_text, look.suffix, a, (p(left + 50.0), p(cy - 10.0)), Align::Left);
                 // With a known size: how far along it is, and of how much.
                 let amount = match total {
@@ -77,9 +87,16 @@ impl Gfx {
                 let (x0, x1, y) = (left + 50.0, right - 22.0, cy + 19.0);
                 let wavy = crate::settings::get().wavy_download;
                 let phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
+                // The ripples settle to a straight line when paused, and come back when it goes on.
+                let ripple = FLATTEN.with(|f| {
+                    let next = f.get() + ((if *paused { 0.0 } else { 1.0 }) - f.get()) * 0.15;
+                    f.set(next);
+                    next
+                });
+                let accent = if *paused { look.suffix } else { accent };
                 // The path of a stretch of the bar from `from` to `to`: straight, or a wave that travels along it.
                 let line = |from: f32, to: f32| -> Vec<(f32, f32)> {
-                    let points = if wavy { crate::dashboard::wave(from, to, y, 1.6, 18.0, phase, 1.5) } else { vec![(from, y), (to, y)] };
+                    let points = if wavy { crate::dashboard::wave(from, to, y, 1.6 * ripple, 18.0, phase, 1.5) } else { vec![(from, y), (to, y)] };
                     points.into_iter().map(|(x, y)| (p(x), p(y))).collect()
                 };
                 let width = p(if wavy { 2.6 } else { 2.5 });

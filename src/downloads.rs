@@ -22,6 +22,10 @@ const PARTIAL: [&str; 10] = [".crdownload", ".part", ".download", ".opdownload",
 const STALE_AFTER: Duration = Duration::from_secs(20);
 /// A download that shows no sign of life for this long is over (or stopped).
 const GRACE: Duration = Duration::from_secs(20);
+/// A download that has not moved for this long is paused.
+const PAUSE_AFTER: Duration = Duration::from_secs(6);
+/// A paused download is kept in view this long before it is let go.
+const PAUSE_KEEP: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -32,6 +36,8 @@ pub struct Item {
     pub total: Option<u64>,
     /// Bytes per second, smoothed.
     pub speed: f64,
+    /// It has not moved for a while.
+    pub paused: bool,
 }
 
 impl Item {
@@ -110,6 +116,9 @@ struct Track {
     active_at: Instant,
     /// What the manager had written in all at the last scan, whatever the file's state.
     io_seen: u64,
+    /// When it last really moved: more arrived, or its progress went on.
+    moved_at: Instant,
+    shown: u64,
 }
 
 /// Remembers what was seen, to work out speeds and progress and to notice what has finished.
@@ -147,7 +156,7 @@ impl Tracker {
                         t.active_at = now;
                     }
                     t.io_seen = io.unwrap_or(t.io_seen);
-                    now.duration_since(t.active_at) < GRACE
+                    now.duration_since(t.active_at) < GRACE || now.duration_since(t.moved_at) < PAUSE_KEEP
                 }
                 // A file the app has not met (it was just restarted, or a torrent whose file is not touched
                 // on disk) counts when its manager is busy and the file is part-filled.
@@ -159,7 +168,7 @@ impl Tracker {
         }
         for seen in &fresh {
             let io = seen.manager.and_then(written);
-            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0) });
+            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: now, shown: 0 });
             let dt = now.duration_since(t.at).as_secs_f64().max(0.05);
             if seen.bytes != t.first_bytes {
                 t.grew = true;
@@ -167,10 +176,13 @@ impl Tracker {
             // Downloads of the same manager share what it writes.
             let sharing = fresh.iter().filter(|o| o.manager == seen.manager && o.manager.is_some()).count().max(1) as u64;
             let reserved = seen.manager.is_some() && io.is_some() && !t.grew;
+            let mut moved = seen.bytes != t.last_bytes;
             let (bytes, total, instant) = if reserved {
                 let now_io = io.unwrap_or(0);
                 // What the manager wrote since the last look, split between its downloads.
                 let delta = now_io.saturating_sub(t.io_last) / sharing;
+                // Alone in its manager, whatever the manager writes is this file's.
+                moved |= sharing == 1 && delta > 0;
                 t.io_last = now_io;
                 // Looking at the file itself tells how far it is whenever Lumi looks, even after a restart;
                 // what the manager writes is the fallback, and always gives the speed.
@@ -185,9 +197,18 @@ impl Tracker {
             };
             // Smoothed, so a burst or a stall does not make it jump.
             t.speed = if t.speed == 0.0 && instant > 0.0 && t.at == now { instant } else { t.speed * 0.6 + instant * 0.4 };
+            moved |= bytes > t.shown && t.shown > 0;
+            t.shown = bytes;
+            if moved {
+                t.moved_at = now;
+            }
+            let paused = now.duration_since(t.moved_at) >= PAUSE_AFTER;
+            if paused {
+                t.speed = 0.0;
+            }
             t.last_bytes = seen.bytes;
             t.at = now;
-            active.push(Item { name: seen.name.clone(), bytes, total, speed: t.speed });
+            active.push(Item { name: seen.name.clone(), bytes, total, speed: t.speed, paused });
         }
         let mut gone: Vec<String> = Vec::new();
         self.known.retain(|name, _| {
@@ -601,14 +622,19 @@ mod tests {
         assert!(a[0].speed > 700_000.0 && a[0].speed < 2_000_000.0, "{}", a[0].speed);
         let (a, _) = t.update(t0 + Duration::from_secs(2), &file(5_000_000, true), &none, &no_look);
         assert!(a[0].speed > 1_100_000.0, "it settles towards 2 MB/s: {}", a[0].speed);
-        // Once it has shown no sign of life for a while it is over, and that is reported once.
+        // A file that stops growing but stays is paused, not gone, and speed reads 0.
         let (a, gone) = t.update(t0 + Duration::from_secs(30), &file(5_000_000, false), &none, &no_look);
+        assert!(a[0].paused && a[0].speed == 0.0 && gone.is_empty());
+        // Growing again, it carries on.
+        let (a, _) = t.update(t0 + Duration::from_secs(31), &file(6_000_000, false), &none, &no_look);
+        assert!(!a[0].paused);
+        // Left alone for very long it is let go, once; and a leftover that was never fresh does not start.
+        let (a, gone) = t.update(t0 + Duration::from_secs(900), &file(6_000_000, false), &none, &no_look);
         assert!(a.is_empty());
-        assert_eq!(gone, ["a.zip"], "and what stopped counts as gone");
-        let (_, gone) = t.update(t0 + Duration::from_secs(31), &[], &none, &no_look);
+        assert_eq!(gone, ["a.zip"]);
+        let (_, gone) = t.update(t0 + Duration::from_secs(901), &[], &none, &no_look);
         assert!(gone.is_empty(), "gone is reported once");
-        // A leftover that was never fresh does not start.
-        let (a, _) = t.update(t0 + Duration::from_secs(40), &file(5_000_000, false), &none, &no_look);
+        let (a, _) = t.update(t0 + Duration::from_secs(910), &file(5_000_000, false), &none, &no_look);
         assert!(a.is_empty());
     }
 
@@ -657,9 +683,11 @@ mod tests {
         let (a, _) = t.update(t0 + Duration::from_secs(5), &[seen("a.zip", 2_000, false, None)], &none, &no_look);
         assert_eq!(a.len(), 1, "a changed size is a sign of life");
         let (a, _) = t.update(t0 + Duration::from_secs(15), &[seen("a.zip", 2_000, false, None)], &none, &no_look);
-        assert_eq!(a.len(), 1, "ten quiet seconds are not the end");
+        assert!(a.len() == 1 && a[0].paused, "ten quiet seconds are a pause, not the end");
         let (a, gone) = t.update(t0 + Duration::from_secs(30), &[seen("a.zip", 2_000, false, None)], &none, &no_look);
-        assert!(a.is_empty() && gone == ["a.zip"], "twenty-five are");
+        assert!(a[0].paused && gone.is_empty(), "and it stays");
+        let (a, gone) = t.update(t0 + Duration::from_secs(700), &[seen("a.zip", 2_000, false, None)], &none, &no_look);
+        assert!(a.is_empty() && gone == ["a.zip"], "until it has been quiet very long");
         // A manager that is busy writing keeps its reserved file alive even if the file looks still.
         let mut t = Tracker::default();
         let io = std::cell::Cell::new(100u64);

@@ -535,5 +535,5 @@ fn pick_download(pick: &mut Option<String>, step: i32) -> Option<live::Kind> {
     let to = (at as i32 + step).rem_euclid(count as i32) as usize;
     let item = items.into_iter().nth(to)?;
     *pick = Some(item.name.clone());
-    Some(live::Kind::Download { name: item.name, bytes: item.bytes, total: item.total, speed: item.speed, count })
+    Some(live::Kind::Download { name: item.name, bytes: item.bytes, total: item.total, speed: item.speed, count, paused: item.paused })
 }
