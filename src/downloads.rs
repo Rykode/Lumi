@@ -84,6 +84,8 @@ pub struct Seen {
     /// The program that writes files with this ending, if it is a download manager that reserves
     /// the whole file when it starts (so the file's size says nothing about progress).
     pub manager: Option<&'static str>,
+    /// Where the file is, to see how much of it has been filled in.
+    pub path: PathBuf,
 }
 
 /// The program that writes partial files of this kind, for the ones that reserve their size up front.
@@ -120,7 +122,8 @@ pub struct Tracker {
 impl Tracker {
     /// Takes a scan: the downloads under way, and the names that were under way but are no longer.
     /// `written` says how many bytes a program has written in all so far.
-    pub fn update(&mut self, now: Instant, scan: &[Seen], written: &dyn Fn(&str) -> Option<u64>) -> (Vec<Item>, Vec<String>) {
+    /// `filled` says how much of a reserved file has been written, 0 to 1, if it can tell.
+    pub fn update(&mut self, now: Instant, scan: &[Seen], written: &dyn Fn(&str) -> Option<u64>, filled: &dyn Fn(&Seen) -> Option<f32>) -> (Vec<Item>, Vec<String>) {
         let mut active: Vec<Item> = Vec::new();
         // A file counts while it shows signs of life: a recent write, a changed size, or its manager
         // busy writing. A directory listing can lag behind a file that is open for writing, so one
@@ -157,7 +160,12 @@ impl Tracker {
                 // What the manager wrote since the last look, split between its downloads.
                 let delta = now_io.saturating_sub(t.io_last) / sharing;
                 t.io_last = now_io;
-                t.progress += delta;
+                // Looking at the file itself tells how far it is whenever Lumi looks, even after a restart;
+                // what the manager writes is the fallback, and always gives the speed.
+                match filled(seen) {
+                    Some(fraction) => t.progress = t.progress.max((f64::from(fraction) * seen.bytes as f64) as u64),
+                    None => t.progress += delta,
+                }
                 // Never quite the whole of it until the file is renamed.
                 (t.progress.min(seen.bytes.saturating_sub(seen.bytes / 100)), Some(seen.bytes), delta as f64 / dt)
             } else {
@@ -179,6 +187,31 @@ impl Tracker {
         });
         (active, gone)
     }
+}
+
+/// How much of a file that was reserved at its full size has been filled in, 0 to 1, by looking at a
+/// couple of hundred small places spread evenly over it: a place never written to still reads as zeros.
+/// Nothing is kept or sent anywhere; the bytes are only checked for being zero.
+pub fn written_fraction(path: &std::path::Path, size: u64) -> Option<f32> {
+    use std::io::{Read, Seek, SeekFrom};
+    const PLACES: u64 = 200;
+    const LOOK: usize = 8192;
+    if size == 0 {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = vec![0u8; LOOK];
+    let mut filled = 0u64;
+    for i in 0..PLACES {
+        // The middle of each of the equal parts, on a 4 KB boundary.
+        let at = ((size as f64 * (i as f64 + 0.5) / PLACES as f64) as u64) & !4095;
+        file.seek(SeekFrom::Start(at)).ok()?;
+        let got = file.read(&mut buf).ok()?;
+        if buf[..got].iter().any(|b| *b != 0) {
+            filled += 1;
+        }
+    }
+    Some(filled as f32 / PLACES as f32)
 }
 
 /// How many bytes the programs called `exe` have written in all (every running copy together).
@@ -261,7 +294,7 @@ fn scan(dir: &std::path::Path, now: SystemTime) -> Vec<Seen> {
             // The listing's own size and time lag behind a file that is open for writing, so ask the file.
             let meta = std::fs::metadata(e.path()).ok().filter(|m| m.is_file())?;
             let fresh = meta.modified().ok().and_then(|t| now.duration_since(t).ok()).is_none_or(|age| age < STALE_AFTER);
-            Some(Seen { name, bytes: meta.len(), fresh, manager: manager_of(&file) })
+            Some(Seen { name, bytes: meta.len(), fresh, manager: manager_of(&file), path: e.path() })
         })
         .collect()
 }
@@ -282,7 +315,7 @@ pub fn start(hwnd: HWND) {
             let Some(dir) = folder() else {
                 continue;
             };
-            let (mut active, gone) = tracker.update(Instant::now(), &scan(&dir, SystemTime::now()), &written_by);
+            let (mut active, gone) = tracker.update(Instant::now(), &scan(&dir, SystemTime::now()), &written_by, &|seen: &Seen| written_fraction(&seen.path, seen.bytes));
             active.sort_by_key(|i| std::cmp::Reverse(i.bytes));
             let mut news = !active.is_empty() || was_active;
             for name in gone {
@@ -337,8 +370,53 @@ mod tests {
         assert_eq!(bytes_text(1_300_000_000), "1.3 GB");
     }
 
+    fn no_look(_: &Seen) -> Option<f32> {
+        None
+    }
+
+    #[test]
+    fn how_much_of_a_reserved_file_is_filled_is_read_from_the_file_so_a_restart_loses_nothing() {
+        // A 40 MB file whose first 40 % has been written (the rest still zeros), and one filled in 4 pieces.
+        let dir = std::env::temp_dir().join(format!("lumi-fill-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let size = 40 * 1024 * 1024u64;
+        let mut data = vec![0u8; size as usize];
+        for (i, b) in data.iter_mut().enumerate().take((size as f64 * 0.4) as usize) {
+            *b = (i % 251) as u8 + 1;
+        }
+        let first = dir.join("a.iso.fdmdownload");
+        std::fs::write(&first, &data).unwrap();
+        let fraction = written_fraction(&first, size).unwrap();
+        assert!((fraction - 0.4).abs() < 0.02, "{fraction}");
+        // Pieces written from four starting points at once, as a segmented download does.
+        let mut data = vec![0u8; size as usize];
+        for part in 0..4 {
+            let from = (size / 4 * part) as usize;
+            for b in data[from..from + (size / 4 / 4) as usize].iter_mut() {
+                *b = 7;
+            }
+        }
+        let second = dir.join("b.iso.fdmdownload");
+        std::fs::write(&second, &data).unwrap();
+        assert!((written_fraction(&second, size).unwrap() - 0.25).abs() < 0.02);
+        assert_eq!(written_fraction(&dir.join("missing"), 10), None);
+        assert_eq!(written_fraction(&first, 0), None);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // A tracker that has only just started (the app was restarted) shows where the file really is.
+        let mut restarted = Tracker::default();
+        let total = 8_000_000_000u64;
+        let (a, _) = restarted.update(Instant::now(), &[seen("win.iso", total, true, Some("fdm.exe"))], &|_: &str| Some(5), &|_: &Seen| Some(0.4));
+        assert_eq!(a[0].total, Some(total));
+        assert!((a[0].fraction().unwrap() - 0.4).abs() < 0.001, "{:?}", a[0].fraction());
+        // It never goes backwards, even if a look comes out lower.
+        let (a, _) = restarted.update(Instant::now(), &[seen("win.iso", total, true, Some("fdm.exe"))], &|_: &str| Some(5), &|_: &Seen| Some(0.1));
+        assert!((a[0].fraction().unwrap() - 0.4).abs() < 0.001);
+    }
+
     fn seen(name: &str, bytes: u64, fresh: bool, manager: Option<&'static str>) -> Seen {
-        Seen { name: name.to_string(), bytes, fresh, manager }
+        Seen { name: name.to_string(), bytes, fresh, manager, path: PathBuf::new() }
     }
 
     #[test]
@@ -347,20 +425,20 @@ mod tests {
         let t0 = Instant::now();
         let none = |_: &str| None;
         let file = |bytes, fresh| vec![seen("a.zip", bytes, fresh, None)];
-        let (a, gone) = t.update(t0, &file(1_000_000, true), &none);
+        let (a, gone) = t.update(t0, &file(1_000_000, true), &none, &no_look);
         assert_eq!((a.len(), a[0].speed, gone.len(), a[0].total), (1, 0.0, 0, None));
-        let (a, _) = t.update(t0 + Duration::from_secs(1), &file(3_000_000, true), &none);
+        let (a, _) = t.update(t0 + Duration::from_secs(1), &file(3_000_000, true), &none, &no_look);
         assert!(a[0].speed > 700_000.0 && a[0].speed < 2_000_000.0, "{}", a[0].speed);
-        let (a, _) = t.update(t0 + Duration::from_secs(2), &file(5_000_000, true), &none);
+        let (a, _) = t.update(t0 + Duration::from_secs(2), &file(5_000_000, true), &none, &no_look);
         assert!(a[0].speed > 1_100_000.0, "it settles towards 2 MB/s: {}", a[0].speed);
         // Once it has shown no sign of life for a while it is over, and that is reported once.
-        let (a, gone) = t.update(t0 + Duration::from_secs(30), &file(5_000_000, false), &none);
+        let (a, gone) = t.update(t0 + Duration::from_secs(30), &file(5_000_000, false), &none, &no_look);
         assert!(a.is_empty());
         assert_eq!(gone, ["a.zip"], "and what stopped counts as gone");
-        let (_, gone) = t.update(t0 + Duration::from_secs(31), &[], &none);
+        let (_, gone) = t.update(t0 + Duration::from_secs(31), &[], &none, &no_look);
         assert!(gone.is_empty(), "gone is reported once");
         // A leftover that was never fresh does not start.
-        let (a, _) = t.update(t0 + Duration::from_secs(40), &file(5_000_000, false), &none);
+        let (a, _) = t.update(t0 + Duration::from_secs(40), &file(5_000_000, false), &none, &no_look);
         assert!(a.is_empty());
     }
 
@@ -373,11 +451,11 @@ mod tests {
         let io = std::cell::Cell::new(500_000_000u64);
         let written = |exe: &str| (exe == "fdm.exe").then(|| io.get());
         let file = || vec![seen("win.iso", total, true, Some("fdm.exe"))];
-        let (a, _) = t.update(t0, &file(), &written);
+        let (a, _) = t.update(t0, &file(), &written, &no_look);
         assert_eq!((a[0].bytes, a[0].total), (0, Some(total)));
         for sec in 1..=4u64 {
             io.set(io.get() + 25_000_000);
-            let (a, _) = t.update(t0 + Duration::from_secs(sec), &file(), &written);
+            let (a, _) = t.update(t0 + Duration::from_secs(sec), &file(), &written, &no_look);
             assert_eq!(a[0].bytes, 25_000_000 * sec, "progress counts only what was written since it appeared");
             assert!(a[0].speed > 5_000_000.0 && a[0].speed < 30_000_000.0, "{}", a[0].speed);
             assert!((a[0].fraction().unwrap() - (25_000_000.0 * sec as f64 / total as f64) as f32).abs() < 1e-4);
@@ -385,16 +463,16 @@ mod tests {
         // Two downloads share what the manager writes.
         let two = || vec![seen("win.iso", total, true, Some("fdm.exe")), seen("other.iso", 4_000_000_000, true, Some("fdm.exe"))];
         io.set(io.get() + 40_000_000);
-        let (a, _) = t.update(t0 + Duration::from_secs(5), &two(), &written);
+        let (a, _) = t.update(t0 + Duration::from_secs(5), &two(), &written, &no_look);
         let first = a.iter().find(|i| i.name == "win.iso").unwrap();
         assert_eq!(first.bytes, 100_000_000 + 20_000_000, "the 40 MB is split between the two");
         // Without the manager running, or once the file grows, it is treated like a browser's.
         let mut t = Tracker::default();
-        let (a, _) = t.update(t0, &[seen("x.zip", 1_000, true, Some("fdm.exe"))], &|_: &str| None);
+        let (a, _) = t.update(t0, &[seen("x.zip", 1_000, true, Some("fdm.exe"))], &|_: &str| None, &no_look);
         assert_eq!(a[0].total, None);
         let mut t = Tracker::default();
-        t.update(t0, &[seen("x.zip", 1_000, true, Some("fdm.exe"))], &written);
-        let (a, _) = t.update(t0 + Duration::from_secs(1), &[seen("x.zip", 5_000, true, Some("fdm.exe"))], &written);
+        t.update(t0, &[seen("x.zip", 1_000, true, Some("fdm.exe"))], &written, &no_look);
+        let (a, _) = t.update(t0 + Duration::from_secs(1), &[seen("x.zip", 5_000, true, Some("fdm.exe"))], &written, &no_look);
         assert_eq!((a[0].bytes, a[0].total), (5_000, None));
     }
 
@@ -404,24 +482,24 @@ mod tests {
         let t0 = Instant::now();
         let none = |_: &str| None;
         // It starts fresh; then the listing's time goes stale but its size still moves, then nothing moves.
-        let (a, _) = t.update(t0, &[seen("a.zip", 1_000, true, None)], &none);
+        let (a, _) = t.update(t0, &[seen("a.zip", 1_000, true, None)], &none, &no_look);
         assert_eq!(a.len(), 1);
-        let (a, _) = t.update(t0 + Duration::from_secs(5), &[seen("a.zip", 2_000, false, None)], &none);
+        let (a, _) = t.update(t0 + Duration::from_secs(5), &[seen("a.zip", 2_000, false, None)], &none, &no_look);
         assert_eq!(a.len(), 1, "a changed size is a sign of life");
-        let (a, _) = t.update(t0 + Duration::from_secs(15), &[seen("a.zip", 2_000, false, None)], &none);
+        let (a, _) = t.update(t0 + Duration::from_secs(15), &[seen("a.zip", 2_000, false, None)], &none, &no_look);
         assert_eq!(a.len(), 1, "ten quiet seconds are not the end");
-        let (a, gone) = t.update(t0 + Duration::from_secs(30), &[seen("a.zip", 2_000, false, None)], &none);
+        let (a, gone) = t.update(t0 + Duration::from_secs(30), &[seen("a.zip", 2_000, false, None)], &none, &no_look);
         assert!(a.is_empty() && gone == ["a.zip"], "twenty-five are");
         // A manager that is busy writing keeps its reserved file alive even if the file looks still.
         let mut t = Tracker::default();
         let io = std::cell::Cell::new(100u64);
         let written = |_: &str| Some(io.get());
         let file = || vec![seen("w.iso", 9_000, true, Some("fdm.exe"))];
-        t.update(t0, &file(), &written);
+        t.update(t0, &file(), &written, &no_look);
         for sec in 1..=6u64 {
             io.set(io.get() + 50);
             let quiet = vec![seen("w.iso", 9_000, false, Some("fdm.exe"))];
-            let (a, _) = t.update(t0 + Duration::from_secs(sec * 10), &quiet, &written);
+            let (a, _) = t.update(t0 + Duration::from_secs(sec * 10), &quiet, &written, &no_look);
             assert_eq!(a.len(), 1, "after {} s", sec * 10);
         }
     }
@@ -455,7 +533,14 @@ mod tests {
         let found = scan(&dir, SystemTime::now());
         let mut found = found;
         found.sort_by(|a, b| a.name.cmp(&b.name));
-        assert_eq!(found, [seen("big.iso", 2048, true, None), seen("iso", 1, true, Some("fdm.exe"))]);
+        let found: Vec<_> = found.into_iter().map(|s| (s.name, s.bytes, s.fresh, s.manager, s.path.file_name().map(|n| n.to_string_lossy().into_owned()))).collect();
+        assert_eq!(
+            found,
+            [
+                ("big.iso".to_string(), 2048, true, None, Some("big.iso.crdownload".to_string())),
+                ("iso".to_string(), 1, true, Some("fdm.exe"), Some("iso.fdmdownload".to_string())),
+            ]
+        );
         // An hour later the file has not been written to for an hour: a leftover.
         let later = SystemTime::now() + Duration::from_secs(3600);
         assert!(scan(&dir, later).iter().all(|s| !s.fresh));
