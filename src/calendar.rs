@@ -52,6 +52,47 @@ pub fn looks_like_link(text: &str) -> bool {
     t.len() > 30 && t.len() < 600 && t.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) && !t.contains(char::is_whitespace)
 }
 
+/// What a piece of copied text is, for connecting the calendar.
+#[derive(Debug, PartialEq)]
+pub enum Pasted {
+    /// An iCal address.
+    Link,
+    /// A web address, but not an iCal feed (the page address of the calendar, for one).
+    WrongAddress,
+    Nothing,
+}
+
+pub fn classify(text: &str) -> Pasted {
+    let t = text.trim();
+    if !looks_like_link(t) {
+        return if t.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) { Pasted::WrongAddress } else { Pasted::Nothing };
+    }
+    let path = t.split(['?', '#']).next().unwrap_or(t).to_ascii_lowercase();
+    if path.ends_with(".ics") || path.contains("/ical/") { Pasted::Link } else { Pasted::WrongAddress }
+}
+
+thread_local! {
+    static NOTE: std::cell::Cell<Option<(&'static str, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A short message about the last paste, shown for a few seconds.
+pub fn note() -> Option<&'static str> {
+    NOTE.get().filter(|(_, at)| at.elapsed() < Duration::from_secs(8)).map(|(text, _)| text)
+}
+
+/// Connects the calendar to the address in `copied` (the clipboard's text), and says what happened.
+pub fn connect_from(copied: Option<String>) {
+    let (message, link) = match copied.as_deref().map(|t| (classify(t), t)) {
+        Some((Pasted::Link, text)) => ("Linked. Reading your calendar\u{2026}", Some(text)),
+        Some((Pasted::WrongAddress, _)) => ("That is not the iCal address: it should end in .ics", None),
+        _ => ("Nothing to paste: copy the secret address first", None),
+    };
+    if let Some(text) = link {
+        set_link(text);
+    }
+    NOTE.set(Some((message, std::time::Instant::now())));
+}
+
 /// Saves the link (an empty text removes it) and asks for a fresh read.
 pub fn set_link(text: &str) {
     let Some(path) = path() else {
@@ -199,5 +240,17 @@ mod tests {
         assert_eq!(on_day(&fixed, day).len(), 2);
         assert_eq!(on_day(&fixed, day.add_days(1)).len(), 1);
         assert_eq!(on_day(&fixed, day.add_days(5)).len(), 0);
+    }
+
+    #[test]
+    fn copied_text_is_told_apart() {
+        let secret = "https://calendar.google.com/calendar/ical/me%40gmail.com/private-0123456789abcdef/basic.ics";
+        assert_eq!(classify(&format!("  {secret}
+")), Pasted::Link);
+        assert_eq!(classify("https://example.org/feeds/work/ical/team"), Pasted::Link);
+        assert_eq!(classify("https://calendar.google.com/calendar/u/0/r/settings/calendar/abcdefghijklmnop"), Pasted::WrongAddress);
+        assert_eq!(classify("https://calendar.google.com/calendar/embed?src=me%40gmail.com&ctz=Europe"), Pasted::WrongAddress);
+        assert_eq!(classify("hello there"), Pasted::Nothing);
+        assert_eq!(classify(""), Pasted::Nothing);
     }
 }

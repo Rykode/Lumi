@@ -289,6 +289,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             clip_rows: crate::clipboard::visible_rows(),
             note_rows: crate::notes::all().len().min(dashboard::NOTE_ROWS),
             shelf_rows: crate::shelf::all().len().min(dashboard::SHELF_ROWS),
+            calendar_connect: matches!(crate::calendar::snapshot().status, crate::calendar::Status::NoLink | crate::calendar::Status::Failed(_)),
         };
         (shown, shift)
     });
@@ -591,6 +592,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         Some(Hit::ShelfDelete(i)) => {
                             crate::shelf::remove(i);
                             SHELF_TICK.set(true);
+                        }
+                        Some(Hit::CalendarOpen) => {
+                            let page = w!("https://calendar.google.com/calendar/u/0/r/settings");
+                            windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), page, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+                        }
+                        Some(Hit::CalendarPaste) => {
+                            crate::calendar::connect_from(crate::clipboard::text(hwnd));
+                            CALENDAR_TICK.set(true);
                         }
                         Some(Hit::NoteField) => begin_typing(hwnd, Field::Note),
                         Some(Hit::NoteRow(i)) => {

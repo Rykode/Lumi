@@ -264,9 +264,7 @@ fn activate(hwnd: HWND, control: Control) {
         Control::PopNotify => super::update(|s| s.pop_notify = !s.pop_notify),
         Control::CalendarPaste => {
             // The private address is copied from Google Calendar's settings; it is taken from the clipboard.
-            if let Some(text) = crate::clipboard::text(hwnd).filter(|t| crate::calendar::looks_like_link(t)) {
-                crate::calendar::set_link(&text);
-            }
+            crate::calendar::connect_from(crate::clipboard::text(hwnd));
         }
         Control::CalendarClear => crate::calendar::set_link(""),
         Control::ClaudeLimits => super::update(|s| s.claude_limits = !s.claude_limits),

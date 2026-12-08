@@ -48,12 +48,26 @@ impl Gfx {
             self.text_at(&utf16(second), &fonts.label, muted, a, o.at(middle, c.y + 114.0), Align::Center);
             self.text_at(&utf16(third), &fonts.label, muted, a, o.at(middle, c.y + 132.0), Align::Center);
         };
+        let connect = matches!(snap.map(|s| &s.status), None | Some(Status::NoLink) | Some(Status::Failed(_)));
         match snap.map(|s| &s.status) {
             None | Some(Status::NoLink) => {
-                centred("Connect Google Calendar", "Copy the secret iCal address from its settings,", "then Settings, Paste link");
+                self.text_at(&utf16("Connect Google Calendar"), &fonts.date, white, a, o.at(left, c.y + 30.0), Align::Left);
+                let steps = [
+                    ("1", "Open Google Calendar on the web,"),
+                    ("", "then Settings (the gear)"),
+                    ("2", "Pick your calendar on the left"),
+                    ("3", "Under Integrate calendar, copy the"),
+                    ("", "Secret address in iCal format"),
+                    ("4", "Come back here and press Paste link"),
+                ];
+                for (i, (number, line)) in steps.into_iter().enumerate() {
+                    let y = c.y + 54.0 + 16.5 * i as f32;
+                    self.text_at(&utf16(number), &fonts.label, accent, a, o.at(left, y), Align::Left);
+                    self.text_at(&utf16(line), &fonts.label, muted, a, o.at(left + 16.0, y), Align::Left);
+                }
             }
             Some(Status::Loading) if events.is_empty() => centred("Reading your calendar\u{2026}", "", ""),
-            Some(Status::Failed(_)) if events.is_empty() => centred("Could not read the calendar", "Check the link in Settings", ""),
+            Some(Status::Failed(_)) if events.is_empty() => centred("Could not read the calendar", "The link may be wrong or revoked.", "Copy a fresh secret address, then Paste link"),
             _ if events.is_empty() => centred("Nothing coming up", "No events in the next two weeks", ""),
             _ => {
                 let today = Moment::new(clock.year, clock.month, clock.day_of_month, 0, 0);
@@ -83,6 +97,20 @@ impl Gfx {
                     y += 6.0;
                 }
             }
+        }
+        if connect {
+            let button = |card: &Card, label: &str, fill: (f32, f32, f32), ink: (f32, f32, f32)| {
+                self.fill_round(o.at(card.x, card.y), (card.w * o.scale, card.h * o.scale), card.h / 2.0 * o.scale, fill, a);
+                self.text_at(&utf16(label), &fonts.side_text, ink, a, o.at(card.x + card.w / 2.0, card.y + card.h / 2.0 + 4.5), Align::Center);
+            };
+            button(&layout::CAL_OPEN, "Open Google Calendar", look.track, white);
+            button(&layout::CAL_PASTE, "Paste link", accent, (0.04, 0.05, 0.08));
+            let (note, tone) = match crate::calendar::note() {
+                Some(text) => (text, accent),
+                None => ("The address is private and stays on this PC", muted),
+            };
+            let note = self.fit_text(note, &fonts.label, width, o.scale);
+            self.text_at(&note, &fonts.label, tone, a * 0.9, o.at(left, c.y + 196.0), Align::Left);
         }
         self.clear_pose();
     }

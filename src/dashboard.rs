@@ -153,6 +153,9 @@ pub enum Hit {
     /// A parked file or folder, and the cross that takes it off the shelf.
     ShelfItem(usize),
     ShelfDelete(usize),
+    /// The calendar page's buttons: open Google Calendar, paste the copied address.
+    CalendarOpen,
+    CalendarPaste,
 }
 
 /// A part of the open notch that answers the pointer with a bubbly swell and squash.
@@ -258,7 +261,7 @@ impl Target {
             Hit::ClipSearch => Target::AgentCard,
             Hit::AgentNext | Hit::NoteField => Target::AgentCard,
             Hit::NoteRow(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
-            Hit::NoteDelete(_) | Hit::ShelfDelete(_) => Target::ClipClear,
+            Hit::NoteDelete(_) | Hit::ShelfDelete(_) | Hit::CalendarOpen | Hit::CalendarPaste => Target::ClipClear,
             Hit::ShelfItem(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
         }
     }
@@ -362,6 +365,10 @@ pub const CLIP_CLEAR: Card = Card { x: 248.0 - 82.0, y: 14.0 + BAR + 8.0, w: 70.
 pub const CLIP_SEARCH: Card = Card { x: -248.0 + 112.0, y: 14.0 + BAR + 8.0, w: 248.0 - 82.0 - 8.0 - (-248.0 + 112.0), h: 28.0 };
 pub const CLIP_ROWS: usize = 4;
 
+/// The buttons that connect the calendar, in the agenda column.
+pub const CAL_OPEN: Card = Card { x: -16.0, y: 14.0 + BAR + 146.0, w: 132.0, h: 28.0 };
+pub const CAL_PASTE: Card = Card { x: 124.0, y: 14.0 + BAR + 146.0, w: 108.0, h: 28.0 };
+
 /// The Notes page: a field to type in, and the newest notes under it.
 pub const NOTE_FIELD: Card = Card { x: -236.0, y: 14.0 + BAR + 38.0, w: 472.0, h: 30.0 };
 pub const NOTE_ROWS: usize = 5;
@@ -399,6 +406,8 @@ pub struct Shown {
     pub note_rows: usize,
     /// How many parked items are drawn.
     pub shelf_rows: usize,
+    /// Whether the calendar page shows its connect buttons.
+    pub calendar_connect: bool,
 }
 
 pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
@@ -415,6 +424,14 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         }
     }
     if shown.page == Page::Calendar {
+        if shown.calendar_connect {
+            if CAL_OPEN.contains(dx, dy) {
+                return Some(Hit::CalendarOpen);
+            }
+            if CAL_PASTE.contains(dx, dy) {
+                return Some(Hit::CalendarPaste);
+            }
+        }
         return None;
     }
     if shown.page == Page::Files {
@@ -632,6 +649,7 @@ mod tests {
         clip_rows: 0,
         note_rows: 0,
         shelf_rows: 0,
+        calendar_connect: false,
     };
 
     #[test]
@@ -741,6 +759,15 @@ mod tests {
         assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, clips), None);
         assert!(clip_row(CLIP_ROWS - 1).y + 36.0 <= CLIP_CARD.y + CLIP_CARD.h);
         assert!(CLIP_SEARCH.y + CLIP_SEARCH.h < clip_row(0).y);
+    }
+
+    #[test]
+    fn the_calendar_connect_buttons_are_hit_only_when_shown() {
+        let on = Shown { page: Page::Calendar, calendar_connect: true, ..BOTH };
+        assert_eq!(hit(CAL_OPEN.x + 10.0, CAL_OPEN.y + 5.0, on), Some(Hit::CalendarOpen));
+        assert_eq!(hit(CAL_PASTE.x + 10.0, CAL_PASTE.y + 5.0, on), Some(Hit::CalendarPaste));
+        assert_eq!(hit(CAL_PASTE.x + 10.0, CAL_PASTE.y + 5.0, Shown { calendar_connect: false, ..on }), None);
+        const { assert!(CAL_OPEN.x + CAL_OPEN.w < CAL_PASTE.x && CAL_PASTE.x + CAL_PASTE.w <= CLIP_CARD.x + CLIP_CARD.w - 16.0) };
     }
 
     #[test]
