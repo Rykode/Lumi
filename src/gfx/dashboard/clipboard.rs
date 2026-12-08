@@ -43,7 +43,7 @@ impl Gfx {
         let swell = |page: Page| scene.motion.bubbles.scale(Target::Floating(Floating::Page(page)));
         let about = |card: &Card| o.at(card.x + card.w / 2.0, card.y + card.h / 2.0);
         let size = (first.w * o.scale, first.h * o.scale);
-        let radius = self.r_card() * o.scale;
+        let radius = size.1 / 2.0;
 
         for page in Page::ALL {
             let card = layout::tab(page);
