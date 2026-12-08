@@ -85,6 +85,8 @@ pub struct Island {
     pub sensors: usize,
     /// Whether something is there to play, so the dashboard shows its player row.
     pub player: bool,
+    /// Which AI tool the Agents page shows.
+    pub agent: usize,
 }
 
 impl Island {
@@ -111,6 +113,7 @@ impl Island {
             live: None,
             sensors: 0,
             player: true,
+            agent: 0,
         }
     }
 

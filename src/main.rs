@@ -296,6 +296,13 @@ fn main() -> Result<()> {
             motion.set_open(expanded);
             let page = with_island(|i| i.page);
             motion.set_page(page);
+            // Keep the Agents page on a tool that exists.
+            let tools = agents.as_ref().map_or(0, |s| s.visible().len());
+            let agent = with_island(|i| {
+                i.agent = i.agent.min(tools.saturating_sub(1));
+                i.agent
+            });
+            motion.set_agent(agent);
             agents::set_watching(expanded && page == dashboard::Page::Agents);
             let (hover, pressed) = window::pointer_targets();
             motion.bubbles.aim(hover, pressed);

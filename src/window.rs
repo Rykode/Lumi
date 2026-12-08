@@ -461,6 +461,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             crate::clipboard::copy_back(hwnd, i);
                             CLIP_TICK.set(true);
                         }
+                        Some(Hit::AgentNext) => {
+                            let tools = crate::agents::snapshot().map_or(0, |s| s.visible().len());
+                            with_island(|i| i.agent = if tools > 0 { (i.agent + 1) % tools } else { 0 });
+                        }
                         Some(Hit::ClipClear) => {
                             crate::clipboard::clear();
                             CLIP_TICK.set(true);
@@ -496,6 +500,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             // A right click anywhere on the notch, over a widget or not, pins it open or lets it go.
+            // The wheel moves through the AI tools on the Agents page.
+            WM_MOUSEWHEEL => {
+                let notches = ((wparam.0 >> 16) as i16) as i32;
+                let tools = crate::agents::snapshot().map_or(0, |s| s.visible().len());
+                with_island(|i| {
+                    if i.page == dashboard::Page::Agents && i.expanded() && tools > 0 && notches != 0 {
+                        i.agent = if notches < 0 { (i.agent + 1).min(tools - 1) } else { i.agent.saturating_sub(1) };
+                    }
+                });
+                LRESULT(0)
+            }
             WM_RBUTTONUP => {
                 with_island(|i| i.pinned = !i.pinned);
                 LRESULT(0)

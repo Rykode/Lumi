@@ -992,7 +992,7 @@ mod preview {
     }
 
     /// The Agents page with sample usage.
-    pub fn render_agents(scale: f32, empty: bool) -> (u32, u32, Vec<u8>) {
+    pub fn render_agents(scale: f32, empty: bool, at: f32) -> (u32, u32, Vec<u8>) {
         use crate::agents::{Provider, Row, State, Snapshot, Totals, Usage};
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
         let totals = |tokens: u64, cost: f64| Totals { output: tokens, messages: 10, cost, ..Default::default() };
@@ -1015,6 +1015,8 @@ mod preview {
         for _ in 0..600 {
             motion.step(1.0 / 120.0);
         }
+        motion.agent.value = at;
+        motion.agent.target = at;
         let scene = Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: if empty { None } else { Some(&snap) }, time: 0.3 };
         shoot(scale, &scene)
     }
@@ -1263,8 +1265,10 @@ mod preview {
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
-        shots.push(("agents", render_agents(2.0, false)));
-        shots.push(("agents_loading", render_agents(2.0, true)));
+        shots.push(("agents", render_agents(2.0, false, 0.0)));
+        shots.push(("agents_second", render_agents(2.0, false, 1.0)));
+        shots.push(("agents_slide", render_agents(2.0, false, 0.4)));
+        shots.push(("agents_loading", render_agents(2.0, true, 0.0)));
         shots.push(("settings_agents", render_settings_tab(2.0, None, crate::settings::ui::Tab::Agents, 0)));
         {
             let look = crate::island::Appearance { notch: (250.0, 34.0), corner: 0.3, ..Default::default() };

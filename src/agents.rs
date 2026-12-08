@@ -486,6 +486,13 @@ pub struct Snapshot {
     pub at_ms: i64,
 }
 
+impl Snapshot {
+    /// The tools that have something to show: the ones installed or explained, not the missing.
+    pub fn visible(&self) -> Vec<&Row> {
+        self.rows.iter().filter(|r| r.state != State::Missing).collect()
+    }
+}
+
 /// "1.2M", "340K", "512".
 pub fn format_tokens(n: u64) -> String {
     match n {

@@ -141,6 +141,8 @@ pub enum Hit {
     /// Entry `i` of the clipboard history.
     ClipRow(usize),
     ClipClear,
+    /// The Agents page's widget: a click shows the next tool.
+    AgentNext,
 }
 
 /// A part of the open notch that answers the pointer with a bubbly swell and squash.
@@ -156,10 +158,11 @@ pub enum Target {
     Floating(Floating),
     ClipRow(usize),
     ClipClear,
+    AgentCard,
 }
 
 impl Target {
-    pub const COUNT: usize = 21 + CLIP_ROWS;
+    pub const COUNT: usize = 22 + CLIP_ROWS;
 
     pub fn index(self) -> usize {
         match self {
@@ -178,6 +181,7 @@ impl Target {
             Target::Floating(Floating::Page(Page::Clipboard)) => 17,
             Target::Floating(Floating::Settings) => 18,
             Target::ClipClear => 19,
+            Target::AgentCard => 21 + CLIP_ROWS,
             Target::ClipRow(i) => 20 + i.min(CLIP_ROWS - 1),
             Target::Floating(Floating::Page(Page::Agents)) => 20 + CLIP_ROWS,
         }
@@ -188,7 +192,7 @@ impl Target {
             .into_iter()
             .chain((0..MAX_SOURCES).map(Target::Source))
             .chain(Floating::ALL.into_iter().map(Target::Floating))
-            .chain([Target::ClipClear])
+            .chain([Target::ClipClear, Target::AgentCard])
             .chain((0..CLIP_ROWS).map(Target::ClipRow))
     }
 
@@ -202,6 +206,7 @@ impl Target {
             Target::Floating(Floating::Settings) => 0.12,
             Target::Floating(Floating::Page(_)) => 0.025,
             Target::ClipClear => 0.08,
+            Target::AgentCard => 0.01,
             Target::ClipRow(_) => 0.012,
         }
     }
@@ -216,6 +221,7 @@ impl Target {
             Target::Floating(Floating::Settings) => -0.18,
             Target::Floating(Floating::Page(_)) => -0.05,
             Target::ClipClear => -0.14,
+            Target::AgentCard => -0.015,
             Target::ClipRow(_) => -0.03,
         }
     }
@@ -232,6 +238,7 @@ impl Target {
             Hit::Floating(f) => Target::Floating(f),
             Hit::ClipRow(i) => Target::ClipRow(i),
             Hit::ClipClear => Target::ClipClear,
+            Hit::AgentNext => Target::AgentCard,
         }
     }
 }
@@ -361,7 +368,7 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         }
     }
     if shown.page == Page::Agents {
-        return None;
+        return CLIP_CARD.contains(dx, dy).then_some(Hit::AgentNext);
     }
     if shown.page == Page::Clipboard {
         if shown.clip_rows > 0 && CLIP_CLEAR.contains(dx, dy) {
