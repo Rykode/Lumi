@@ -61,7 +61,7 @@ impl Gfx {
             let (m, c) = (look.suffix, look.accent);
             (m.0 + (c.0 - m.0) * w, m.1 + (c.1 - m.1) * w, m.2 + (c.2 - m.2) * w)
         };
-        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::CALENDAR];
+        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::CALENDAR, icons_data::NOTE];
         for page in Page::ALL {
             let (label, glyph) = (page.label(), glyphs[page.index()]);
             let weight = (1.0 - (t - page.index() as f32).abs()).clamp(0.0, 1.0);

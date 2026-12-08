@@ -34,6 +34,13 @@ thread_local! {
     pub static LIVE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static AGENTS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static CALENDAR_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static NOTES_TICK: Cell<bool> = const { Cell::new(false) };
+    /// The caret blinks: the main loop draws again.
+    pub static TYPING_TICK: Cell<bool> = const { Cell::new(false) };
+    /// The text being typed into one of the island's fields, while one has the keyboard.
+    static TYPING: RefCell<Option<crate::settings::TextEdit>> = const { RefCell::new(None) };
+    /// The window that had the focus before, to give it back.
+    static RETURN_TO: Cell<HWND> = Cell::new(HWND::default());
     pub static FULLSCREEN_TICK: Cell<bool> = const { Cell::new(false) };
     pub static PEEK_TICK: Cell<bool> = const { Cell::new(false) };
     pub static VIS_TICK: Cell<bool> = const { Cell::new(false) };
@@ -64,6 +71,7 @@ const WAVE_TIMER: usize = 4;
 const LIVE_TIMER: usize = 5;
 const FULLSCREEN_TIMER: usize = 6;
 const PEEK_TIMER: usize = 7;
+const TYPING_TIMER: usize = 8;
 const PBT_APMRESUMESUSPEND: usize = 7;
 const PBT_APMRESUMEAUTOMATIC: usize = 18;
 
@@ -113,6 +121,61 @@ fn raw_key(lparam: LPARAM) {
         INSERT_EVENT.set(Some(overwrite));
         LIVE_TICK.set(true);
     }
+}
+
+/// The text being typed, for drawing.
+pub fn typing_snapshot() -> Option<crate::settings::TextEdit> {
+    TYPING.with(|t| t.borrow().clone())
+}
+
+fn typing() -> bool {
+    TYPING.with(|t| t.borrow().is_some())
+}
+
+/// Gives a field of the island the keyboard. The window never takes the focus by itself, so it
+/// is allowed to for as long as something is being typed.
+fn begin_typing(hwnd: HWND) {
+    if typing() {
+        return;
+    }
+    unsafe {
+        RETURN_TO.set(GetForegroundWindow());
+        TYPING.with(|t| *t.borrow_mut() = Some(crate::settings::TextEdit::new("")));
+        with_island(|i| i.typing = true);
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !(WS_EX_NOACTIVATE.0 as isize));
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        SetTimer(Some(hwnd), TYPING_TIMER, 265, None);
+    }
+}
+
+fn end_typing(hwnd: HWND) {
+    if !typing() {
+        return;
+    }
+    unsafe {
+        TYPING.with(|t| *t.borrow_mut() = None);
+        with_island(|i| i.typing = false);
+        let _ = KillTimer(Some(hwnd), TYPING_TIMER);
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+        let back = RETURN_TO.get();
+        if !back.0.is_null() && back != hwnd && IsWindow(Some(back)).as_bool() {
+            let _ = SetForegroundWindow(back);
+        }
+    }
+    TYPING_TICK.set(true);
+}
+
+/// Runs `change` on the text being typed.
+fn type_with(change: impl FnOnce(&mut crate::settings::TextEdit)) {
+    TYPING.with(|t| {
+        if let Some(edit) = t.borrow_mut().as_mut() {
+            change(edit);
+        }
+    });
+    TYPING_TICK.set(true);
 }
 
 /// Looks for a full-screen app once a second.
@@ -206,6 +269,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             floating: i.floating() > 0.6,
             page: i.page,
             clip_rows: crate::clipboard::count().min(dashboard::CLIP_ROWS),
+            note_rows: crate::notes::all().len().min(dashboard::NOTE_ROWS),
         };
         (shown, shift)
     });
@@ -462,6 +526,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             crate::clipboard::copy_back(hwnd, i);
                             CLIP_TICK.set(true);
                         }
+                        Some(Hit::NoteField) => begin_typing(hwnd),
+                        Some(Hit::NoteRow(i)) => {
+                            if let Some(note) = crate::notes::all().get(i) {
+                                crate::clipboard::put_text(hwnd, note);
+                            }
+                        }
+                        Some(Hit::NoteDelete(i)) => {
+                            crate::notes::remove(i);
+                            NOTES_TICK.set(true);
+                        }
                         Some(Hit::AgentNext) => {
                             let tools = crate::agents::snapshot().map_or(0, |s| s.visible().len());
                             with_island(|i| i.agent = if tools > 0 { (i.agent + 1) % tools } else { 0 });
@@ -514,6 +588,51 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             WM_RBUTTONUP => {
                 with_island(|i| i.pinned = !i.pinned);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TYPING_TIMER => {
+                TYPING_TICK.set(true);
+                LRESULT(0)
+            }
+            WM_KILLFOCUS => {
+                end_typing(hwnd);
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_KEYDOWN if typing() => {
+                use crate::settings::TextEdit;
+                match VIRTUAL_KEY(wparam.0 as u16) {
+                    VK_ESCAPE => end_typing(hwnd),
+                    VK_RETURN => {
+                        let text = typing_snapshot().map(|e| e.text()).unwrap_or_default();
+                        if crate::notes::add(&text) {
+                            type_with(|e| *e = TextEdit::new(""));
+                            NOTES_TICK.set(true);
+                        }
+                    }
+                    VK_BACK => type_with(TextEdit::backspace),
+                    VK_DELETE => type_with(TextEdit::delete),
+                    VK_LEFT => type_with(TextEdit::left),
+                    VK_RIGHT => type_with(TextEdit::right),
+                    VK_HOME => type_with(TextEdit::home),
+                    VK_END => type_with(TextEdit::end),
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            WM_CHAR if typing() => {
+                match wparam.0 as u32 {
+                    0x01 => type_with(crate::settings::TextEdit::select_all),
+                    0x16 => {
+                        if let Some(text) = crate::clipboard::text(hwnd) {
+                            type_with(|e| e.paste(&text));
+                        }
+                    }
+                    unit => {
+                        if let Some(c) = char::from_u32(unit).filter(|c| !c.is_control() && !(0xD800..0xE000).contains(&(*c as u32))) {
+                            type_with(|e| e.insert(c));
+                        }
+                    }
+                }
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == FULLSCREEN_TIMER => {

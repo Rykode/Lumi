@@ -1,6 +1,7 @@
 use super::*;
 mod agents_ui;
 mod calendar_ui;
+mod notes_ui;
 mod clipboard;
 mod docks;
 pub mod settings_ui;
@@ -85,6 +86,8 @@ impl Gfx {
         self.clipboard_page(scene, incoming, if near(1.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
         let agents = Origin { mid: mid + (2.0 - page) * layout::SLIDE, ..home };
         self.agents_page(scene, agents, if near(2.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
+        let notes = Origin { mid: mid + (4.0 - page) * layout::SLIDE, ..home };
+        self.notes_page(scene, notes, if near(4.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
         let calendar = Origin { mid: mid + (3.0 - page) * layout::SLIDE, ..home };
         self.calendar_page(scene, calendar, if near(3.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
         if sliding {

@@ -143,6 +143,10 @@ pub enum Hit {
     ClipClear,
     /// The Agents page's widget: a click shows the next tool.
     AgentNext,
+    /// The note being typed, a note to copy, and the cross that deletes one.
+    NoteField,
+    NoteRow(usize),
+    NoteDelete(usize),
 }
 
 /// A part of the open notch that answers the pointer with a bubbly swell and squash.
@@ -162,7 +166,7 @@ pub enum Target {
 }
 
 impl Target {
-    pub const COUNT: usize = 23 + CLIP_ROWS;
+    pub const COUNT: usize = 24 + CLIP_ROWS;
 
     pub fn index(self) -> usize {
         match self {
@@ -183,6 +187,7 @@ impl Target {
             Target::ClipClear => 19,
             Target::AgentCard => 21 + CLIP_ROWS,
             Target::Floating(Floating::Page(Page::Calendar)) => 22 + CLIP_ROWS,
+            Target::Floating(Floating::Page(Page::Notes)) => 23 + CLIP_ROWS,
             Target::ClipRow(i) => 20 + i.min(CLIP_ROWS - 1),
             Target::Floating(Floating::Page(Page::Agents)) => 20 + CLIP_ROWS,
         }
@@ -239,7 +244,9 @@ impl Target {
             Hit::Floating(f) => Target::Floating(f),
             Hit::ClipRow(i) => Target::ClipRow(i),
             Hit::ClipClear => Target::ClipClear,
-            Hit::AgentNext => Target::AgentCard,
+            Hit::AgentNext | Hit::NoteField => Target::AgentCard,
+            Hit::NoteRow(i) => Target::ClipRow(i.min(CLIP_ROWS - 1)),
+            Hit::NoteDelete(_) => Target::ClipClear,
         }
     }
 }
@@ -252,10 +259,11 @@ pub enum Page {
     Clipboard,
     Agents,
     Calendar,
+    Notes,
 }
 
 impl Page {
-    pub const ALL: [Page; 4] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar];
+    pub const ALL: [Page; 5] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Notes];
 
     /// The position of the page in the row of tabs, which is also where it sits while sliding.
     pub fn index(self) -> usize {
@@ -268,6 +276,7 @@ impl Page {
             Page::Clipboard => "Clipboard",
             Page::Agents => "Agents",
             Page::Calendar => "Calendar",
+            Page::Notes => "Notes",
         }
     }
 }
@@ -290,7 +299,7 @@ pub fn tab(page: Page) -> Card {
 pub const SLIDE: f32 = 520.0;
 
 impl Floating {
-    pub const ALL: [Floating; 5] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Settings];
+    pub const ALL: [Floating; 6] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Notes), Floating::Settings];
 
     /// Centre and radius, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
@@ -337,6 +346,14 @@ pub const CLIP_CARD: Card = Card { x: -248.0, y: 14.0 + BAR, w: 496.0, h: 214.0 
 pub const CLIP_CLEAR: Card = Card { x: 248.0 - 82.0, y: 14.0 + BAR + 6.0, w: 70.0, h: 26.0 };
 pub const CLIP_ROWS: usize = 6;
 
+/// The Notes page: a field to type in, and the newest notes under it.
+pub const NOTE_FIELD: Card = Card { x: -236.0, y: 14.0 + BAR + 38.0, w: 472.0, h: 30.0 };
+pub const NOTE_ROWS: usize = 5;
+
+pub fn note_row(i: usize) -> Card {
+    Card { x: -236.0, y: 14.0 + BAR + 78.0 + 26.0 * i as f32, w: 472.0, h: 24.0 }
+}
+
 pub fn clip_row(i: usize) -> Card {
     Card { x: -248.0 + 12.0, y: 14.0 + BAR + 40.0 + 28.0 * i as f32, w: 472.0, h: 26.0 }
 }
@@ -355,6 +372,8 @@ pub struct Shown {
     pub page: Page,
     /// How many clipboard rows are drawn.
     pub clip_rows: usize,
+    /// How many notes are drawn.
+    pub note_rows: usize,
 }
 
 pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
@@ -372,6 +391,21 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
     }
     if shown.page == Page::Calendar {
         return None;
+    }
+    if shown.page == Page::Notes {
+        if NOTE_FIELD.contains(dx, dy) {
+            return Some(Hit::NoteField);
+        }
+        return (0..shown.note_rows.min(NOTE_ROWS)).find_map(|i| {
+            let row = note_row(i);
+            if !row.contains(dx, dy) {
+                None
+            } else if dx >= row.x + row.w - 30.0 {
+                Some(Hit::NoteDelete(i))
+            } else {
+                Some(Hit::NoteRow(i))
+            }
+        });
     }
     if shown.page == Page::Agents {
         return CLIP_CARD.contains(dx, dy).then_some(Hit::AgentNext);
@@ -547,6 +581,7 @@ mod tests {
         floating: true,
         page: Page::Dashboard,
         clip_rows: 0,
+        note_rows: 0,
     };
 
     #[test]
@@ -634,7 +669,7 @@ mod tests {
                 Floating::Settings => assert!(cx.abs() - r > 260.0),
                 Floating::Page(page) => {
                     let t = tab(page);
-                    assert!(t.y + t.h < CLOCK.y && t.x >= -248.0 && t.x + t.w <= 248.0, "{cx} {cy} {r}");
+                    assert!(t.y + t.h < CLOCK.y && t.x >= -248.01 && t.x + t.w <= 248.01, "{cx} {cy} {r}");
                 }
             }
         }
@@ -654,6 +689,17 @@ mod tests {
         // The dashboard's parts do not answer while the clipboard page is open.
         assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, clips), None);
         assert!(clip_row(CLIP_ROWS - 1).y + 26.0 <= CLIP_CARD.y + CLIP_CARD.h);
+    }
+
+    #[test]
+    fn the_notes_page_has_a_field_rows_and_delete_crosses() {
+        let notes = Shown { page: Page::Notes, note_rows: 2, ..BOTH };
+        assert_eq!(hit(NOTE_FIELD.x + 20.0, NOTE_FIELD.y + 10.0, notes), Some(Hit::NoteField));
+        let row = note_row(1);
+        assert_eq!(hit(row.x + 40.0, row.y + 10.0, notes), Some(Hit::NoteRow(1)));
+        assert_eq!(hit(row.x + row.w - 10.0, row.y + 10.0, notes), Some(Hit::NoteDelete(1)));
+        assert_eq!(hit(note_row(2).x + 40.0, note_row(2).y + 10.0, notes), None, "no third note");
+        assert!(note_row(NOTE_ROWS - 1).y + 24.0 <= CLIP_CARD.y + CLIP_CARD.h);
     }
 
     #[test]

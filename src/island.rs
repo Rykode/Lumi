@@ -87,6 +87,8 @@ pub struct Island {
     pub player: bool,
     /// Which AI tool the Agents page shows.
     pub agent: usize,
+    /// A text field of the island has the keyboard, so the island stays open.
+    pub typing: bool,
 }
 
 impl Island {
@@ -114,6 +116,7 @@ impl Island {
             sensors: 0,
             player: true,
             agent: 0,
+            typing: false,
         }
     }
 
@@ -174,7 +177,7 @@ impl Island {
     }
 
     pub fn expanded(&self) -> bool {
-        self.hovered || self.pinned
+        self.hovered || self.pinned || self.typing
     }
 
     /// How far the floating buttons have appeared: 0 until the body is nearly open, then 1.

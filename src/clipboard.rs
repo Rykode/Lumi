@@ -243,11 +243,8 @@ pub fn on_update(hwnd: HWND) {
     }
 }
 
-/// Puts entry `i` back on the clipboard and moves it to the top of the list.
-pub fn copy_back(hwnd: HWND, i: usize) -> bool {
-    let Some(text) = with_history(|h| h.get(i).map(|c| c.text.clone())) else {
-        return false;
-    };
+/// Puts `text` on the clipboard. Lumi's own write is not announced and not added twice.
+pub fn put_text(hwnd: HWND, text: &str) -> bool {
     let mut units: Vec<u16> = text.encode_utf16().collect();
     units.push(0);
     // Everything that can fail is done before the clipboard is emptied, so a failure keeps what was on it.
@@ -265,7 +262,9 @@ pub fn copy_back(hwnd: HWND, i: usize) -> bool {
         global
     };
     if !open(hwnd) {
-        unsafe { let _ = GlobalFree(Some(global)); }
+        unsafe {
+            let _ = GlobalFree(Some(global));
+        }
         return false;
     }
     let done = unsafe {
@@ -279,9 +278,20 @@ pub fn copy_back(hwnd: HWND, i: usize) -> bool {
         ok
     };
     if done {
-        LAST.with(|last| last.borrow_mut().clone_from(&text));
-        with_history(|h| h.promote(i, Instant::now()));
+        LAST.with(|last| last.borrow_mut().clone_from(&text.to_string()));
         COPIED.set(Some(Instant::now()));
+    }
+    done
+}
+
+/// Puts entry `i` back on the clipboard and moves it to the top of the list.
+pub fn copy_back(hwnd: HWND, i: usize) -> bool {
+    let Some(text) = with_history(|h| h.get(i).map(|c| c.text.clone())) else {
+        return false;
+    };
+    let done = put_text(hwnd, &text);
+    if done {
+        with_history(|h| h.promote(i, Instant::now()));
     }
     done
 }

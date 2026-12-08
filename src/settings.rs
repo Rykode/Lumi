@@ -3,7 +3,6 @@
 mod edit;
 mod startup;
 pub mod ui;
-#[cfg(test)]
 pub use edit::TextEdit;
 mod window;
 
