@@ -21,9 +21,8 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 - Buttons, cards and the player answer the pointer with a springy swell on hover and squash on press
 - Hover: expand into the dashboard (clock and week, weather, CPU and memory, music)
 - Music: previous, play/pause, next, click or drag the wave to seek; click the player row for the music app's own volume, with an arrow that opens a volume slider for every app making sound
-- Left click: pin open or closed
+- Right click, anywhere on the notch: pin it open, or let it go
 - Click the clock, weather or system card: a dock opens under the music player (a month calendar, the next hours, network and drives). Click again to close it. On the weather card, click the city name to change the city
-- Right click: quit
 
 ## Source
 

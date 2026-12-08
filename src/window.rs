@@ -317,7 +317,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             }
                         }
                         Some(Hit::Card(dock)) => toggle_dock(dock),
-                        _ => with_island(|i| i.pinned = !i.pinned),
+                        _ => {}
                     },
                 }
                 LRESULT(0)
@@ -347,9 +347,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 LRESULT(0)
             }
-            // No tray icon yet, so right click is the way out.
+            // A right click anywhere on the notch, over a widget or not, pins it open or lets it go.
             WM_RBUTTONUP => {
-                PostQuitMessage(0);
+                with_island(|i| i.pinned = !i.pinned);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == WAVE_TIMER => {
