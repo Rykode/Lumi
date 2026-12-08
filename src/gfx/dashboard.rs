@@ -1,8 +1,12 @@
 use super::*;
+mod docks;
+
 use crate::dashboard::{self as layout, Card};
 
 const CARD: (f32, f32, f32) = (0.075, 0.085, 0.105);
 const TRACK: (f32, f32, f32) = (0.16, 0.18, 0.23);
+/// The card whose dock is open.
+const CARD_ACTIVE: (f32, f32, f32) = (0.105, 0.13, 0.18);
 
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
@@ -40,7 +44,8 @@ impl Gfx {
         self.weather_card(scene, o, visible(&layout::WEATHER), pop(motion.open_date.value));
         self.system_card(scene, o, visible(&layout::SYSTEM), pop(motion.open_date.value));
         self.media_panel(scene, o, visible(&layout::MEDIA), pop(motion.open_date.value));
-        self.options_dock(scene, o, visible(&layout::OPTIONS), pop(motion.open_date.value));
+        let dock = scene.island.dock.unwrap_or(scene.island.last_dock);
+        self.dock_panel(scene, o, visible(&dock.card()), pop(motion.open_date.value));
     }
 
     fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
@@ -53,11 +58,15 @@ impl Gfx {
 
     /// Sets the card's pop transform, draws its background and returns the transform.
     fn begin_card(&self, c: &Card, o: Origin, alpha: f32, pose: Pose) -> Matrix3x2 {
+        self.begin_card_with(c, o, alpha, pose, CARD)
+    }
+
+    fn begin_card_with(&self, c: &Card, o: Origin, alpha: f32, pose: Pose, fill: (f32, f32, f32)) -> Matrix3x2 {
         let (x, y) = o.at(c.x, c.y);
         let size = (c.w * o.scale, c.h * o.scale);
         let m = pose_matrix((x + size.0 / 2.0, y + size.1 / 2.0), pose);
         self.set_matrix(m);
-        self.fill_round((x, y), size, 14.0 * o.scale, CARD, alpha);
+        self.fill_round((x, y), size, 14.0 * o.scale, fill, alpha);
         m
     }
 
@@ -155,7 +164,7 @@ impl Gfx {
         self.progress_wave(scene, o, a);
 
         // A small chevron says the row opens something; it flips while the dock is open.
-        let tip = if scene.island.options { -2.0 } else { 2.0 };
+        let tip = if scene.island.dock == Some(layout::Dock::Music) { -2.0 } else { 2.0 };
         let chevron = [o.at(c.x + 480.0, c.y + 12.0 - tip), o.at(c.x + 484.0, c.y + 12.0 + tip), o.at(c.x + 488.0, c.y + 12.0 - tip)];
         self.stroke_path(&chevron, 1.6 * s, muted, a * 0.8);
 
@@ -209,54 +218,13 @@ impl Gfx {
             .collect()
     }
 
-    fn options_dock(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
-        if a <= 0.0 {
-            return;
-        }
-        let c = layout::OPTIONS;
-        self.begin_card(&c, o, a, pose);
-        let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
-        let (white, accent) = (look.hour, look.accent);
-        let s = o.scale;
-        let v = layout::VOLUME;
-        let level = media.volume.clamp(0.0, 1.0);
-        let quiet = if media.muted { 0.4 } else { 1.0 };
-
-        // A speaker that shows how loud it is (nothing to click: the slider does the work).
-        let (cx, cy) = (c.x + 30.0, v.y);
-        let rgb = (0.85, 0.89, 0.97);
-        let line = 1.8 * s;
-        let pt = |dx: f32, dy: f32| o.at(cx + dx, cy + dy);
-        self.fill_poly(&[pt(-8.0, -3.0), pt(-4.0, -3.0), pt(1.0, -7.0), pt(1.0, 7.0), pt(-4.0, 3.0), pt(-8.0, 3.0)], rgb, a * quiet);
-        if media.muted || level == 0.0 {
-            self.stroke_path(&[pt(4.0, -3.0), pt(9.0, 3.0)], line, rgb, a);
-            self.stroke_path(&[pt(9.0, -3.0), pt(4.0, 3.0)], line, rgb, a);
-        } else {
-            self.stroke_path(&self.arc_points(o, (cx + 1.0, cy), 4.5, -50.0, 50.0), line, rgb, a);
-            if level > 0.5 {
-                self.stroke_path(&self.arc_points(o, (cx + 1.0, cy), 8.0, -50.0, 50.0), line, rgb, a);
-            }
-        }
-
-        let at = v.x0 + (v.x1 - v.x0) * level;
-        let width = 3.4 * s;
-        self.stroke_path(&[o.at(v.x0, v.y), o.at(v.x1, v.y)], width, TRACK, a);
-        if level > 0.0 {
-            self.stroke_path(&[o.at(v.x0, v.y), o.at(at, v.y)], width, accent, a * quiet);
-        }
-        self.fill_round(o.at(at - 2.0, v.y - 8.0), (4.0 * s, 16.0 * s), 2.0 * s, accent, a * quiet);
-
-        let percent = if media.muted { "Muted".to_string() } else { format!("{}%", (level * 100.0).round() as u32) };
-        self.text_at(&utf16(&percent), &fonts.side_num, white, a, o.at(c.x + c.w - 24.0, v.y + 4.4), Align::Right);
-        self.clear_pose();
-    }
-
     fn clock_card(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
         if a <= 0.0 {
             return;
         }
         let c = layout::CLOCK;
-        let m = self.begin_card(&c, o, a, pose);
+        let lit = scene.island.dock == Some(layout::Dock::Clock);
+        let m = self.begin_card_with(&c, o, a, pose, if lit { CARD_ACTIVE } else { CARD });
         let (clock, look, fonts) = (scene.clock, &self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let left = c.x + 14.0;
@@ -296,7 +264,8 @@ impl Gfx {
             return;
         }
         let c = layout::WEATHER;
-        self.begin_card(&c, o, a, pose);
+        let lit = scene.island.dock == Some(layout::Dock::Weather);
+        self.begin_card_with(&c, o, a, pose, if lit { CARD_ACTIVE } else { CARD });
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let left = c.x + 14.0;
@@ -332,7 +301,8 @@ impl Gfx {
             return;
         }
         let c = layout::SYSTEM;
-        self.begin_card(&c, o, a, pose);
+        let lit = scene.island.dock == Some(layout::Dock::System);
+        self.begin_card_with(&c, o, a, pose, if lit { CARD_ACTIVE } else { CARD });
         let (look, fonts, stats) = (&self.look, &self.fonts, scene.stats);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let (left, right, inner) = (c.x + 14.0, c.x + c.w - 14.0, c.w - 28.0);

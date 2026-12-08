@@ -12,8 +12,42 @@ pub const WEATHER: Card = Card { x: -42.0, y: 14.0, w: 150.0, h: 142.0 };
 pub const SYSTEM: Card = Card { x: 116.0, y: 14.0, w: 130.0, h: 142.0 };
 /// The music player, a full-width row under the other cards.
 pub const MEDIA: Card = Card { x: -246.0, y: 164.0, w: 492.0, h: 66.0 };
-/// The volume dock, shown under the player when it is clicked.
-pub const OPTIONS: Card = Card { x: -246.0, y: 238.0, w: 492.0, h: 44.0 };
+/// Where a dock starts: under the player row.
+pub const DOCK_Y: f32 = 238.0;
+
+/// More detail for one part of the dashboard, shown under the player when its card is clicked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dock {
+    Clock,
+    Weather,
+    System,
+    /// The volume slider, opened from the player row.
+    Music,
+}
+
+impl Dock {
+    pub fn height(self) -> f32 {
+        match self {
+            Dock::Clock => 62.0,
+            Dock::Weather | Dock::System => 84.0,
+            Dock::Music => 44.0,
+        }
+    }
+
+    pub fn card(self) -> Card {
+        Card { x: -246.0, y: DOCK_Y, w: 492.0, h: self.height() }
+    }
+
+    /// The card that opens this dock, if any.
+    pub fn source(self) -> Option<Card> {
+        match self {
+            Dock::Clock => Some(CLOCK),
+            Dock::Weather => Some(WEATHER),
+            Dock::System => Some(SYSTEM),
+            Dock::Music => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Button {
@@ -58,7 +92,10 @@ impl Slider {
 /// The music progress line in the player.
 pub const SEEK: Slider = Slider { x0: MEDIA.x + 72.0, x1: MEDIA.x + 292.0, y: MEDIA.y + 52.0 };
 /// The system volume line in the dock.
-pub const VOLUME: Slider = Slider { x0: OPTIONS.x + 58.0, x1: OPTIONS.x + 410.0, y: OPTIONS.y + 22.0 };
+pub const VOLUME: Slider = Slider { x0: -246.0 + 58.0, x1: -246.0 + 410.0, y: DOCK_Y + 22.0 };
+
+/// The city name on the weather card: clicking it changes the city.
+pub const CITY_LINE: Card = Card { x: WEATHER.x + 8.0, y: WEATHER.y + 96.0, w: 134.0, h: 24.0 };
 
 /// What a pointer is over.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,15 +103,19 @@ pub enum Hit {
     Button(Button),
     Seek,
     Volume,
-    /// The rest of the player row, which opens and closes the dock.
+    /// The rest of the player row, which opens and closes the volume dock.
     Player,
+    /// One of the three top cards, which open and close their dock.
+    Card(Dock),
 }
 
 /// Which parts of the open notch are drawn, and so can be hit.
 #[derive(Clone, Copy)]
 pub struct Shown {
     pub player: bool,
-    pub dock: bool,
+    pub cards: bool,
+    /// The dock that is open and drawn, if any.
+    pub dock: Option<Dock>,
 }
 
 pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
@@ -84,13 +125,22 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             return Some(Hit::Button(button));
         }
     }
-    if shown.dock && VOLUME.hit(dx, dy) {
+    if shown.dock == Some(Dock::Music) && VOLUME.hit(dx, dy) {
         return Some(Hit::Volume);
     }
     if shown.player && SEEK.hit(dx, dy) {
         return Some(Hit::Seek);
     }
-    (shown.player && MEDIA.contains(dx, dy)).then_some(Hit::Player)
+    if shown.player && MEDIA.contains(dx, dy) {
+        return Some(Hit::Player);
+    }
+    if shown.cards {
+        return [Dock::Clock, Dock::Weather, Dock::System]
+            .into_iter()
+            .find(|d| d.source().is_some_and(|c| c.contains(dx, dy)))
+            .map(Hit::Card);
+    }
+    None
 }
 
 impl Card {
@@ -115,6 +165,32 @@ pub fn wave(x0: f32, x1: f32, cy: f32, amplitude: f32, wavelength: f32, phase: f
             (x, cy + amplitude * ease * (std::f32::consts::TAU * (x - x0) / wavelength - phase).sin())
         })
         .collect()
+}
+
+/// "850 B/s", "12 KB/s", "1.2 MB/s".
+pub fn speed_text(bytes_per_sec: u64) -> String {
+    let b = bytes_per_sec as f64;
+    if b < 1_000.0 {
+        format!("{} B/s", bytes_per_sec)
+    } else if b < 1_000_000.0 {
+        format!("{:.0} KB/s", b / 1_000.0)
+    } else if b < 1_000_000_000.0 {
+        format!("{:.1} MB/s", b / 1_000_000.0)
+    } else {
+        format!("{:.2} GB/s", b / 1_000_000_000.0)
+    }
+}
+
+/// "512 GB", "1.8 TB".
+pub fn size_text(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b < 1_000_000_000_000.0 { format!("{:.0} GB", b / 1_000_000_000.0) } else { format!("{:.1} TB", b / 1_000_000_000_000.0) }
+}
+
+/// "1 Gbps", "100 Mbps".
+pub fn link_text(bits_per_sec: u64) -> String {
+    let b = bits_per_sec as f64;
+    if b >= 1_000_000_000.0 { format!("{:.0} Gbps", b / 1_000_000_000.0) } else { format!("{:.0} Mbps", b / 1_000_000.0) }
 }
 
 pub fn greeting(hour: u16) -> &'static str {
@@ -163,6 +239,17 @@ mod tests {
     }
 
     #[test]
+    fn speeds_and_sizes_read_like_a_task_manager() {
+        assert_eq!(speed_text(850), "850 B/s");
+        assert_eq!(speed_text(12_400), "12 KB/s");
+        assert_eq!(speed_text(1_250_000), "1.2 MB/s");
+        assert_eq!(size_text(512_110_000_000), "512 GB");
+        assert_eq!(size_text(1_800_000_000_000), "1.8 TB");
+        assert_eq!(link_text(1_000_000_000), "1 Gbps");
+        assert_eq!(link_text(100_000_000), "100 Mbps");
+    }
+
+    #[test]
     fn uptime_picks_two_units() {
         assert_eq!(uptime(59), "0m");
         assert_eq!(uptime(12 * 60), "12m");
@@ -177,9 +264,11 @@ mod tests {
             assert!(c.x >= -260.0 + 14.0 - 0.01 && c.x + c.w <= 260.0 - 14.0 + 0.01);
             assert!(c.y >= 12.0 && c.y + c.h <= 242.0 - 12.0);
         }
-        let dock_bottom = OPTIONS.y + OPTIONS.h;
-        assert!(dock_bottom <= 294.0 - 12.0);
-        assert!((OPTIONS.y - (MEDIA.y + MEDIA.h) - 8.0).abs() < 0.01);
+        assert!((DOCK_Y - (MEDIA.y + MEDIA.h) - 8.0).abs() < 0.01);
+        for dock in [Dock::Clock, Dock::Weather, Dock::System, Dock::Music] {
+            let card = dock.card();
+            assert!(card.x >= -260.0 + 14.0 - 0.01 && card.x + card.w <= 260.0 - 14.0 + 0.01);
+        }
         for pair in cards.windows(2) {
             let gap = pair[1].x - (pair[0].x + pair[0].w);
             assert!((gap - 8.0).abs() < 0.01, "gap {gap}");
@@ -189,7 +278,7 @@ mod tests {
         assert!(!WEATHER.contains(-100.0, 60.0));
     }
 
-    const BOTH: Shown = Shown { player: true, dock: true };
+    const BOTH: Shown = Shown { player: true, cards: true, dock: Some(Dock::Music) };
 
     #[test]
     fn buttons_sit_inside_the_player_and_do_not_overlap() {
@@ -212,9 +301,21 @@ mod tests {
         assert_eq!(hit(mid(VOLUME), VOLUME.y, BOTH), Some(Hit::Volume));
         assert_eq!(hit(MEDIA.x + 40.0, MEDIA.y + 33.0, BOTH), Some(Hit::Player));
         // Parts that are not drawn cannot be hit.
-        assert_eq!(hit(mid(VOLUME), VOLUME.y, Shown { player: true, dock: false }), None);
-        assert_eq!(hit(mid(SEEK), SEEK.y, Shown { player: false, dock: false }), None);
+        let no_dock = Shown { dock: None, ..BOTH };
+        assert_eq!(hit(mid(VOLUME), VOLUME.y, no_dock), None);
+        // The volume slider belongs to the music dock only.
+        assert_eq!(hit(mid(VOLUME), VOLUME.y, Shown { dock: Some(Dock::Clock), ..BOTH }), None);
+        assert_eq!(hit(mid(SEEK), SEEK.y, Shown { player: false, ..BOTH }), None);
         assert_eq!(hit(0.0, 0.0, BOTH), None);
+    }
+
+    #[test]
+    fn the_top_cards_open_their_docks() {
+        assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, BOTH), Some(Hit::Card(Dock::Clock)));
+        assert_eq!(hit(WEATHER.x + 20.0, WEATHER.y + 20.0, BOTH), Some(Hit::Card(Dock::Weather)));
+        assert_eq!(hit(SYSTEM.x + 20.0, SYSTEM.y + 20.0, BOTH), Some(Hit::Card(Dock::System)));
+        assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, Shown { cards: false, ..BOTH }), None);
+        assert!(WEATHER.contains(CITY_LINE.x, CITY_LINE.y) && WEATHER.contains(CITY_LINE.x + CITY_LINE.w, CITY_LINE.y + CITY_LINE.h));
     }
 
     #[test]

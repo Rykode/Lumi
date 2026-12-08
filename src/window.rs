@@ -12,9 +12,9 @@ use windows::{
 
 use crate::clock::ms_until_next_minute;
 use crate::island::{CANVAS_H, CANVAS_W, Island, Style};
-use crate::dashboard::{self, Button, Hit, Shown};
+use crate::dashboard::{self, Button, Dock, Hit, Shown};
 use crate::media::{self, Command, WM_MEDIA};
-use crate::weather::WM_WEATHER;
+use crate::weather::{self, Report, WM_WEATHER};
 
 // Not exported by the windows crate's feature set; value from winuser.h.
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -61,34 +61,36 @@ pub fn set_scale(scale: f32) {
     SCALE.set(scale);
 }
 
-/// A window pixel as DIPs from the notch's centre (x) and from its top (y).
+/// A window pixel's x as DIPs from the notch's centre.
 fn point(x: i32) -> f32 {
     x as f32 / SCALE.get() - CANVAS_W / 2.0
 }
 
 /// What the pointer is over. Parts only count once the body has grown past them, which is when
-/// they are drawn; buttons the playing app does not accept do not count.
+/// they are drawn. A control the playing app does not accept counts as the row it sits in.
 fn live_hit(x: i32, y: i32) -> Option<Hit> {
     let (dx, dy) = (point(x), y as f32 / SCALE.get());
     let shown = with_island(|i| {
         let height = i.rect().3 - i.rect().1;
+        let past = |c: &dashboard::Card| height >= c.y + c.h + 8.0;
         Shown {
-            player: height >= dashboard::MEDIA.y + dashboard::MEDIA.h + 8.0,
-            dock: i.options && height >= dashboard::OPTIONS.y + dashboard::OPTIONS.h + 8.0,
+            player: past(&dashboard::MEDIA),
+            cards: past(&dashboard::CLOCK),
+            dock: i.dock.filter(|d| past(&d.card())),
         }
     });
     let hit = dashboard::hit(dx, dy, shown)?;
     let live = match hit {
         Hit::Button(button) => media::enabled(command_for(button)),
         Hit::Seek => media::enabled(Command::SeekMs(0)),
-        Hit::Volume | Hit::Player => true,
+        _ => true,
     };
-    live.then_some(hit)
+    Some(if live { hit } else { Hit::Player })
 }
 
-fn over_weather(x: i32, y: i32) -> bool {
-    let grown = with_island(|i| i.rect().3 - i.rect().1 >= dashboard::WEATHER.y + dashboard::WEATHER.h + 8.0);
-    grown && dashboard::WEATHER.contains(point(x), y as f32 / SCALE.get())
+/// Opens `dock`, or closes it if it is already the open one.
+fn toggle_dock(dock: Dock) {
+    with_island(|i| i.dock = if i.dock == Some(dock) { None } else { Some(dock) });
 }
 
 fn command_for(button: Button) -> Command {
@@ -102,7 +104,9 @@ fn command_for(button: Button) -> Command {
 /// Sends the volume for a pointer at window pixel `x`, if it moved enough to matter.
 fn set_volume_from(x: i32) {
     let level = dashboard::VOLUME.value_at(point(x));
-    if (level - LAST_VOLUME.get()).abs() >= 0.01 || level == 0.0 || level == 1.0 {
+    let last = LAST_VOLUME.get();
+    // The ends always count, but only once, so dragging past one does not flood the worker.
+    if (level - last).abs() >= 0.01 || ((level == 0.0 || level == 1.0) && level != last) {
         LAST_VOLUME.set(level);
         media::send(Command::Volume(level));
     }
@@ -220,7 +224,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     track_leave(hwnd);
                 }
                 with_island(|i| i.hovered = true);
-                if DRAG.get() == Some(Hit::Volume) {
+                // Only while the button is still down, so a lost release cannot keep changing the volume.
+                if DRAG.get() == Some(Hit::Volume) && wparam.0 & 1 != 0 /* MK_LBUTTON */ {
                     set_volume_from(lparam.0 as i16 as i32);
                 }
                 LRESULT(0)
@@ -239,6 +244,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     DRAG.set(Some(hit));
                     SetCapture(hwnd);
                     if hit == Hit::Volume {
+                        // Forget the last level, so a click at the same spot still counts.
+                        LAST_VOLUME.set(-1.0);
                         set_volume_from(x);
                     }
                 }
@@ -251,8 +258,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         let _ = ReleaseCapture();
                         match drag {
                             Hit::Seek => {
-                                let length = media::current().duration_ms as f32;
-                                media::send(Command::SeekMs((dashboard::SEEK.value_at(point(x)) * length) as u64));
+                                let length = media::current().duration_ms;
+                                if length > 0 {
+                                    media::send(Command::SeekMs((dashboard::SEEK.value_at(point(x)) * length as f32) as u64));
+                                }
                             }
                             _ => set_volume_from(x),
                         }
@@ -261,8 +270,22 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     }
                     None => match live_hit(x, y) {
                         Some(Hit::Button(button)) => media::send(command_for(button)),
-                        Some(Hit::Player) => with_island(|i| i.options = !i.options),
-                        _ if over_weather(x, y) => crate::city_dialog::open(),
+                        Some(Hit::Player) => {
+                            toggle_dock(Dock::Music);
+                            // The volume may have changed since the last read.
+                            media::poll();
+                        }
+                        Some(Hit::Card(Dock::Weather)) => {
+                            // Without a forecast there is nothing to show, so the card asks for a city.
+                            let ready = matches!(weather::current(), Report::Ready(_));
+                            let on_city = dashboard::CITY_LINE.contains(point(x), y as f32 / SCALE.get());
+                            if ready && !on_city {
+                                toggle_dock(Dock::Weather);
+                            } else {
+                                crate::city_dialog::open();
+                            }
+                        }
+                        Some(Hit::Card(dock)) => toggle_dock(dock),
                         _ => with_island(|i| i.pinned = !i.pinned),
                     },
                 }
@@ -272,13 +295,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let mut p = POINT::default();
                 if GetCursorPos(&mut p).is_ok()
                     && ScreenToClient(hwnd, &mut p).as_bool()
-                    && (over_weather(p.x, p.y) || live_hit(p.x, p.y).is_some())
+                    && live_hit(p.x, p.y).is_some()
                     && let Ok(hand) = LoadCursorW(None, IDC_HAND)
                 {
                     SetCursor(Some(hand));
                     return LRESULT(1);
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            // Capture can be taken away (another app, the lock screen); end the drag with it.
+            WM_CAPTURECHANGED | WM_CANCELMODE => {
+                DRAG.set(None);
+                LRESULT(0)
             }
             // No tray icon yet, so right click is the way out.
             WM_RBUTTONUP => {

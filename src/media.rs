@@ -96,7 +96,7 @@ pub fn current() -> Media {
     LATEST.lock().ok().and_then(|m| m.clone()).unwrap_or_default()
 }
 
-/// Which buttons the playing app accepts: previous, play/pause, next.
+/// Which controls the playing app accepts: previous, play/pause, next, seek.
 static ENABLED: AtomicU16 = AtomicU16::new(0);
 
 fn publish_controls(media: &Media) {

@@ -18,6 +18,11 @@ pub struct Clock {
     pub week: u32,
     /// Monday is 0.
     pub weekday: usize,
+    pub year: i32,
+    pub month: u32,
+    pub day_of_month: u32,
+    /// "December 2026", in the user's language.
+    pub month_label: Vec<u16>,
     /// First letter of each weekday name, Monday first.
     pub initials: Vec<String>,
 }
@@ -54,6 +59,10 @@ impl Clock {
                 hour: st.wHour,
                 week: iso_week(i32::from(st.wYear), u32::from(st.wMonth), u32::from(st.wDay)),
                 weekday: (usize::from(st.wDayOfWeek) + 6) % 7,
+                year: i32::from(st.wYear),
+                month: u32::from(st.wMonth),
+                day_of_month: u32::from(st.wDay),
+                month_label: format_date(w!("MMMM yyyy"), &st, 64),
                 initials,
             }
         }
@@ -70,9 +79,39 @@ impl Clock {
             hour: 19,
             week: 50,
             weekday: 1,
+            year: 2026,
+            month: 12,
+            day_of_month: 8,
+            month_label: utf16("December 2026"),
             initials: "MTWTFSS".chars().map(String::from).collect(),
         }
     }
+}
+
+pub fn current_hour() -> u16 {
+    unsafe { GetLocalTime() }.wHour
+}
+
+/// "3 PM" or "15", as the user's regional settings show an hour on its own.
+pub fn hour_label(hour: u16) -> String {
+    let st = SYSTEMTIME { wYear: 2024, wMonth: 1, wDay: 1, wHour: hour % 24, ..Default::default() };
+    let mut buf = [0u16; 32];
+    let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOMINUTESORSECONDS, Some(&st), PCWSTR::null(), Some(&mut buf)) };
+    String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
+}
+
+pub fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        2 if is_leap(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Monday is 0.
+pub fn weekday_monday0(year: i32, month: u32, day: u32) -> usize {
+    ((weekday_sunday0(year, month, day) + 6) % 7) as usize
 }
 
 pub fn ms_until_next_minute(second: u16, millis: u16) -> u32 {
@@ -140,6 +179,23 @@ mod tests {
         assert_eq!(iso_week(2024, 12, 30), 1);
         assert_eq!(iso_week(2020, 12, 31), 53);
         assert_eq!(iso_week(2024, 3, 1), 9);
+    }
+
+    #[test]
+    fn month_lengths_and_weekdays() {
+        assert_eq!(days_in_month(2026, 12), 31);
+        assert_eq!(days_in_month(2026, 2), 28);
+        assert_eq!(days_in_month(2024, 2), 29);
+        assert_eq!(days_in_month(1900, 2), 28);
+        assert_eq!(days_in_month(2026, 11), 30);
+        assert_eq!(weekday_monday0(2026, 12, 8), 1); // Tuesday
+        assert_eq!(weekday_monday0(2026, 12, 6), 6); // Sunday
+    }
+
+    #[test]
+    fn an_hour_has_a_label() {
+        assert!(!hour_label(15).is_empty());
+        assert!(!hour_label(0).is_empty());
     }
 
     #[test]

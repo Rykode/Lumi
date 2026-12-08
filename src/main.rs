@@ -160,7 +160,7 @@ fn main() -> Result<()> {
             if STATS_TICK.replace(false) && stats_on {
                 stats = sampler.sample();
                 // The volume can change from the keyboard while the dock is open.
-                if with_island(|i| i.options) {
+                if with_island(|i| i.dock == Some(dashboard::Dock::Music)) {
                     media::poll();
                 }
                 redraw = true;

@@ -712,11 +712,30 @@ mod tests {
 #[cfg(test)]
 mod preview {
     use super::*;
+    use crate::dashboard::Dock;
     use crate::island::Style;
     use crate::weather::Weather;
 
     pub fn weather() -> Report {
-        Report::Ready(Weather { temp: 3, code: 2, is_day: true, city: "Paris".into(), high: 5, low: 1 })
+        let hour = |label: &str, temp, code, is_day| crate::weather::HourCell { label: label.into(), temp, code, is_day };
+        Report::Ready(Weather {
+            temp: 3,
+            code: 2,
+            is_day: true,
+            city: "Paris".into(),
+            high: 5,
+            low: 1,
+            hours: vec![
+                hour("Now", 3, 2, true),
+                hour("1 PM", 4, 2, true),
+                hour("2 PM", 5, 3, true),
+                hour("3 PM", 5, 61, true),
+                hour("4 PM", 4, 61, true),
+                hour("5 PM", 3, 3, false),
+                hour("6 PM", 2, 0, false),
+                hour("7 PM", 1, 71, false),
+            ],
+        })
     }
 
     pub fn media(active: bool) -> Media {
@@ -751,17 +770,26 @@ mod preview {
     }
 
     pub fn stats() -> Stats {
-        Stats { cpu: 0.23, ram: 0.61, uptime_secs: 3 * 86_400 + 4 * 3600 }
+        let drive = |letter, total_gb: u64, free_gb: u64| crate::system::Drive { letter, total: total_gb * 1_000_000_000, free: free_gb * 1_000_000_000 };
+        Stats {
+            cpu: 0.23,
+            ram: 0.61,
+            uptime_secs: 3 * 86_400 + 4 * 3600,
+            net_down: 1_250_000,
+            net_up: 85_000,
+            link_bps: 1_000_000_000,
+            drives: vec![drive('C', 200, 62), drive('E', 500, 317), drive('S', 932, 625)],
+        }
     }
 
     fn island(style: Style, open: bool) -> Island {
-        island_with(style, open, false)
+        island_with(style, open, None)
     }
 
-    fn island_with(style: Style, open: bool, options: bool) -> Island {
+    fn island_with(style: Style, open: bool, dock: Option<crate::dashboard::Dock>) -> Island {
         let mut island = Island::new(style);
         island.hovered = open;
-        island.options = options;
+        island.dock = dock;
         island.retarget();
         island.w.snap();
         island.h.snap();
@@ -796,11 +824,11 @@ mod preview {
     }
 
     pub fn render_with(style: Style, open: bool, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
-        render_dock(style, open, false, scale, time, report, media)
+        render_dock(style, open, None, scale, time, report, media)
     }
 
-    pub fn render_dock(style: Style, open: bool, options: bool, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
-        let (island, clock, motion) = (island_with(style, open, options), Clock::fixed(time), settled(open, time));
+    pub fn render_dock(style: Style, open: bool, dock: Option<crate::dashboard::Dock>, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
+        let (island, clock, motion) = (island_with(style, open, dock), Clock::fixed(time), settled(open, time));
         shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, time: 0.4 })
     }
 
@@ -863,8 +891,12 @@ mod preview {
             ("open", render_state(Style::Notch, true, 2.0, "12:44", &ready)),
             ("open_1x", render_state(Style::Notch, true, 1.0, "12:44", &ready)),
             ("open_wide", render_state(Style::Notch, true, 2.0, "12:44 PM", &ready)),
-            ("open_dock", render_dock(Style::Notch, true, true, 2.0, "12:44", &ready, &media(true))),
-            ("open_dock_1x", render_dock(Style::Notch, true, true, 1.0, "12:44", &ready, &media(true))),
+            ("dock_music", render_dock(Style::Notch, true, Some(Dock::Music), 2.0, "12:44", &ready, &media(true))),
+            ("dock_clock", render_dock(Style::Notch, true, Some(Dock::Clock), 2.0, "12:44", &ready, &media(true))),
+            ("dock_weather", render_dock(Style::Notch, true, Some(Dock::Weather), 2.0, "12:44", &ready, &media(true))),
+            ("dock_system", render_dock(Style::Notch, true, Some(Dock::System), 2.0, "12:44", &ready, &media(true))),
+            ("dock_system_1x", render_dock(Style::Notch, true, Some(Dock::System), 1.0, "12:44", &ready, &media(true))),
+            ("dock_weather_nocity", render_dock(Style::Notch, true, Some(Dock::Weather), 2.0, "12:44", &Report::NoCity, &media(true))),
             ("open_nocity", render_state(Style::Notch, true, 2.0, "12:44", &Report::NoCity)),
             ("open_nomusic", render_with(Style::Notch, true, 2.0, "12:44", &ready, &media(false))),
             ("pill", render_state(Style::Pill, false, 3.0, "12:44", &ready)),

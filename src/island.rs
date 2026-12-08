@@ -2,15 +2,18 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
+use crate::dashboard::{DOCK_Y, Dock};
 use crate::spring::Spring;
 
 /// Fixed size of the window the island is drawn inside.
 pub const CANVAS_W: f32 = 600.0;
-pub const CANVAS_H: f32 = 350.0;
+pub const CANVAS_H: f32 = 385.0;
 
 const EXPANDED: (f32, f32) = (520.0, 242.0);
-/// The same with the volume dock underneath.
-const EXPANDED_MORE: (f32, f32) = (520.0, 294.0);
+/// Body height with a dock: the player row ends at 230 and a dock follows after a gap.
+fn with_dock(dock: Dock) -> (f32, f32) {
+    (520.0, DOCK_Y + dock.height() + 12.0)
+}
 const ARC_STEPS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,8 +46,10 @@ pub struct Island {
     pub h: Spring,
     pub hovered: bool,
     pub pinned: bool,
-    /// Whether the volume dock is open. Only meaningful while the island is open.
-    pub options: bool,
+    /// The dock that is open under the player. Only set while the island is open.
+    pub dock: Option<Dock>,
+    /// The dock that was open last, so its content can fade out while the body shrinks.
+    pub last_dock: Dock,
 }
 
 impl Island {
@@ -57,7 +62,8 @@ impl Island {
             h: Spring::new(h, 380.0, 24.0),
             hovered: false,
             pinned: false,
-            options: false,
+            dock: None,
+            last_dock: Dock::Music,
         }
     }
 
@@ -72,11 +78,14 @@ impl Island {
     pub fn retarget(&mut self) {
         // The dock closes with the island, so the next hover opens the plain dashboard.
         if !self.expanded() {
-            self.options = false;
+            self.dock = None;
         }
-        let (w, h) = match (self.expanded(), self.options) {
-            (true, true) => EXPANDED_MORE,
-            (true, false) => EXPANDED,
+        if let Some(dock) = self.dock {
+            self.last_dock = dock;
+        }
+        let (w, h) = match (self.expanded(), self.dock) {
+            (true, Some(dock)) => with_dock(dock),
+            (true, None) => EXPANDED,
             _ => self.style.collapsed(),
         };
         self.w.target = w;
@@ -206,9 +215,16 @@ mod tests {
     fn stays_inside_canvas_while_animating() {
         for style in [Style::Notch, Style::Pill] {
             let mut island = Island::new(style);
-            for (open, options) in [(true, false), (true, true), (true, false), (false, true), (true, true)] {
+            for (open, dock) in [
+                (true, None),
+                (true, Some(Dock::Weather)),
+                (true, Some(Dock::Music)),
+                (true, None),
+                (false, Some(Dock::System)),
+                (true, Some(Dock::Weather)),
+            ] {
                 island.hovered = open;
-                island.options = options;
+                island.dock = dock;
                 island.retarget();
                 for _ in 0..240 {
                     island.step(1.0 / 120.0);
