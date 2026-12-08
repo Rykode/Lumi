@@ -1146,6 +1146,8 @@ mod preview {
         {
             use crate::live::Kind;
             shots.push(("live_volume", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: false })));
+            shots.push(("live_copied", render_live(Style::Notch, 3.0, &Kind::Copied { preview: "https://doc.rust-lang.org/std/collections/struct.HashMap.html".into() })));
+            shots.push(("live_copied_short", render_live(Style::Notch, 3.0, &Kind::Copied { preview: "fn main()".into() })));
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }

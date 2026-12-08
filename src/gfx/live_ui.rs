@@ -17,6 +17,17 @@ impl Gfx {
         let (left, right, cy) = (mid - w / 2.0, mid + w / 2.0, top + h / 2.0);
 
         match kind {
+            Kind::Copied { preview } => {
+                self.glyph(icons_data::CHECK_CIRCLE, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
+                let title: Vec<u16> = "Copied".encode_utf16().collect();
+                self.text_at(&title, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
+                // The copied text takes what is left of the line.
+                let from = left + 46.0 + self.measure(&title, &fonts.track) / scale + 12.0;
+                if !preview.is_empty() {
+                    let fitted = self.fit_text(preview, &fonts.label, (right - 22.0 - from).max(20.0), scale);
+                    self.text_at(&fitted, &fonts.label, look.suffix, a, (p(from), p(cy + 4.5)), Align::Left);
+                }
+            }
             Kind::Volume { level, muted } => {
                 let silent = *muted || *level <= 0.0;
                 let icon = if silent {

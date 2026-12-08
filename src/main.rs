@@ -142,6 +142,14 @@ fn main() -> Result<()> {
             }
 
             if CLIP_TICK.replace(false) {
+                if let Some(text) = clipboard::take_fresh()
+                    && settings::get().pop_copy
+                {
+                    live.show(live::Kind::Copied { preview: clipboard::preview(&text) }, Instant::now());
+                    if let Some(left) = live.remaining(Instant::now()) {
+                        window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
+                    }
+                }
                 clips = clipboard::snapshot();
                 redraw |= stats_on;
             }

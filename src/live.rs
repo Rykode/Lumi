@@ -21,6 +21,8 @@ pub const WM_LIVE: u32 = WM_APP + 3;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Volume { level: f32, muted: bool },
+    /// Something was copied; `preview` is its first line.
+    Copied { preview: String },
 }
 
 impl Kind {
@@ -28,6 +30,7 @@ impl Kind {
     fn hold(&self) -> Duration {
         match self {
             Kind::Volume { .. } => Duration::from_millis(1600),
+            Kind::Copied { .. } => Duration::from_millis(1500),
         }
     }
 
@@ -36,6 +39,7 @@ impl Kind {
         let height = style.collapsed_size().1 + 4.0;
         match self {
             Kind::Volume { .. } => (250.0, height),
+            Kind::Copied { .. } => (300.0, height),
         }
     }
 }

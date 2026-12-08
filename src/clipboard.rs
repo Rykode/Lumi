@@ -103,6 +103,9 @@ pub fn ago(secs: u64) -> String {
 thread_local! {
     static HISTORY: RefCell<History> = RefCell::new(History::default());
     static COPIED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The last text seen on the clipboard, and a fresh copy nobody has been told about yet.
+    static LAST: RefCell<String> = const { RefCell::new(String::new()) };
+    static FRESH: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 pub fn with_history<R>(f: impl FnOnce(&mut History) -> R) -> R {
@@ -133,6 +136,8 @@ pub fn start(hwnd: HWND) {
         let _ = AddClipboardFormatListener(hwnd);
     }
     on_update(hwnd);
+    // What was already there is not news.
+    take_fresh();
 }
 
 /// Another program holds the clipboard for a moment while it copies, so try a few times.
@@ -203,16 +208,38 @@ fn read_text(hwnd: HWND) -> Option<String> {
     }
 }
 
-/// A clipboard change: add the new text, unless Lumi itself put it there.
+/// Whether `text` is a copy worth announcing: not blank, and not what was there before.
+fn is_new_copy(last: &str, text: &str) -> bool {
+    !text.trim().is_empty() && text != last
+}
+
+/// A fresh copy that has not been announced yet, once.
+pub fn take_fresh() -> Option<String> {
+    FRESH.with(|f| f.borrow_mut().take())
+}
+
+/// A clipboard change: remember the new text (if the history is on), and note it as fresh,
+/// unless Lumi itself put it there.
 pub fn on_update(hwnd: HWND) {
     if unsafe { GetClipboardOwner() }.is_ok_and(|owner| owner == hwnd) {
         return;
     }
-    if !crate::settings::get().clipboard {
+    let Some(text) = read_text(hwnd) else {
         return;
-    }
-    if let Some(text) = read_text(hwnd) {
+    };
+    if crate::settings::get().clipboard {
         with_history(|h| h.push(&text, Instant::now()));
+    }
+    let fresh = LAST.with(|last| {
+        let mut last = last.borrow_mut();
+        let fresh = is_new_copy(&last, &text);
+        if fresh {
+            last.clone_from(&text);
+        }
+        fresh
+    });
+    if fresh {
+        FRESH.with(|f| *f.borrow_mut() = Some(text));
     }
 }
 
@@ -252,6 +279,7 @@ pub fn copy_back(hwnd: HWND, i: usize) -> bool {
         ok
     };
     if done {
+        LAST.with(|last| last.borrow_mut().clone_from(&text));
         with_history(|h| h.promote(i, Instant::now()));
         COPIED.set(Some(Instant::now()));
     }
@@ -297,6 +325,14 @@ mod tests {
             with_history(|h| h.push(&text, Instant::now()));
             let _ = copy_back(ours, 0);
         }
+    }
+
+    #[test]
+    fn only_new_non_blank_copies_are_announced() {
+        assert!(is_new_copy("", "hello"));
+        assert!(!is_new_copy("hello", "hello"));
+        assert!(!is_new_copy("hello", "  \n"));
+        assert!(is_new_copy("hello", "hello again"));
     }
 
     #[test]
