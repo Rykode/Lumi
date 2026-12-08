@@ -238,9 +238,12 @@ pub fn visible_rows() -> usize {
 }
 
 /// Scrolls the list by `rows`, staying inside it.
-pub fn scroll_by(rows: i32) {
+/// Returns whether the list moved.
+pub fn scroll_by(rows: i32) -> bool {
     let most = visible_count().saturating_sub(crate::dashboard::CLIP_ROWS);
-    SCROLL.set((scroll() as i32 + rows).clamp(0, most as i32) as usize);
+    let before = scroll();
+    SCROLL.set((before as i32 + rows).clamp(0, most as i32) as usize);
+    scroll() != before
 }
 
 /// The history position of the list row `row` as drawn.

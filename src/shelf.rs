@@ -73,8 +73,11 @@ pub fn scroll() -> usize {
     SCROLL.get().min(most_scroll())
 }
 
-pub fn scroll_by(rows: i32) {
-    SCROLL.set((scroll() as i32 + rows).clamp(0, most_scroll() as i32) as usize);
+/// Returns whether the list moved.
+pub fn scroll_by(rows: i32) -> bool {
+    let before = scroll();
+    SCROLL.set((before as i32 + rows).clamp(0, most_scroll() as i32) as usize);
+    scroll() != before
 }
 
 /// The position in the shelf of the row `row` as drawn.

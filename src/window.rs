@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use windows::{
     Win32::{
@@ -45,6 +46,8 @@ thread_local! {
     static FIELD: Cell<Field> = const { Cell::new(Field::Note) };
     static TYPING: RefCell<Option<crate::settings::TextEdit>> = const { RefCell::new(None) };
     /// The window that had the focus before, to give it back.
+    /// When the wheel last turned the page, so one flick turns it once.
+    static WHEEL_PAGE_AT: Cell<Option<Instant>> = const { Cell::new(None) };
     static RETURN_TO: Cell<HWND> = Cell::new(HWND::default());
     pub static FULLSCREEN_TICK: Cell<bool> = const { Cell::new(false) };
     pub static PEEK_TICK: Cell<bool> = const { Cell::new(false) };
@@ -703,19 +706,46 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_MOUSEWHEEL => {
                 let notches = ((wparam.0 >> 16) as i16) as i32;
                 let tools = crate::agents::snapshot().map_or(0, |s| s.visible().len());
-                with_island(|i| {
-                    if i.page == dashboard::Page::Agents && i.expanded() && tools > 0 && notches != 0 {
-                        i.agent = if notches < 0 { (i.agent + 1).min(tools - 1) } else { i.agent.saturating_sub(1) };
+                // Down is forward. A list scrolls while it can; at its end (or on a page with nothing
+                // to scroll) the wheel turns the page, once per flick.
+                let step = if notches < 0 { 1 } else { -1 };
+                let turn = with_island(|i| {
+                    if !i.expanded() || notches == 0 || typing() {
+                        return false;
                     }
-                    if i.page == dashboard::Page::Files && i.expanded() && notches != 0 {
-                        crate::shelf::scroll_by(if notches < 0 { 1 } else { -1 });
-                        SHELF_TICK.set(true);
-                    }
-                    if i.page == dashboard::Page::Clipboard && i.expanded() && notches != 0 {
-                        crate::clipboard::scroll_by(if notches < 0 { 1 } else { -1 });
-                        CLIP_TICK.set(true);
-                    }
+                    let moved = match i.page {
+                        dashboard::Page::Agents if tools > 0 => {
+                            let next = (i.agent as i32 + step).clamp(0, tools as i32 - 1) as usize;
+                            let moved = next != i.agent;
+                            i.agent = next;
+                            moved
+                        }
+                        dashboard::Page::Files => {
+                            let moved = crate::shelf::scroll_by(step);
+                            SHELF_TICK.set(true);
+                            moved
+                        }
+                        dashboard::Page::Clipboard => {
+                            let moved = crate::clipboard::scroll_by(step);
+                            CLIP_TICK.set(true);
+                            moved
+                        }
+                        _ => false,
+                    };
+                    !moved
                 });
+                let settled = WHEEL_PAGE_AT.get().is_none_or(|t| t.elapsed() > Duration::from_millis(450));
+                if turn && settled {
+                    let moved = with_island(|i| {
+                        let at = dashboard::Page::ALL.iter().position(|p| *p == i.page).unwrap_or(0) as i32;
+                        let to = (at + step).clamp(0, dashboard::Page::ALL.len() as i32 - 1);
+                        i.page = dashboard::Page::ALL[to as usize];
+                        to != at
+                    });
+                    if moved {
+                        WHEEL_PAGE_AT.set(Some(Instant::now()));
+                    }
+                }
                 LRESULT(0)
             }
             WM_RBUTTONUP => {
