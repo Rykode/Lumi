@@ -71,8 +71,8 @@ unsafe fn create() -> Result<()> {
         AdjustWindowRectExForDpi(&mut frame, style, false, WINDOW_EX_STYLE(0), dpi)?;
         let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
         let x = info.rcWork.left + ((info.rcWork.right - info.rcWork.left) - w) / 2;
-        // Below the open island, which is topmost and reaches about 186 DIPs down.
-        let y = info.rcWork.top + (208.0 * s) as i32;
+        // Below the open island, which is topmost and reaches about 260 DIPs down.
+        let y = info.rcWork.top + (276.0 * s) as i32;
 
         let dialog = CreateWindowExW(
             WINDOW_EX_STYLE(0),

@@ -6,6 +6,7 @@ mod clock;
 mod dashboard;
 mod gfx;
 mod island;
+mod media;
 mod motion;
 mod spring;
 mod system;
@@ -26,7 +27,7 @@ use gfx::{Gfx, Scene};
 use clock::Clock;
 use island::Style;
 use motion::Motion;
-use window::{CLOCK_TICK, RELAYOUT, STATS_TICK, WEATHER_TICK, apply_region, set_stats_timer, with_island};
+use window::{CLOCK_TICK, MEDIA_TICK, RELAYOUT, STATS_TICK, WEATHER_TICK, apply_region, set_stats_timer, with_island};
 
 fn main() -> Result<()> {
     unsafe {
@@ -50,6 +51,8 @@ fn main() -> Result<()> {
     let mut stats = sampler.sample();
     let mut stats_on = false;
     weather::start(hwnd);
+    let mut media = media::current();
+    media::start(hwnd);
     motion.on_time(&clock.time);
 
     let mut first = true;
@@ -58,7 +61,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, motion: &motion }, scale))?;
+        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion }, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -79,6 +82,11 @@ fn main() -> Result<()> {
 
             let mut redraw = first;
             first = false;
+
+            if MEDIA_TICK.replace(false) {
+                media = media::current();
+                redraw = true;
+            }
 
             if WEATHER_TICK.replace(false) {
                 report = weather::current();
@@ -137,7 +145,7 @@ fn main() -> Result<()> {
 
             if animating || moving || redraw {
                 update_region(hwnd, scale);
-                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, motion: &motion }, scale))?;
+                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion }, scale))?;
             }
         }
     }

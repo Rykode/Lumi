@@ -12,6 +12,8 @@ use windows::{
 
 use crate::clock::ms_until_next_minute;
 use crate::island::{CANVAS_H, CANVAS_W, Island, Style};
+use crate::dashboard::{self, Control};
+use crate::media::{self, Command, WM_MEDIA};
 use crate::weather::WM_WEATHER;
 
 // Not exported by the windows crate's feature set; value from winuser.h.
@@ -24,6 +26,7 @@ thread_local! {
     pub static CLOCK_TICK: Cell<bool> = const { Cell::new(false) };
     pub static WEATHER_TICK: Cell<bool> = const { Cell::new(false) };
     pub static STATS_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static MEDIA_TICK: Cell<bool> = const { Cell::new(false) };
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
 }
@@ -53,13 +56,19 @@ pub fn set_scale(scale: f32) {
     SCALE.set(scale);
 }
 
-/// The weather card of the open notch, for a point in window pixels.
-fn over_weather(x: i32, y: i32) -> bool {
+/// A window pixel as DIPs from the notch's centre, if the body has grown past `card` (which is when it is drawn).
+fn on_card(x: i32, y: i32, card: &dashboard::Card) -> Option<(f32, f32)> {
     let s = SCALE.get();
-    let (dx, dy) = (x as f32 / s - CANVAS_W / 2.0, y as f32 / s);
-    // Only once the body has grown past the card, which is when it is drawn.
-    let grown = with_island(|i| i.rect().3 - i.rect().1 >= crate::dashboard::WEATHER.y + crate::dashboard::WEATHER.h + 8.0);
-    grown && crate::dashboard::WEATHER.contains(dx, dy)
+    let grown = with_island(|i| i.rect().3 - i.rect().1 >= card.y + card.h + 8.0);
+    grown.then(|| (x as f32 / s - CANVAS_W / 2.0, y as f32 / s))
+}
+
+fn over_weather(x: i32, y: i32) -> bool {
+    on_card(x, y, &dashboard::WEATHER).is_some_and(|(dx, dy)| dashboard::WEATHER.contains(dx, dy))
+}
+
+fn control_at(x: i32, y: i32) -> Option<Control> {
+    on_card(x, y, &dashboard::MEDIA).and_then(|(dx, dy)| Control::at(dx, dy))
 }
 
 /// A one-second timer for the dashboard's live numbers, running only while the notch is open.
@@ -172,7 +181,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             WM_LBUTTONUP => {
                 let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
-                if over_weather(x, y) {
+                if let Some(control) = control_at(x, y) {
+                    media::send(match control {
+                        Control::Previous => Command::Previous,
+                        Control::PlayPause => Command::PlayPause,
+                        Control::Next => Command::Next,
+                    });
+                } else if over_weather(x, y) {
                     crate::city_dialog::open();
                 } else {
                     with_island(|i| i.pinned = !i.pinned);
@@ -183,7 +198,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let mut p = POINT::default();
                 if GetCursorPos(&mut p).is_ok()
                     && ScreenToClient(hwnd, &mut p).as_bool()
-                    && over_weather(p.x, p.y)
+                    && (over_weather(p.x, p.y) || control_at(p.x, p.y).is_some())
                     && let Ok(hand) = LoadCursorW(None, IDC_HAND)
                 {
                     SetCursor(Some(hand));
@@ -203,6 +218,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_TIMER if wparam.0 == CLOCK_TIMER => {
                 CLOCK_TICK.set(true);
                 arm_clock_timer(hwnd);
+                LRESULT(0)
+            }
+            WM_MEDIA => {
+                MEDIA_TICK.set(true);
                 LRESULT(0)
             }
             WM_WEATHER => {

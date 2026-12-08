@@ -39,6 +39,7 @@ impl Gfx {
         // The weather and system cards trail the clock.
         self.weather_card(scene, o, visible(&layout::WEATHER), pop(motion.open_date.value));
         self.system_card(scene, o, visible(&layout::SYSTEM), pop(motion.open_date.value));
+        self.media_panel(scene, o, visible(&layout::MEDIA), pop(motion.open_date.value));
     }
 
     fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
@@ -57,6 +58,106 @@ impl Gfx {
         self.set_matrix(m);
         self.fill_round((x, y), size, 14.0 * o.scale, CARD, alpha);
         m
+    }
+
+    fn fill_poly(&self, points: &[(f32, f32)], rgb: (f32, f32, f32), alpha: f32) {
+        if let Ok(shape) = self.shape(points) {
+            self.color(rgb, alpha);
+            unsafe { self.ctx.FillGeometry(&shape, &self.brush, None) };
+        }
+    }
+
+    fn media_panel(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
+        if a <= 0.0 {
+            return;
+        }
+        let c = layout::MEDIA;
+        self.begin_card(&c, o, a, pose);
+        let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
+        let (white, accent, muted) = (look.hour, look.accent, look.suffix);
+        let s = o.scale;
+        let left = c.x + 72.0;
+
+        // Cover art, or a placeholder when nothing is playing or the app sends none.
+        let (art_x, art_y) = o.at(c.x + 10.0, c.y + 8.0);
+        let art = 50.0 * s;
+        let corners = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F { left: art_x, top: art_y, right: art_x + art, bottom: art_y + art },
+            radiusX: 8.0 * s,
+            radiusY: 8.0 * s,
+        };
+        let brush = media.art.as_deref().and_then(|picture| {
+            let fit = art / picture.size as f32;
+            let place = Matrix3x2 { m11: fit, m12: 0.0, m21: 0.0, m22: fit, m31: art_x, m32: art_y };
+            self.art_brush(picture, place, a)
+        });
+        match brush {
+            Some(brush) => unsafe { self.ctx.FillRoundedRectangle(&corners, &brush) },
+            None => {
+                self.fill_round((art_x, art_y), (art, art), 8.0 * s, TRACK, a);
+                self.text_at(&utf16("\u{266a}"), &fonts.track, muted, a, o.at(c.x + 35.0, c.y + 40.0), Align::Center);
+            }
+        }
+
+        let (title, artist) = match (media.active, media.title.as_str(), media.artist.as_str()) {
+            (false, _, _) => ("Nothing playing", "Start music in any app"),
+            (true, "", artist) => ("Unknown title", artist),
+            (true, title, artist) => (title, artist),
+        };
+        let title = self.cached_fit(1, title, &fonts.track, 220.0, s);
+        self.text_at(&title, &fonts.track, white, a, o.at(left, c.y + 24.0), Align::Left);
+        let artist = self.cached_fit(2, artist, &fonts.label, 140.0, s);
+        self.text_at(&artist, &fonts.label, accent, a, o.at(left, c.y + 41.0), Align::Left);
+
+        if media.active && media.duration_ms > 0 {
+            let times = format!("{} / {}", crate::media::clock_text(media.position_now()), crate::media::clock_text(media.duration_ms));
+            self.text_at(&utf16(&times), &fonts.side_num, muted, a, o.at(left + 220.0, c.y + 41.0), Align::Right);
+        }
+        let bar = (220.0 * s, 4.0 * s);
+        let origin = o.at(left, c.y + 49.0);
+        self.fill_round(origin, bar, bar.1 / 2.0, TRACK, a);
+        if let Some(done) = media.progress().filter(|&p| p > 0.0) {
+            self.fill_round(origin, ((bar.0 * done).max(bar.1), bar.1), bar.1 / 2.0, accent, a);
+        }
+
+        for control in layout::Control::ALL {
+            let (cx, cy, _) = control.spot();
+            let on = media.active
+                && match control {
+                    layout::Control::Previous => media.can_previous,
+                    layout::Control::PlayPause => media.can_toggle,
+                    layout::Control::Next => media.can_next,
+                };
+            let alpha = a * if on { 1.0 } else { 0.3 };
+            let pt = |dx: f32, dy: f32| o.at(cx + dx, cy + dy);
+            let bar = |x: f32, w: f32| (pt(x, -7.0), (w * s, 14.0 * s));
+            match control {
+                layout::Control::Previous => {
+                    let (at, size) = bar(-9.0, 2.4);
+                    self.fill_round(at, size, 1.0 * s, white, alpha);
+                    self.fill_poly(&[pt(8.0, -7.0), pt(8.0, 7.0), pt(-5.0, 0.0)], white, alpha);
+                }
+                layout::Control::Next => {
+                    let (at, size) = bar(6.6, 2.4);
+                    self.fill_round(at, size, 1.0 * s, white, alpha);
+                    self.fill_poly(&[pt(-8.0, -7.0), pt(-8.0, 7.0), pt(5.0, 0.0)], white, alpha);
+                }
+                layout::Control::PlayPause => {
+                    let disc = 34.0 * s;
+                    self.fill_round(pt(-17.0, -17.0), (disc, disc), disc / 2.0, white, alpha);
+                    let ink = (0.0, 0.0, 0.0);
+                    if media.playing {
+                        for x in [-6.0, 2.0] {
+                            let (at, size) = bar(x, 4.0);
+                            self.fill_round(at, size, 1.0 * s, ink, alpha);
+                        }
+                    } else {
+                        self.fill_poly(&[pt(-4.0, -7.0), pt(-4.0, 7.0), pt(7.0, 0.0)], ink, alpha);
+                    }
+                }
+            }
+        }
+        self.clear_pose();
     }
 
     fn clock_card(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
@@ -115,10 +216,10 @@ impl Gfx {
                 let temp = utf16(&format!("{}\u{b0}", w.temp));
                 self.text_at(&temp, &fonts.temp, white, a, o.at(c.x + 70.0, c.y + 59.0), Align::Left);
                 self.text_at(&utf16(weather::label(w.code)), &fonts.date, accent, a, o.at(left, c.y + 92.0), Align::Left);
-                let city = self.cached_city(&w.city, &fonts.label, c.w - 28.0, o.scale);
+                let city = self.cached_fit(0, &w.city, &fonts.label, c.w - 28.0, o.scale);
                 self.text_at(&city, &fonts.label, white, a, o.at(left, c.y + 112.0), Align::Left);
                 let range = utf16(&format!("H {}\u{b0}   L {}\u{b0}", w.high, w.low));
-                self.text_at(&range, &fonts.side_num, muted, a, o.at(left, c.y + 134.0), Align::Left);
+                self.text_at(&range, &fonts.side_num, muted, a, o.at(left, c.y + 131.0), Align::Left);
             }
             other => {
                 let (first, second) = match other {
@@ -163,7 +264,7 @@ impl Gfx {
         }
 
         let up = utf16(&format!("Up {}", layout::uptime(stats.uptime_secs)));
-        self.text_at(&up, &fonts.label, muted, a, o.at(left, c.y + 134.0), Align::Left);
+        self.text_at(&up, &fonts.label, muted, a, o.at(left, c.y + 131.0), Align::Left);
         self.clear_pose();
     }
 }

@@ -23,9 +23,13 @@ use crate::clock::Clock;
 use crate::island::{Island, Style};
 use crate::weather::{self, Report};
 use crate::motion::Motion;
+use crate::media::{Art, Media};
 use crate::system::Stats;
 
 const TRANSPARENT: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+
+/// A string, the scale it was cut for, and the cut text.
+type Fitted = (String, u32, Vec<u16>);
 
 pub struct Gfx {
     swap: IDXGISwapChain1,
@@ -35,8 +39,10 @@ pub struct Gfx {
     dwrite: IDWriteFactory,
     fonts: Fonts,
     look: Look,
-    /// The city name cut to fit its card, for one name and scale.
-    city_fit: std::cell::RefCell<Option<(String, u32, Vec<u16>)>>,
+    /// Texts cut to fit (city, track title, artist), each for one string and scale.
+    fit_cache: std::cell::RefCell<[Option<Fitted>; 3]>,
+    /// The cover art as a Direct2D bitmap, by picture id.
+    art: std::cell::RefCell<Option<(u64, ID2D1Bitmap)>>,
     _dcomp_device: IDCompositionDevice,
     _dcomp_target: Option<IDCompositionTarget>,
     _dcomp_visual: IDCompositionVisual,
@@ -106,7 +112,8 @@ impl Gfx {
                 dwrite,
                 fonts,
                 look,
-                city_fit: Default::default(),
+                fit_cache: Default::default(),
+                art: Default::default(),
                 _dcomp_device: dcomp_device,
                 _dcomp_target: dcomp_target,
                 _dcomp_visual: dcomp_visual,
@@ -320,17 +327,44 @@ impl Gfx {
         unsafe { self.ctx.SetTransform(&m) };
     }
 
-    fn cached_city(&self, city: &str, font: &Font, max: f32, scale: f32) -> Vec<u16> {
+    /// `fit_text`, remembered per `slot` so an unchanged string is not re-measured every frame.
+    fn cached_fit(&self, slot: usize, text: &str, font: &Font, max: f32, scale: f32) -> Vec<u16> {
         let key = scale.to_bits();
-        if let Some((name, k, line)) = &*self.city_fit.borrow()
-            && name == city
+        if let Some((cached, k, line)) = &self.fit_cache.borrow()[slot]
+            && cached == text
             && *k == key
         {
             return line.clone();
         }
-        let line = self.fit_text(city, font, max, scale);
-        *self.city_fit.borrow_mut() = Some((city.to_string(), key, line.clone()));
+        let line = self.fit_text(text, font, max, scale);
+        self.fit_cache.borrow_mut()[slot] = Some((text.to_string(), key, line.clone()));
         line
+    }
+
+    /// A brush that paints the cover art, placed by `place`.
+    fn art_brush(&self, art: &Art, place: Matrix3x2, opacity: f32) -> Option<ID2D1BitmapBrush1> {
+        let mut cache = self.art.borrow_mut();
+        if cache.as_ref().is_none_or(|(id, _)| *id != art.id) {
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                colorContext: ManuallyDrop::new(None),
+            };
+            let size = D2D_SIZE_U { width: art.size, height: art.size };
+            let bitmap = unsafe {
+                self.ctx.CreateBitmap(size, Some(art.bgra.as_ptr() as *const std::ffi::c_void), art.size * 4, &props)
+            }
+            .ok()?;
+            *cache = Some((art.id, bitmap.cast().ok()?));
+        }
+        let bitmap = &cache.as_ref()?.1;
+        let brush = D2D1_BRUSH_PROPERTIES { opacity, transform: place };
+        unsafe { self.ctx.CreateBitmapBrush(bitmap, None, Some(&brush)) }.ok()
     }
 
     /// `text` cut with an ellipsis until it is at most `max` DIPs wide.
@@ -430,6 +464,7 @@ pub struct Scene<'a> {
     pub clock: &'a Clock,
     pub report: &'a Report,
     pub stats: &'a Stats,
+    pub media: &'a Media,
     pub motion: &'a Motion,
 }
 
@@ -534,6 +569,7 @@ struct Fonts {
     side_num: Font,
     greeting: Font,
     label: Font,
+    track: Font,
 }
 
 impl TimeFonts {
@@ -571,6 +607,7 @@ impl Fonts {
             side_num: numerals(500.0, 12.5)?,
             greeting: words(500.0, 12.0)?,
             label: words(400.0, 12.0)?,
+            track: words(600.0, 14.0)?,
         })
     }
 }
@@ -638,6 +675,34 @@ mod preview {
         Report::Ready(Weather { temp: 3, code: 2, is_day: true, city: "Paris".into(), high: 5, low: 1 })
     }
 
+    pub fn media(active: bool) -> Media {
+        if !active {
+            return Media::default();
+        }
+        let size = 96u32;
+        let mut bgra = Vec::new();
+        for y in 0..size {
+            for x in 0..size {
+                // A diagonal blue-to-violet gradient, premultiplied (fully opaque).
+                let t = (x + y) as f32 / (2.0 * size as f32);
+                bgra.extend_from_slice(&[(200.0 - 90.0 * t) as u8, (70.0 + 20.0 * t) as u8, (60.0 + 130.0 * t) as u8, 255]);
+            }
+        }
+        Media {
+            active: true,
+            title: "Blinding Lights".into(),
+            artist: "The Weeknd".into(),
+            playing: true,
+            position_ms: 83_000,
+            duration_ms: 200_000,
+            can_previous: true,
+            can_next: true,
+            can_toggle: true,
+            art: Some(std::sync::Arc::new(Art { id: 1, size, bgra })),
+            read_at: None,
+        }
+    }
+
     pub fn stats() -> Stats {
         Stats { cpu: 0.23, ram: 0.61, uptime_secs: 3 * 86_400 + 4 * 3600 }
     }
@@ -674,8 +739,12 @@ mod preview {
     }
 
     pub fn render_state(style: Style, open: bool, scale: f32, time: &str, report: &Report) -> (u32, u32, Vec<u8>) {
+        render_with(style, open, scale, time, report, &media(true))
+    }
+
+    pub fn render_with(style: Style, open: bool, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
         let (island, clock, motion) = (island(style, open), Clock::fixed(time), settled(open, time));
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), motion: &motion })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion })
     }
 
     /// A digit part-way through its hop in the open notch.
@@ -687,7 +756,7 @@ mod preview {
         for _ in 0..5 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), motion: &motion })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion })
     }
 
     /// `LUMI_PREVIEW_DIR=<dir> cargo test preview -- --ignored` writes raw BGRA files to look at.
@@ -706,6 +775,7 @@ mod preview {
             ("open_1x", render_state(Style::Notch, true, 1.0, "12:44", &ready)),
             ("open_wide", render_state(Style::Notch, true, 2.0, "12:44 PM", &ready)),
             ("open_nocity", render_state(Style::Notch, true, 2.0, "12:44", &Report::NoCity)),
+            ("open_nomusic", render_with(Style::Notch, true, 2.0, "12:44", &ready, &media(false))),
             ("pill", render_state(Style::Pill, false, 3.0, "12:44", &ready)),
             ("pill_open", render_state(Style::Pill, true, 2.0, "12:44", &ready)),
         ];
