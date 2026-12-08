@@ -69,7 +69,7 @@ impl Gfx {
             let card = layout::tab(page);
             let centre = about(&card);
             self.set_matrix(pose_matrix(centre, Pose { scale: (grow * swell(page)).max(0.2), dy: 0.0 }));
-            let (icon, gap) = (14.0 * o.scale, 6.0 * o.scale);
+            let (icon, gap) = (16.0 * o.scale, 7.0 * o.scale);
             let text = utf16(label);
             let width = icon + gap + self.measure(&text, &fonts.side_text);
             let left = centre.0 - width / 2.0;

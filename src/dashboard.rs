@@ -8,7 +8,7 @@ pub struct Card {
 }
 
 /// The strip along the top of the open notch that holds the page buttons.
-pub const BAR: f32 = 30.0;
+pub const BAR: f32 = 36.0;
 
 pub const CLOCK: Card = Card { x: -246.0, y: 14.0 + BAR, w: 196.0, h: 142.0 };
 pub const WEATHER: Card = Card { x: -42.0, y: 14.0 + BAR, w: 150.0, h: 142.0 };
@@ -251,7 +251,7 @@ pub fn tab(page: Page) -> Card {
         Page::Dashboard => -246.0,
         Page::Clipboard => 3.0,
     };
-    Card { x, y: 3.0, w: 243.0, h: 24.0 }
+    Card { x, y: 3.0, w: 243.0, h: 30.0 }
 }
 
 /// How far the pages slide when they change: the width of the body.
