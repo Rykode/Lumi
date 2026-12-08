@@ -345,7 +345,19 @@ impl Island {
     /// A line right on the body's edge, in pixels: for the notch from the top of the left ear, down the
     /// side, along the rippled bottom and up to the top of the right ear; for the pill all the way round.
     /// It is the outline itself (ripples included), without the notch's top edge along the screen.
+    #[cfg(test)]
     pub fn edge_line(&self, scale: f32, wave: Option<Wave>) -> Vec<(f32, f32)> {
+        self.edge_line_swell(scale, wave).into_iter().map(|(p, _)| p).collect()
+    }
+
+    /// `edge_line` with how far each point is swollen by the ripples, from -1 (a trough) to 1 (a crest);
+    /// 0 along the sides, which do not ripple. The light on the line can ride the waves with this.
+    pub fn edge_line_swell(&self, scale: f32, wave: Option<Wave>) -> Vec<((f32, f32), f32)> {
+        let (l, _, r, b) = self.rect();
+        let (l, r, b) = (l * scale, r * scale, b * scale);
+        let radius = (self.corners().0 * scale).min((r - l) / 2.0).min(b / 2.0);
+        let (x0, x1) = (l + radius, r - radius);
+        let reach = wave.map_or(0.0, |w| w.height * scale).max(0.001);
         let mut pts = self.outline_waved(scale, 0.0, wave);
         match self.style {
             // The outline starts with the two corners of the top edge.
@@ -354,7 +366,7 @@ impl Island {
             }
             Style::Pill => pts.push(pts[0]),
         }
-        pts
+        pts.into_iter().map(|p| (p, if p.0 > x0 && p.0 < x1 && p.1 > b / 2.0 { ((p.1 - b) / reach).clamp(-1.0, 1.0) } else { 0.0 })).collect()
     }
 
     /// Outline polygon in pixels. `grow` pads it outwards, used for the hit region.
@@ -732,5 +744,31 @@ mod tests {
             }
             assert_eq!(island.outline_waved(1.0, 0.0, Some(Wave::calm(0.0, 1.0))), island.outline(1.0, 0.0), "no height, no ripple");
         }
+    }
+
+    #[test]
+    fn the_light_on_the_line_rides_the_wave_crests() {
+        let mut island = Island::new(Style::Notch);
+        island.w.snap();
+        island.h.snap();
+        let (_, _, _, bottom) = island.rect();
+        let wave = Wave::calm(2.6, 0.9);
+        let line = island.edge_line_swell(1.0, Some(wave));
+        assert_eq!(line.len(), island.edge_line(1.0, Some(wave)).len());
+        let mut crests = 0;
+        for &((_, y), swell) in &line {
+            assert!((-1.0..=1.0).contains(&swell));
+            if swell > 0.5 {
+                crests += 1;
+                assert!(y > bottom, "a crest bulges down");
+            }
+        }
+        assert!(crests > 0, "there are crests");
+        // The sides carry none.
+        assert!(line.iter().filter(|((_, y), _)| *y < bottom / 2.0).all(|(_, s)| *s == 0.0));
+        // And the crests move: a later phase puts them somewhere else.
+        let later = island.edge_line_swell(1.0, Some(Wave::calm(2.6, 2.4)));
+        let at = |l: &[((f32, f32), f32)]| l.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i).unwrap();
+        assert_ne!(at(&line), at(&later));
     }
 }
