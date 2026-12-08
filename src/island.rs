@@ -100,8 +100,9 @@ impl Island {
     }
 
     /// How far the floating buttons have appeared: 0 until the body is nearly open, then 1.
+    /// They join the window region as soon as this is above 0, so nothing is clipped while it fades in.
     pub fn floating(&self) -> f32 {
-        ((self.w.value - 490.0) / 24.0).clamp(0.0, 1.0)
+        ((self.w.value - 504.0) / 10.0).clamp(0.0, 1.0)
     }
 
     pub fn retarget(&mut self) {

@@ -253,6 +253,10 @@ impl Floating {
     }
 }
 
+/// How much bigger than its button the region around it is, so a button swelling under the
+/// pointer (and bouncing on release) is not cut off by the window region.
+pub const BUBBLE_ROOM: f32 = 1.25;
+
 /// Outlines (in pixels) of the floating buttons and of the strips joining each to the body, so
 /// the pointer can cross the gap without leaving the window and closing the notch.
 pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f32)>> {
@@ -261,11 +265,12 @@ pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f3
         .into_iter()
         .flat_map(|f| {
             let (cx, cy, r) = f.spot();
+            let wide = r * BUBBLE_ROOM + grow;
             let r = r + grow;
             let circle: Vec<(f32, f32)> = (0..24)
                 .map(|i| {
                     let a = i as f32 / 24.0 * std::f32::consts::TAU;
-                    ((mid + cx + r * a.cos()) * scale, (cy + r * a.sin()) * scale)
+                    ((mid + cx + wide * a.cos()) * scale, (cy + wide * a.sin()) * scale)
                 })
                 .collect();
             let (from, to) = (mid + cx.signum() * 240.0, mid + cx);

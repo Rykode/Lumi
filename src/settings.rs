@@ -68,6 +68,8 @@ pub fn degrees(celsius: i32, fahrenheit: bool) -> i32 {
 
 thread_local! {
     static CURRENT: Cell<Option<Settings>> = const { Cell::new(None) };
+    /// The style that is saved while a command-line override is in force.
+    static SAVED_STYLE: Cell<Option<Style>> = const { Cell::new(None) };
 }
 
 fn path() -> Option<PathBuf> {
@@ -99,8 +101,12 @@ pub fn get() -> Settings {
 
 /// Changes the settings in memory only, for a command-line override.
 pub fn set_for_session(change: impl FnOnce(&mut Settings)) {
-    let mut s = get();
+    let before = get();
+    let mut s = before;
     change(&mut s);
+    if s.style != before.style && SAVED_STYLE.get().is_none() {
+        SAVED_STYLE.set(Some(before.style));
+    }
     CURRENT.set(Some(s));
 }
 
@@ -111,7 +117,14 @@ pub fn update(change: impl FnOnce(&mut Settings)) {
     change(&mut s);
     if s != before {
         CURRENT.set(Some(s));
-        save(s);
+        // A style picked in the window is kept; a command-line one is not.
+        let mut to_save = s;
+        match SAVED_STYLE.get() {
+            Some(_) if s.style != before.style => SAVED_STYLE.set(None),
+            Some(saved) => to_save.style = saved,
+            None => {}
+        }
+        save(to_save);
         crate::window::SETTINGS_TICK.set(true);
     }
 }
@@ -173,6 +186,14 @@ mod tests {
         set_for_session(|s| s.style = Style::Pill);
         assert_eq!(get().style, Style::Pill);
         assert_eq!(load().style, Style::Notch, "a session override is not saved");
+        update(|s| s.music = false);
+        assert_eq!(get().style, Style::Pill);
+        assert_eq!(load().style, Style::Notch, "nor is it saved by another change");
+        assert!(!load().music);
+        update(|s| s.style = Style::Pill);
+        update(|s| s.style = Style::Notch);
+        update(|s| s.style = Style::Pill);
+        assert_eq!(load().style, Style::Pill, "a style picked in the window is saved");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

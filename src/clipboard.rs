@@ -137,11 +137,11 @@ pub fn start(hwnd: HWND) {
 
 /// Another program holds the clipboard for a moment while it copies, so try a few times.
 fn open(hwnd: HWND) -> bool {
-    for _ in 0..8 {
+    for _ in 0..6 {
         if unsafe { OpenClipboard(Some(hwnd)) }.is_ok() {
             return true;
         }
-        unsafe { Sleep(8) };
+        unsafe { Sleep(5) };
     }
     false
 }
@@ -218,26 +218,31 @@ pub fn copy_back(hwnd: HWND, i: usize) -> bool {
     };
     let mut units: Vec<u16> = text.encode_utf16().collect();
     units.push(0);
+    // Everything that can fail is done before the clipboard is emptied, so a failure keeps what was on it.
+    let global = unsafe {
+        let Ok(global) = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2) else {
+            return false;
+        };
+        let p = GlobalLock(global) as *mut u16;
+        if p.is_null() {
+            let _ = GlobalFree(Some(global));
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
+        let _ = GlobalUnlock(global);
+        global
+    };
     if !open(hwnd) {
+        unsafe { let _ = GlobalFree(Some(global)); }
         return false;
     }
     let done = unsafe {
         let _ = EmptyClipboard();
-        let ok = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2).ok().is_some_and(|global| {
-            let p = GlobalLock(global) as *mut u16;
-            if p.is_null() {
-                let _ = GlobalFree(Some(global));
-                return false;
-            }
-            std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
-            let _ = GlobalUnlock(global);
-            // The clipboard owns the memory after a successful call.
-            if SetClipboardData(TEXT, Some(HANDLE(global.0))).is_err() {
-                let _ = GlobalFree(Some(global));
-                return false;
-            }
-            true
-        });
+        // The clipboard owns the memory after a successful call.
+        let ok = SetClipboardData(TEXT, Some(HANDLE(global.0))).is_ok();
+        if !ok {
+            let _ = GlobalFree(Some(global));
+        }
         let _ = CloseClipboard();
         ok
     };

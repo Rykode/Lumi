@@ -116,6 +116,11 @@ fn main() -> Result<()> {
                     with_island(|i| i.set_style(style));
                     RELAYOUT.set(true);
                 }
+                // Turning the history off also forgets what it held.
+                if !settings::get().clipboard && clipboard::count() > 0 {
+                    clipboard::clear();
+                    CLIP_TICK.set(true);
+                }
                 redraw = true;
             }
 
@@ -191,8 +196,10 @@ fn main() -> Result<()> {
                 motion.park_wave();
             }
             // Something moves while music plays: the wave when open, the bars when collapsed.
-            if playing != wave_on {
-                wave_on = playing;
+            // Closed, the wave timer only serves the notch's bars, which the music setting can turn off.
+            let moving_music = playing && (stats_on || settings::get().music);
+            if moving_music != wave_on {
+                wave_on = moving_music;
                 set_wave_timer(hwnd, wave_on);
             }
             if WAVE_TICK.replace(false) && wave_on {
@@ -240,7 +247,7 @@ fn top_margin() -> f32 {
 fn update_region(hwnd: HWND, scale: f32) {
     let shapes = with_island(|i| {
         let mut shapes = vec![i.outline(scale, 2.0)];
-        if i.floating() > 0.6 {
+        if i.floating() > 0.0 {
             shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0));
         }
         shapes

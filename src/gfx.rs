@@ -42,7 +42,7 @@ pub struct Gfx {
     /// Round caps and joins, for the wavy progress line.
     round: ID2D1StrokeStyle,
     /// Texts cut to fit (city, track title, artist), each for one string and scale.
-    fit_cache: std::cell::RefCell<[Option<Fitted>; 3]>,
+    fit_cache: std::cell::RefCell<[Option<Fitted>; 3 + crate::dashboard::CLIP_ROWS]>,
     /// The cover art as a Direct2D bitmap, by picture id.
     art: std::cell::RefCell<Option<(u64, ID2D1Bitmap)>>,
     _dcomp_device: IDCompositionDevice,

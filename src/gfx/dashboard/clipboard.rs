@@ -78,7 +78,11 @@ impl Gfx {
         if clipboard::just_copied() {
             self.text_at(&utf16("Copied"), &fonts.greeting, accent, a, o.at(left + 72.0, c.y + 27.0), Align::Left);
         } else if !clips.is_empty() {
-            let count = format!("{} saved", clips.len());
+            let count = if clips.len() > layout::CLIP_ROWS {
+                format!("newest {} of {}", layout::CLIP_ROWS, clips.len())
+            } else {
+                format!("{} saved", clips.len())
+            };
             self.text_at(&utf16(&count), &fonts.label, muted, a * 0.7, o.at(left + 72.0, c.y + 27.0), Align::Left);
         }
 
@@ -113,7 +117,7 @@ impl Gfx {
 
             let age = utf16(&clipboard::ago(clip.at.elapsed().as_secs()));
             self.text_at(&age, &fonts.label, muted, a, o.at(row.x + row.w - 12.0, row.y + 17.5), Align::Right);
-            let text = self.fit_text(&clipboard::preview(&clip.text), &fonts.label, row.w - 24.0 - 44.0, o.scale);
+            let text = self.cached_fit(3 + i, &clipboard::preview(&clip.text), &fonts.label, row.w - 24.0 - 44.0, o.scale);
             self.text_at(&text, &fonts.label, white, a, o.at(row.x + 12.0, row.y + 17.5), Align::Left);
         }
         self.clear_pose();

@@ -186,7 +186,7 @@ unsafe fn build(window: HWND) -> Result<()> {
         child(w!("BUTTON"), &HSTRING::from("Floating pill"), radio, (160.0, 28.0, 170.0, 22.0), ID_PILL)?;
         child(w!("BUTTON"), &HSTRING::from("Celsius (\u{b0}C)"), first | radio, (24.0, 86.0, 120.0, 22.0), ID_CELSIUS)?;
         child(w!("BUTTON"), &HSTRING::from("Fahrenheit (\u{b0}F)"), radio, (160.0, 86.0, 170.0, 22.0), ID_FAHRENHEIT)?;
-        child(w!("BUTTON"), &HSTRING::from("Date and weather beside the time"), tab | check, (24.0, 144.0, 310.0, 22.0), ID_FLANKS)?;
+        child(w!("BUTTON"), &HSTRING::from("Date and weather beside the time"), first | check, (24.0, 144.0, 310.0, 22.0), ID_FLANKS)?;
         child(w!("BUTTON"), &HSTRING::from("Music cover and bars while playing"), tab | check, (24.0, 170.0, 310.0, 22.0), ID_MUSIC)?;
         child(w!("BUTTON"), &HSTRING::from("Keep clipboard history"), tab | check, (24.0, 230.0, 190.0, 22.0), ID_CLIPBOARD)?;
         child(w!("BUTTON"), &HSTRING::from("Clear history"), tab | push, (226.0, 228.0, 112.0, 26.0), ID_CLEAR)?;
