@@ -27,6 +27,8 @@ pub enum Kind {
     Caps(bool),
     /// The Insert key was pressed; true is overwrite mode.
     Insert(bool),
+    /// A Windows notification arrived.
+    Notice(crate::notifications::Notice),
     /// An app started using the microphone, camera or location.
     Sensor { sensor: Sensor, app: String },
 }
@@ -38,6 +40,7 @@ impl Kind {
             Kind::Volume { .. } => Duration::from_millis(1600),
             Kind::Copied { .. } => Duration::from_millis(1500),
             Kind::Caps(_) | Kind::Insert(_) => Duration::from_millis(1400),
+            Kind::Notice(_) => Duration::from_millis(5000),
             Kind::Sensor { .. } => Duration::from_millis(2600),
         }
     }
@@ -50,9 +53,12 @@ impl Kind {
             Kind::Caps(_) => 230.0,
             Kind::Insert(_) => 250.0,
             Kind::Sensor { .. } => 330.0,
+            Kind::Notice(_) => 400.0,
         };
+        // A notification has two lines.
+        let extra = if matches!(self, Kind::Notice(_)) { 22.0 } else { 4.0 };
         // Always clearly wider than the closed notch, whatever size the user chose.
-        (width.max(closed.0 + 60.0), closed.1 + 4.0)
+        (width.max(closed.0 + 60.0), closed.1 + extra)
     }
 }
 

@@ -21,6 +21,7 @@ mod privacy;
 mod media;
 mod motion;
 mod notes;
+mod notifications;
 mod settings;
 mod shelf;
 mod sqlite;
@@ -54,7 +55,7 @@ use clock::Clock;
 use island::Style;
 use motion::Motion;
 use window::{
-    AGENTS_TICK, CALENDAR_TICK, CLIP_TICK, NOTES_TICK, SHELF_TICK, TYPING_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
+    AGENTS_TICK, CALENDAR_TICK, CLIP_TICK, NOTES_TICK, NOTICE_TICK, SHELF_TICK, TYPING_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
     with_island,
 };
 
@@ -96,6 +97,7 @@ fn main() -> Result<()> {
     let mut notes = notes::all();
     let mut shelf = shelf::all();
     dragdrop::accept(hwnd);
+    notifications::start(hwnd);
     let mut was_over = false;
     let mut calendar = calendar::snapshot();
     let mut agents: Option<agents::Snapshot> = None;
@@ -232,6 +234,18 @@ fn main() -> Result<()> {
             if AGENTS_TICK.replace(false) {
                 agents = agents::snapshot();
                 redraw |= stats_on;
+            }
+
+            if NOTICE_TICK.replace(false) {
+                while let Some(notice) = notifications::take() {
+                    if settings::get().pop_notify {
+                        live.show(live::Kind::Notice(notice), Instant::now());
+                        if let Some(left) = live.remaining(Instant::now()) {
+                            window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
+                        }
+                        redraw = true;
+                    }
+                }
             }
 
             if LIVE_TICK.replace(false) {

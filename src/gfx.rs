@@ -1328,6 +1328,7 @@ mod preview {
                 shots.push(("sensors_music", render_sensors(3.0, &[Camera, Location], true)));
             }
             shots.push(("live_sensor", render_live(Style::Notch, 3.0, &Kind::Sensor { sensor: crate::privacy::Sensor::Microphone, app: "chrome".into() })));
+            shots.push(("live_notice", render_live(Style::Notch, 3.0, &Kind::Notice(crate::notifications::Notice { app: "Messages".into(), title: "Sana".into(), body: "Are you free for a quick call at 3 this afternoon?".into() }))));
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }

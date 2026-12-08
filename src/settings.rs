@@ -43,6 +43,7 @@ pub struct Settings {
     pub pop_caps: bool,
     pub pop_privacy: bool,
     pub pop_insert: bool,
+    pub pop_notify: bool,
     /// Which AI tools the Agents page reads.
     pub agent_claude: bool,
     pub agent_opencode: bool,
@@ -76,6 +77,7 @@ impl Default for Settings {
             pop_caps: true,
             pop_privacy: true,
             pop_insert: true,
+            pop_notify: true,
             agent_claude: true,
             agent_opencode: true,
             agent_codex: true,
@@ -119,6 +121,7 @@ impl Settings {
                 "pop_caps" => s.pop_caps = on(value),
                 "pop_privacy" => s.pop_privacy = on(value),
                 "pop_insert" => s.pop_insert = on(value),
+                "pop_notify" => s.pop_notify = on(value),
                 "agent_claude" => s.agent_claude = on(value),
                 "agent_opencode" => s.agent_opencode = on(value),
                 "agent_codex" => s.agent_codex = on(value),
@@ -142,7 +145,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -152,6 +155,7 @@ impl Settings {
             self.pop_caps,
             self.pop_privacy,
             self.pop_insert,
+            self.pop_notify,
             self.agent_claude,
             self.agent_opencode,
             self.agent_codex,
@@ -286,6 +290,7 @@ mod tests {
             pop_caps: true,
             pop_privacy: false,
             pop_insert: false,
+            pop_notify: false,
             agent_claude: false,
             agent_opencode: true,
             agent_codex: false,

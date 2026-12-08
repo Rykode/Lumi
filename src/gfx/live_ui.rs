@@ -41,6 +41,21 @@ impl Gfx {
         let (left, right, cy) = (mid - w / 2.0, mid + w / 2.0, top + h / 2.0);
 
         match kind {
+            Kind::Notice(n) => {
+                self.glyph(icons_data::BELL, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
+                let room = right - 22.0 - (left + 50.0);
+                let app = self.fit_text(&n.app, &fonts.side_text, room, scale);
+                self.text_at(&app, &fonts.side_text, look.suffix, a, (p(left + 50.0), p(cy - 3.0)), Align::Left);
+                let title = self.fit_text(&n.title, &fonts.date, room, scale);
+                self.text_at(&title, &fonts.date, white, a, (p(left + 50.0), p(cy + 14.0)), Align::Left);
+                if !n.body.is_empty() {
+                    let used = self.measure(&title, &fonts.date) / scale + 8.0;
+                    if room - used > 40.0 {
+                        let body = self.fit_text(&n.body, &fonts.label, room - used, scale);
+                        self.text_at(&body, &fonts.label, look.suffix, a, (p(left + 50.0 + used), p(cy + 14.0)), Align::Left);
+                    }
+                }
+            }
             Kind::Insert(overwrite) => {
                 self.glyph(icons_data::CURSOR_TEXT, (p(left + 28.0), p(cy)), p(18.0), Ink::new(if *overwrite { accent } else { look.suffix }, a));
                 self.text_at(&"Insert key".encode_utf16().collect::<Vec<u16>>(), &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
