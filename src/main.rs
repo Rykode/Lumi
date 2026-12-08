@@ -405,6 +405,7 @@ fn main() -> Result<()> {
                 i.live_index = live.index(now);
                 i.live_park = showing && live.download_on_show(now);
                 i.restore = live.parked() && !downloads::active().is_empty();
+                i.restore_paused = i.restore && downloads::active().iter().all(|d| d.paused);
                 i.restore_fraction = if i.restore { downloads::active().first().and_then(downloads::Item::fraction) } else { None };
                 if i.side_buttons().is_empty() {
                     i.arrow_hot = 0;

@@ -131,6 +131,8 @@ pub struct Island {
     pub restore: bool,
     /// How far along the put-away download is (0 to 1) when its size is known: the bring-back button's border follows it.
     pub restore_fraction: Option<f32>,
+    /// Every download is paused, so the button's wiggle goes flat.
+    pub restore_paused: bool,
     /// A button beside the notch was just clicked: the pointer may now be over the notch (the chip grew
     /// under it), and that must not open the island until the pointer has left and come back.
     pub hover_lock: bool,
@@ -177,6 +179,7 @@ impl Island {
             live_park: false,
             restore: false,
             restore_fraction: None,
+            restore_paused: false,
             hover_lock: false,
             sensors: 0,
             player: true,

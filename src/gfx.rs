@@ -60,6 +60,11 @@ pub struct Gfx {
     _dcomp_visual: IDCompositionVisual,
 }
 
+thread_local! {
+    /// 1 while the bring-back button's border ripples, easing to 0 when the downloads are paused.
+    static BUTTON_FLATTEN: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
 impl Gfx {
     /// `hwnd` is None for offscreen rendering in tests.
     pub fn new(hwnd: Option<HWND>, width: u32, height: u32, scale: f32) -> Result<Self> {
@@ -795,8 +800,14 @@ impl Gfx {
                         Some(f) => (top_of_ring, f.clamp(0.0, 1.0) * std::f32::consts::TAU),
                         None => (top_of_ring + (time / crate::dashboard::WAVE_PERIOD).fract() * std::f32::consts::TAU, std::f32::consts::TAU * 0.28),
                     };
-                    let amp = if wavy { 1.4 * scale } else { 0.0 };
+                    let ripple = BUTTON_FLATTEN.with(|f| {
+                        let next = f.get() + ((if island.restore_paused { 0.0 } else { 1.0 }) - f.get()) * 0.15;
+                        f.set(next);
+                        next
+                    });
+                    let amp = if wavy { 1.4 * scale * ripple } else { 0.0 };
                     let width = 2.4 * scale;
+                    let arc_ink = if island.restore_paused { self.look.suffix } else { self.look.accent };
                     // The edge of the button sits half a line's width out from the line's middle.
                     let edge = radius - 1.2 * scale;
                     let outline = Self::wavy_outline(centre, edge, from, sweep, amp, phase);
@@ -805,7 +816,7 @@ impl Gfx {
                         self.ctx.FillGeometry(&shape, &self.brush, None);
                     }
                     self.stroke_path(&outline, scale, self.look.track, a * 0.7);
-                    self.wavy_arc(centre, edge - width / 2.0, from, sweep, amp, phase, width, self.look.accent, a);
+                    self.wavy_arc(centre, edge - width / 2.0, from, sweep, amp, phase, width, arc_ink, a);
                 } else {
                     self.color((0.0, 0.0, 0.0), a);
                     self.ctx.FillEllipse(&body, &self.brush);
