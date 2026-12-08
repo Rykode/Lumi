@@ -8,6 +8,7 @@ mod audio;
 mod calendar;
 mod calendar_feed;
 mod claude_usage;
+mod clip_image;
 mod clipboard;
 mod clock;
 mod dashboard;

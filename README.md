@@ -33,7 +33,7 @@ Set your city from the settings window, or put it on the first line of `%APPDATA
 - Windows notifications: a new notification grows the closed notch into a two-line chip with the app, the title and the message for five seconds. Lumi only reads them; Windows still shows its own pop-up (there is no safe, supported way to hide it). Turn it off in Settings, More
 - Right click, anywhere on the notch: pin it open, or let it go
 - Open notch: the Dashboard and Clipboard tabs across its top switch pages (the page slides); the gear beside it on the right opens the settings window
-- Clipboard page: the text you copy while Lumi runs, newest first. Click an entry to copy it again, Clear to empty the list. It is kept in memory only, and anything a password manager marks private is skipped
+- Clipboard page: the text and pictures you copy while Lumi runs, newest first, with a search field (click it and type; Enter keeps the filter, Esc clears it). Click an entry to copy it again, the pin on its right keeps it at the top (pinned text is saved in `%APPDATA%\Lumi\pins.txt`, pinned pictures last until Lumi quits), the wheel scrolls, Clear empties everything that is not pinned. History is kept in memory only (pins aside), and anything a password manager marks private is skipped
 - Settings: notch or pill, Celsius or Fahrenheit, what the closed notch shows, clipboard history on or off, city, start with Windows, and Quit Lumi. Saved in `%APPDATA%\Lumi\settings.txt`
 - Agents page: one widget per AI tool (Claude Code, OpenCode, Codex): tokens today in large figures, the last five hours and the week, and a bar per day. Scroll the wheel or click the widget to move to the next tool. It reads the logs those tools already keep on this PC (nothing is sent anywhere), and what to watch is chosen in Settings, Agents. Switch on "Claude plan limits" in Settings and the Claude Code row also shows how much of the 5 hour and weekly limits are used: Lumi then asks Anthropic with the login Claude Code already keeps (the token only goes to api.anthropic.com and is never stored or printed). Antigravity is listed but keeps no usage Lumi can read
 - Calendar page: this month with a dot under days that have events, and the agenda for the next two weeks from your Google Calendar. In Google Calendar open the calendar's settings, copy "Secret address in iCal format", then Settings, More, Paste link. Read-only, refreshed every ten minutes, and the link is kept in `%APPDATA%\Lumi\calendar.txt`
@@ -52,7 +52,8 @@ Set your city from the settings window, or put it on the first line of `%APPDATA
 - `system.rs`: CPU, memory, uptime, network speed and drive space
 - `audio.rs`: per-app volume (audio sessions)
 - `media.rs`: what's playing (Windows media session), cover art, button presses
-- `clipboard.rs`: clipboard history and the clipboard listener
+- `clipboard.rs`: clipboard history (pins, search, pictures) and the clipboard listener
+- `clip_image.rs`: reads a copied bitmap and makes its thumbnail
 - `settings.rs`: the settings and their file; `settings/ui.rs` lays out the settings window, `settings/window.rs` runs it (a borderless window with its own title bar, drawn like the island by `gfx/dashboard/settings_ui.rs`)
 - `live.rs`: live activities and the thread that watches the volume and the sensors; `privacy.rs`: which apps use the microphone, camera and location
 - `agents.rs`, `json.rs`, `sqlite.rs`: AI tool usage from their logs, a small JSON reader, and OpenCode's database through the SQLite that ships with Windows
@@ -67,4 +68,4 @@ Set your city from the settings window, or put it on the first line of `%APPDATA
 - Doesn't draw over exclusive-fullscreen apps
 - Doesn't re-assert topmost when another topmost window covers it
 - No recovery after a GPU reset
-- Clipboard history is text only
+- Copied pictures are kept as 24 or 32 bit bitmaps only (at most 6 at a time, up to 64 MB each); other picture formats are not read

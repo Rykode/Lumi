@@ -12,17 +12,34 @@ use windows::{
     core::*,
 };
 
+use crate::clip_image::{self, Image};
+
 /// Clipboard format id of Unicode text (CF_UNICODETEXT).
 const TEXT: u32 = 13;
 /// The longest text kept per entry; a pasted file or log is cut here.
 const MAX_CHARS: usize = 20_000;
 const CAPACITY: usize = 50;
+/// Pictures are big, so only this many are held at once.
+const MAX_IMAGES: usize = 6;
 const COPIED_FOR: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
+    /// Empty for a picture.
     pub text: String,
     pub at: Instant,
+    pub pinned: bool,
+    pub image: Option<Image>,
+}
+
+impl Clip {
+    /// What a list row says: the text's first line, or the size of the picture.
+    pub fn title(&self) -> String {
+        match &self.image {
+            Some(img) => img.label(),
+            None => preview(&self.text),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -31,33 +48,103 @@ pub struct History {
 }
 
 impl History {
-    /// Adds a copy at the front. A repeat of an older entry moves it up instead of doubling it.
+    fn pinned_count(&self) -> usize {
+        self.clips.iter().take_while(|c| c.pinned).count()
+    }
+
+    /// Puts a clip at the top of its group (pinned ones stay above the rest) and drops what is over the limits.
+    fn insert_top(&mut self, clip: Clip) {
+        let at = if clip.pinned { 0 } else { self.pinned_count() };
+        self.clips.insert(at, clip);
+        while self.clips.len() > CAPACITY {
+            let last = self.clips.iter().rposition(|c| !c.pinned).unwrap_or(self.clips.len() - 1);
+            self.clips.remove(last);
+        }
+        while self.clips.iter().filter(|c| c.image.is_some()).count() > MAX_IMAGES {
+            match self.clips.iter().rposition(|c| c.image.is_some() && !c.pinned) {
+                Some(last) => self.clips.remove(last),
+                None => break,
+            };
+        }
+    }
+
+    /// Adds a copy at the top. A repeat of an older entry moves it up instead of doubling it.
     /// Returns whether anything changed.
     pub fn push(&mut self, text: &str, at: Instant) -> bool {
         if text.trim().is_empty() {
             return false;
         }
         let text: String = text.chars().take(MAX_CHARS).collect();
-        if self.clips.first().is_some_and(|c| c.text == text) {
-            return false;
+        self.add(Clip { text, at, pinned: false, image: None })
+    }
+
+    pub fn push_image(&mut self, image: Image, at: Instant) -> bool {
+        self.add(Clip { text: String::new(), at, pinned: false, image: Some(image) })
+    }
+
+    fn add(&mut self, mut clip: Clip) -> bool {
+        let same = |c: &Clip| c.text == clip.text && c.image.as_ref().map(|i| i.key) == clip.image.as_ref().map(|i| i.key);
+        if let Some(i) = self.clips.iter().position(same) {
+            // Already at the top of its group: nothing to do.
+            if i == self.pinned_count() || self.clips[i].pinned {
+                return false;
+            }
+            clip.pinned = self.clips.remove(i).pinned;
         }
-        self.clips.retain(|c| c.text != text);
-        self.clips.insert(0, Clip { text, at });
-        self.clips.truncate(CAPACITY);
+        self.insert_top(clip);
         true
     }
 
-    /// Moves entry `i` to the front, as if it had just been copied.
+    /// Moves entry `i` to the top of its group, as if it had just been copied.
     pub fn promote(&mut self, i: usize, at: Instant) {
         if i < self.clips.len() {
             let mut clip = self.clips.remove(i);
             clip.at = at;
-            self.clips.insert(0, clip);
+            self.insert_top(clip);
         }
     }
 
+    /// Pins entry `i` (it moves above the unpinned ones) or lets it go again.
+    pub fn toggle_pin(&mut self, i: usize) {
+        if i < self.clips.len() {
+            let mut clip = self.clips.remove(i);
+            clip.pinned = !clip.pinned;
+            self.insert_top(clip);
+        }
+    }
+
+    /// Texts that were pinned in an earlier run, kept above everything else.
+    pub fn load_pins(&mut self, texts: &[String]) {
+        for text in texts.iter().rev() {
+            if !text.trim().is_empty() && !self.clips.iter().any(|c| c.text == *text) {
+                self.insert_top(Clip { text: text.chars().take(MAX_CHARS).collect(), at: Instant::now(), pinned: true, image: None });
+            }
+        }
+    }
+
+    /// The pinned texts, in order, for saving.
+    pub fn pinned_texts(&self) -> Vec<String> {
+        self.clips.iter().filter(|c| c.pinned && c.image.is_none()).map(|c| c.text.clone()).collect()
+    }
+
+    /// Forgets everything that is not pinned.
     pub fn clear(&mut self) {
-        self.clips.clear();
+        self.clips.retain(|c| c.pinned);
+    }
+
+    /// Positions of the entries that match a search, in list order. A picture matches "image" or its size.
+    pub fn filtered(&self, query: &str) -> Vec<usize> {
+        let q = query.trim().to_lowercase();
+        (0..self.clips.len())
+            .filter(|&i| {
+                let clip = &self.clips[i];
+                q.is_empty()
+                    || match &clip.image {
+                        Some(_) => clip.title().to_lowercase().contains(&q),
+                        None => clip.text.to_lowercase().contains(&q),
+                    }
+            })
+            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -106,6 +193,9 @@ thread_local! {
     /// The last text seen on the clipboard, and a fresh copy nobody has been told about yet.
     static LAST: RefCell<String> = const { RefCell::new(String::new()) };
     static FRESH: RefCell<Option<String>> = const { RefCell::new(None) };
+    static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
+    /// How many rows the list is scrolled down.
+    static SCROLL: Cell<usize> = const { Cell::new(0) };
 }
 
 pub fn with_history<R>(f: impl FnOnce(&mut History) -> R) -> R {
@@ -116,8 +206,91 @@ pub fn count() -> usize {
     with_history(|h| h.len())
 }
 
+/// The entries that match the search, for drawing.
 pub fn snapshot() -> Vec<Clip> {
-    with_history(|h| h.clips().to_vec())
+    let query = query();
+    with_history(|h| h.filtered(&query).into_iter().map(|i| h.clips()[i].clone()).collect())
+}
+
+pub fn query() -> String {
+    QUERY.with(|q| q.borrow().clone())
+}
+
+pub fn set_query(text: &str) {
+    QUERY.with(|q| *q.borrow_mut() = text.to_string());
+    SCROLL.set(0);
+}
+
+pub fn scroll() -> usize {
+    SCROLL.get()
+}
+
+/// How many entries match the search.
+pub fn visible_count() -> usize {
+    let query = query();
+    with_history(|h| h.filtered(&query).len())
+}
+
+/// How many list rows are drawn.
+pub fn visible_rows() -> usize {
+    visible_count().saturating_sub(scroll()).min(crate::dashboard::CLIP_ROWS)
+}
+
+/// Scrolls the list by `rows`, staying inside it.
+pub fn scroll_by(rows: i32) {
+    let most = visible_count().saturating_sub(crate::dashboard::CLIP_ROWS);
+    SCROLL.set((SCROLL.get() as i32 + rows).clamp(0, most as i32) as usize);
+}
+
+/// The history position of the list row `row` as drawn.
+pub fn resolve(row: usize) -> Option<usize> {
+    let query = query();
+    with_history(|h| h.filtered(&query).get(scroll() + row).copied())
+}
+
+pub fn toggle_pin(i: usize) {
+    with_history(|h| {
+        h.toggle_pin(i);
+        save_pins(&h.pinned_texts());
+    });
+}
+
+fn pins_path() -> Option<std::path::PathBuf> {
+    Some(std::path::Path::new(&std::env::var_os("APPDATA")?).join("Lumi").join("pins.txt"))
+}
+
+/// One pin per line, with backslash and line breaks escaped.
+fn encode_pins(texts: &[String]) -> String {
+    texts.iter().map(|t| t.replace('\\', "\\\\").replace('\r', "").replace('\n', "\\n") + "\n").collect()
+}
+
+fn decode_pins(file: &str) -> Vec<String> {
+    file.lines()
+        .map(|l| l.trim_start_matches('\u{feff}'))
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let mut out = String::new();
+            let mut chars = l.chars();
+            while let Some(c) = chars.next() {
+                if c != '\\' {
+                    out.push(c);
+                } else if let Some(next) = chars.next() {
+                    out.push(if next == 'n' { '\n' } else { next });
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+fn save_pins(texts: &[String]) {
+    let Some(path) = pins_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, encode_pins(texts));
 }
 
 /// Whether the last copy-back is recent enough to say so.
@@ -132,6 +305,9 @@ pub fn clear() {
 /// Starts listening: `hwnd` gets WM_CLIPBOARDUPDATE after every change. The first copy that
 /// was already on the clipboard is taken in too.
 pub fn start(hwnd: HWND) {
+    if let Some(file) = pins_path().and_then(|p| std::fs::read_to_string(p).ok()) {
+        with_history(|h| h.load_pins(&decode_pins(&file)));
+    }
     unsafe {
         let _ = AddClipboardFormatListener(hwnd);
     }
@@ -182,11 +358,26 @@ pub fn text(hwnd: HWND) -> Option<String> {
 }
 
 fn read_text(hwnd: HWND) -> Option<String> {
+    match read_content(hwnd, false) {
+        Some(Content::Text(t)) => Some(t),
+        _ => None,
+    }
+}
+
+enum Content {
+    Text(String),
+    Image(Image),
+}
+
+/// What the clipboard holds: text if there is any, otherwise a picture (when `pictures` is set).
+fn read_content(hwnd: HWND, pictures: bool) -> Option<Content> {
     if !open(hwnd) {
         return None;
     }
-    unsafe {
-        let text = if IsClipboardFormatAvailable(TEXT).is_ok() && !private_copy() {
+    let content = unsafe {
+        if private_copy() {
+            None
+        } else if IsClipboardFormatAvailable(TEXT).is_ok() {
             GetClipboardData(TEXT).ok().and_then(|handle| {
                 let global = HGLOBAL(handle.0);
                 let p = GlobalLock(global) as *const u16;
@@ -198,14 +389,31 @@ fn read_text(hwnd: HWND) -> Option<String> {
                 let end = slice.iter().position(|&u| u == 0).unwrap_or(units);
                 let s = String::from_utf16_lossy(&slice[..end]);
                 let _ = GlobalUnlock(global);
-                Some(s)
+                Some(Content::Text(s))
+            })
+        } else if pictures && IsClipboardFormatAvailable(clip_image::DIB).is_ok() {
+            GetClipboardData(clip_image::DIB).ok().and_then(|handle| {
+                let global = HGLOBAL(handle.0);
+                let size = GlobalSize(global);
+                if size > clip_image::MAX_BYTES {
+                    return None;
+                }
+                let p = GlobalLock(global) as *const u8;
+                if p.is_null() {
+                    return None;
+                }
+                let image = clip_image::from_dib(std::slice::from_raw_parts(p, size));
+                let _ = GlobalUnlock(global);
+                image.map(Content::Image)
             })
         } else {
             None
-        };
+        }
+    };
+    unsafe {
         let _ = CloseClipboard();
-        text
     }
+    content
 }
 
 /// Whether `text` is a copy worth announcing: not blank, and not what was there before.
@@ -224,40 +432,59 @@ pub fn on_update(hwnd: HWND) {
     if unsafe { GetClipboardOwner() }.is_ok_and(|owner| owner == hwnd) {
         return;
     }
-    let Some(text) = read_text(hwnd) else {
+    let history = crate::settings::get().clipboard;
+    // Pictures are only read when they will be kept.
+    let Some(content) = read_content(hwnd, history) else {
         return;
     };
-    if crate::settings::get().clipboard {
-        with_history(|h| h.push(&text, Instant::now()));
+    // What the "Copied" chip says, and what tells this copy from the last one.
+    let (said, marker) = match &content {
+        Content::Text(t) => (t.clone(), t.clone()),
+        Content::Image(i) => (i.label(), i.marker()),
+    };
+    if history {
+        let now = Instant::now();
+        with_history(|h| match content {
+            Content::Text(t) => h.push(&t, now),
+            Content::Image(i) => h.push_image(i, now),
+        });
     }
     let fresh = LAST.with(|last| {
         let mut last = last.borrow_mut();
-        let fresh = is_new_copy(&last, &text);
+        let fresh = is_new_copy(&last, &marker);
         if fresh {
-            last.clone_from(&text);
+            last.clone_from(&marker);
         }
         fresh
     });
     if fresh {
-        FRESH.with(|f| *f.borrow_mut() = Some(text));
+        FRESH.with(|f| *f.borrow_mut() = Some(said));
     }
 }
 
 /// Puts `text` on the clipboard. Lumi's own write is not announced and not added twice.
 pub fn put_text(hwnd: HWND, text: &str) -> bool {
-    let mut units: Vec<u16> = text.encode_utf16().collect();
-    units.push(0);
+    let mut bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    bytes.extend([0, 0]);
+    put(hwnd, TEXT, &bytes, text)
+}
+
+fn put_image(hwnd: HWND, image: &Image) -> bool {
+    put(hwnd, clip_image::DIB, &image.dib, &image.marker())
+}
+
+fn put(hwnd: HWND, format: u32, bytes: &[u8], marker: &str) -> bool {
     // Everything that can fail is done before the clipboard is emptied, so a failure keeps what was on it.
     let global = unsafe {
-        let Ok(global) = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2) else {
+        let Ok(global) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else {
             return false;
         };
-        let p = GlobalLock(global) as *mut u16;
+        let p = GlobalLock(global) as *mut u8;
         if p.is_null() {
             let _ = GlobalFree(Some(global));
             return false;
         }
-        std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
         let _ = GlobalUnlock(global);
         global
     };
@@ -270,7 +497,7 @@ pub fn put_text(hwnd: HWND, text: &str) -> bool {
     let done = unsafe {
         let _ = EmptyClipboard();
         // The clipboard owns the memory after a successful call.
-        let ok = SetClipboardData(TEXT, Some(HANDLE(global.0))).is_ok();
+        let ok = SetClipboardData(format, Some(HANDLE(global.0))).is_ok();
         if !ok {
             let _ = GlobalFree(Some(global));
         }
@@ -278,18 +505,21 @@ pub fn put_text(hwnd: HWND, text: &str) -> bool {
         ok
     };
     if done {
-        LAST.with(|last| last.borrow_mut().clone_from(&text.to_string()));
+        LAST.with(|last| *last.borrow_mut() = marker.to_string());
         COPIED.set(Some(Instant::now()));
     }
     done
 }
 
-/// Puts entry `i` back on the clipboard and moves it to the top of the list.
+/// Puts entry `i` back on the clipboard and moves it to the top of its group.
 pub fn copy_back(hwnd: HWND, i: usize) -> bool {
-    let Some(text) = with_history(|h| h.get(i).map(|c| c.text.clone())) else {
+    let Some(clip) = with_history(|h| h.get(i).cloned()) else {
         return false;
     };
-    let done = put_text(hwnd, &text);
+    let done = match &clip.image {
+        Some(image) => put_image(hwnd, image),
+        None => put_text(hwnd, &clip.text),
+    };
     if done {
         with_history(|h| h.promote(i, Instant::now()));
     }
@@ -334,6 +564,28 @@ mod tests {
         if let Some(text) = before {
             with_history(|h| h.push(&text, Instant::now()));
             let _ = copy_back(ours, 0);
+        }
+    }
+
+    /// Puts a picture on the real clipboard and reads it back (restores the text): `cargo test live_picture -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_picture() {
+        let (ours, theirs) = (hidden_window(), hidden_window());
+        let before = read_text(theirs);
+        let image = crate::clip_image::from_dib(&crate::clip_image::test_dib(30, 20, 32, false, |x, y| [x as u8, y as u8, 7])).unwrap();
+        assert!(put_image(ours, &image));
+        assert!(read_text(theirs).is_none(), "a picture is not text");
+        match read_content(theirs, true) {
+            Some(Content::Image(back)) => assert_eq!((back.key, back.width, back.height), (image.key, 30, 20)),
+            _ => panic!("no picture on the clipboard"),
+        }
+        with_history(History::clear);
+        on_update(theirs);
+        assert_eq!(count(), 1);
+        assert!(with_history(|h| h.get(0).unwrap().image.is_some()));
+        if let Some(text) = before {
+            let _ = put_text(ours, &text);
         }
     }
 
@@ -388,6 +640,94 @@ mod tests {
         assert_eq!(h.len(), 3);
         h.clear();
         assert_eq!(h.len(), 0);
+    }
+
+    fn picture(seed: u8) -> Image {
+        crate::clip_image::from_dib(&crate::clip_image::test_dib(8, 8, 32, false, |x, _| [x as u8, seed, 0])).unwrap()
+    }
+
+    fn texts(h: &History) -> Vec<String> {
+        h.clips().iter().map(|c| if c.image.is_some() { "[img]".into() } else { c.text.clone() }).collect()
+    }
+
+    #[test]
+    fn pinned_entries_stay_on_top_and_survive_a_flood_and_clear() {
+        let mut h = History::default();
+        h.push("old", at());
+        h.push("keep", at());
+        h.push("new", at());
+        h.toggle_pin(1);
+        assert_eq!(texts(&h), ["keep", "new", "old"]);
+        assert!(h.get(0).unwrap().pinned);
+        h.push("newest", at());
+        assert_eq!(texts(&h), ["keep", "newest", "new", "old"], "new copies go under the pins");
+        h.push("keep", at());
+        assert_eq!(h.len(), 4, "copying a pinned text again changes nothing");
+        assert!(h.get(0).unwrap().pinned);
+        h.promote(3, at());
+        assert_eq!(texts(&h)[..2], ["keep", "old"]);
+        for i in 0..CAPACITY + 5 {
+            h.push(&format!("flood {i}"), at());
+        }
+        assert_eq!(h.len(), CAPACITY);
+        assert_eq!(h.get(0).unwrap().text, "keep", "the pin was not pushed out");
+        h.clear();
+        assert_eq!(texts(&h), ["keep"]);
+        h.toggle_pin(0);
+        assert!(!h.get(0).unwrap().pinned);
+        h.clear();
+        assert_eq!(h.len(), 0);
+    }
+
+    #[test]
+    fn pins_are_saved_and_loaded_with_line_breaks_and_backslashes_intact() {
+        let pinned = vec!["plain".to_string(), "two\nlines".into(), r"C:\temp\new".into(), "ends with \\".into()];
+        let file = encode_pins(&pinned);
+        assert_eq!(file.lines().count(), 4, "one line each");
+        assert_eq!(decode_pins(&file), pinned);
+        let mut h = History::default();
+        h.push("already here", at());
+        h.load_pins(&pinned);
+        assert_eq!(h.pinned_texts(), pinned);
+        assert_eq!(h.get(4).unwrap().text, "already here");
+        h.load_pins(&pinned);
+        assert_eq!(h.len(), 5, "loading twice does not double them");
+    }
+
+    #[test]
+    fn pictures_are_kept_once_pinned_and_limited_in_number() {
+        let mut h = History::default();
+        assert!(h.push_image(picture(1), at()));
+        assert!(!h.push_image(picture(1), at()), "the same picture again is not news");
+        h.push("text", at());
+        assert!(h.push_image(picture(1), at()), "it moves up past the text");
+        assert_eq!(texts(&h), ["[img]", "text"]);
+        for seed in 2..12 {
+            h.push_image(picture(seed), at());
+        }
+        assert_eq!(h.clips().iter().filter(|c| c.image.is_some()).count(), MAX_IMAGES);
+        assert!(h.pinned_texts().is_empty(), "a picture is never written to disk");
+        h.toggle_pin(0);
+        assert!(h.pinned_texts().is_empty());
+        for seed in 20..30 {
+            h.push_image(picture(seed), at());
+        }
+        assert!(h.get(0).unwrap().pinned && h.get(0).unwrap().image.is_some(), "a pinned picture stays");
+    }
+
+    #[test]
+    fn search_matches_any_case_and_finds_pictures_by_name_or_size() {
+        let mut h = History::default();
+        h.push("Hello World", at());
+        h.push("cargo build", at());
+        h.push_image(picture(1), at());
+        assert_eq!(h.filtered("").len(), 3);
+        assert_eq!(h.filtered("  WORLD ").len(), 1);
+        assert_eq!(h.get(h.filtered("world")[0]).unwrap().text, "Hello World");
+        assert_eq!(h.filtered("o").len(), 2, "the picture is not named with an o");
+        assert_eq!(h.filtered("image").len(), 1);
+        assert_eq!(h.filtered("8 \u{d7} 8").len(), 1);
+        assert!(h.filtered("zzz").is_empty());
     }
 
     #[test]

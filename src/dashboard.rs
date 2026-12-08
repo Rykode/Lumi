@@ -140,6 +140,9 @@ pub enum Hit {
     Floating(Floating),
     /// Entry `i` of the clipboard history.
     ClipRow(usize),
+    /// The pin on entry `i`, and the search field.
+    ClipPin(usize),
+    ClipSearch,
     ClipClear,
     /// The Agents page's widget: a click shows the next tool.
     AgentNext,
@@ -168,8 +171,11 @@ pub enum Target {
     AgentCard,
 }
 
+/// Rows of any list that swell on hover.
+const ROW_SLOTS: usize = 6;
+
 impl Target {
-    pub const COUNT: usize = 25 + CLIP_ROWS;
+    pub const COUNT: usize = 25 + ROW_SLOTS;
 
     pub fn index(self) -> usize {
         match self {
@@ -188,12 +194,12 @@ impl Target {
             Target::Floating(Floating::Page(Page::Clipboard)) => 17,
             Target::Floating(Floating::Settings) => 18,
             Target::ClipClear => 19,
-            Target::AgentCard => 21 + CLIP_ROWS,
-            Target::Floating(Floating::Page(Page::Calendar)) => 22 + CLIP_ROWS,
-            Target::Floating(Floating::Page(Page::Notes)) => 23 + CLIP_ROWS,
-            Target::Floating(Floating::Page(Page::Files)) => 24 + CLIP_ROWS,
-            Target::ClipRow(i) => 20 + i.min(CLIP_ROWS - 1),
-            Target::Floating(Floating::Page(Page::Agents)) => 20 + CLIP_ROWS,
+            Target::AgentCard => 21 + ROW_SLOTS,
+            Target::Floating(Floating::Page(Page::Calendar)) => 22 + ROW_SLOTS,
+            Target::Floating(Floating::Page(Page::Notes)) => 23 + ROW_SLOTS,
+            Target::Floating(Floating::Page(Page::Files)) => 24 + ROW_SLOTS,
+            Target::ClipRow(i) => 20 + i.min(ROW_SLOTS - 1),
+            Target::Floating(Floating::Page(Page::Agents)) => 20 + ROW_SLOTS,
         }
     }
 
@@ -203,7 +209,7 @@ impl Target {
             .chain((0..MAX_SOURCES).map(Target::Source))
             .chain(Floating::ALL.into_iter().map(Target::Floating))
             .chain([Target::ClipClear, Target::AgentCard])
-            .chain((0..CLIP_ROWS).map(Target::ClipRow))
+            .chain((0..ROW_SLOTS).map(Target::ClipRow))
     }
 
     /// How much bigger it gets while the pointer is over it (0.1 = 10 %).
@@ -248,10 +254,12 @@ impl Target {
             Hit::Floating(f) => Target::Floating(f),
             Hit::ClipRow(i) => Target::ClipRow(i),
             Hit::ClipClear => Target::ClipClear,
+            Hit::ClipPin(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
+            Hit::ClipSearch => Target::AgentCard,
             Hit::AgentNext | Hit::NoteField => Target::AgentCard,
-            Hit::NoteRow(i) => Target::ClipRow(i.min(CLIP_ROWS - 1)),
+            Hit::NoteRow(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
             Hit::NoteDelete(_) | Hit::ShelfDelete(_) => Target::ClipClear,
-            Hit::ShelfItem(i) => Target::ClipRow(i.min(CLIP_ROWS - 1)),
+            Hit::ShelfItem(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
         }
     }
 }
@@ -350,8 +358,9 @@ pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f3
 
 /// The clipboard page: one card holding a header and the newest entries.
 pub const CLIP_CARD: Card = Card { x: -248.0, y: 14.0 + BAR, w: 496.0, h: 214.0 };
-pub const CLIP_CLEAR: Card = Card { x: 248.0 - 82.0, y: 14.0 + BAR + 6.0, w: 70.0, h: 26.0 };
-pub const CLIP_ROWS: usize = 6;
+pub const CLIP_CLEAR: Card = Card { x: 248.0 - 82.0, y: 14.0 + BAR + 8.0, w: 70.0, h: 28.0 };
+pub const CLIP_SEARCH: Card = Card { x: -248.0 + 112.0, y: 14.0 + BAR + 8.0, w: 248.0 - 82.0 - 8.0 - (-248.0 + 112.0), h: 28.0 };
+pub const CLIP_ROWS: usize = 4;
 
 /// The Notes page: a field to type in, and the newest notes under it.
 pub const NOTE_FIELD: Card = Card { x: -236.0, y: 14.0 + BAR + 38.0, w: 472.0, h: 30.0 };
@@ -369,7 +378,7 @@ pub fn note_row(i: usize) -> Card {
 }
 
 pub fn clip_row(i: usize) -> Card {
-    Card { x: -248.0 + 12.0, y: 14.0 + BAR + 40.0 + 28.0 * i as f32, w: 472.0, h: 26.0 }
+    Card { x: -248.0 + 12.0, y: 14.0 + BAR + 46.0 + 40.0 * i as f32, w: 472.0, h: 36.0 }
 }
 
 /// Which parts of the open notch are drawn, and so can be hit.
@@ -439,10 +448,22 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         return CLIP_CARD.contains(dx, dy).then_some(Hit::AgentNext);
     }
     if shown.page == Page::Clipboard {
-        if shown.clip_rows > 0 && CLIP_CLEAR.contains(dx, dy) {
+        if CLIP_CLEAR.contains(dx, dy) {
             return Some(Hit::ClipClear);
         }
-        return (0..shown.clip_rows.min(CLIP_ROWS)).find(|&i| clip_row(i).contains(dx, dy)).map(Hit::ClipRow);
+        if CLIP_SEARCH.contains(dx, dy) {
+            return Some(Hit::ClipSearch);
+        }
+        return (0..shown.clip_rows.min(CLIP_ROWS)).find_map(|i| {
+            let row = clip_row(i);
+            if !row.contains(dx, dy) {
+                None
+            } else if dx >= row.x + row.w - 44.0 {
+                Some(Hit::ClipPin(i))
+            } else {
+                Some(Hit::ClipRow(i))
+            }
+        });
     }
     for button in Button::ALL.into_iter().filter(|_| shown.player) {
         let (cx, cy, r) = button.spot();
@@ -711,13 +732,15 @@ mod tests {
 
         let clips = Shown { page: Page::Clipboard, clip_rows: 3, ..BOTH };
         assert_eq!(hit(clip_row(1).x + 40.0, clip_row(1).y + 5.0, clips), Some(Hit::ClipRow(1)));
-        assert_eq!(hit(clip_row(4).x + 40.0, clip_row(4).y + 5.0, clips), None, "rows that are not drawn");
+        assert_eq!(hit(clip_row(3).x + 40.0, clip_row(3).y + 5.0, clips), None, "rows that are not drawn");
+        assert_eq!(hit(clip_row(1).x + clip_row(1).w - 10.0, clip_row(1).y + 5.0, clips), Some(Hit::ClipPin(1)));
+        assert_eq!(hit(CLIP_SEARCH.x + 20.0, CLIP_SEARCH.y + 5.0, clips), Some(Hit::ClipSearch));
+        const { assert!(CLIP_SEARCH.x + CLIP_SEARCH.w < CLIP_CLEAR.x && CLIP_SEARCH.w > 120.0) };
         assert_eq!(hit(CLIP_CLEAR.x + 10.0, CLIP_CLEAR.y + 5.0, clips), Some(Hit::ClipClear));
-        let empty = Shown { clip_rows: 0, ..clips };
-        assert_eq!(hit(CLIP_CLEAR.x + 10.0, CLIP_CLEAR.y + 5.0, empty), None, "nothing to clear");
         // The dashboard's parts do not answer while the clipboard page is open.
         assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, clips), None);
-        assert!(clip_row(CLIP_ROWS - 1).y + 26.0 <= CLIP_CARD.y + CLIP_CARD.h);
+        assert!(clip_row(CLIP_ROWS - 1).y + 36.0 <= CLIP_CARD.y + CLIP_CARD.h);
+        assert!(CLIP_SEARCH.y + CLIP_SEARCH.h < clip_row(0).y);
     }
 
     #[test]

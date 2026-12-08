@@ -49,6 +49,8 @@ pub struct Gfx {
     fit_cache: std::cell::RefCell<[Option<Fitted>; 3 + crate::dashboard::CLIP_ROWS]>,
     /// The cover art as a Direct2D bitmap, by picture id.
     art: std::cell::RefCell<Option<(u64, ID2D1Bitmap)>>,
+    /// Thumbnails of copied pictures as Direct2D bitmaps, by picture key, oldest first.
+    thumbs: std::cell::RefCell<Vec<(u64, ID2D1Bitmap)>>,
     _dcomp_device: IDCompositionDevice,
     _dcomp_target: Option<IDCompositionTarget>,
     _dcomp_visual: IDCompositionVisual,
@@ -136,6 +138,7 @@ impl Gfx {
                 round,
                 fit_cache: Default::default(),
                 art: Default::default(),
+                thumbs: Default::default(),
                 _dcomp_device: dcomp_device,
                 _dcomp_target: dcomp_target,
                 _dcomp_visual: dcomp_visual,
@@ -439,6 +442,29 @@ impl Gfx {
             *cache = Some((art.id, bitmap.cast().ok()?));
         }
         let bitmap = &cache.as_ref()?.1;
+        let brush = D2D1_BRUSH_PROPERTIES { opacity, transform: place };
+        unsafe { self.ctx.CreateBitmapBrush(bitmap, None, Some(&brush)) }.ok()
+    }
+
+    /// A brush that paints the thumbnail of a copied picture, placed by `place`.
+    fn thumb_brush(&self, image: &crate::clip_image::Image, place: Matrix3x2, opacity: f32) -> Option<ID2D1BitmapBrush1> {
+        let mut cache = self.thumbs.borrow_mut();
+        if !cache.iter().any(|(key, _)| *key == image.key) {
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                colorContext: ManuallyDrop::new(None),
+            };
+            let size = D2D_SIZE_U { width: image.thumb_w, height: image.thumb_h };
+            let bitmap = unsafe { self.ctx.CreateBitmap(size, Some(image.thumb.as_ptr() as *const std::ffi::c_void), image.thumb_w * 4, &props) }.ok()?;
+            if cache.len() >= 12 {
+                cache.remove(0);
+            }
+            cache.push((image.key, bitmap.cast().ok()?));
+        }
+        let bitmap = &cache.iter().find(|(key, _)| *key == image.key)?.1;
         let brush = D2D1_BRUSH_PROPERTIES { opacity, transform: place };
         unsafe { self.ctx.CreateBitmapBrush(bitmap, None, Some(&brush)) }.ok()
     }
@@ -979,7 +1005,20 @@ mod preview {
         ]
         .into_iter()
         .take(n)
-        .map(|(text, secs)| crate::clipboard::Clip { text: text.into(), at: ago(secs) })
+        .enumerate()
+        .map(|(i, (text, secs))| crate::clipboard::Clip { text: text.into(), at: ago(secs), pinned: i == 1, image: None })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut clip)| {
+            // The third entry is a picture: a blue to orange gradient, 16:10.
+            if i == 2 {
+                let dib = crate::clip_image::test_dib(320, 200, 32, false, |x, y| [(255 - x * 255 / 319) as u8, (y * 120 / 199) as u8, (x * 255 / 319) as u8]);
+                clip.image = crate::clip_image::from_dib(&dib);
+                clip.text.clear();
+            }
+            clip
+        })
         .collect()
     }
 
@@ -997,6 +1036,25 @@ mod preview {
         }
         let list = sample_clips(clips);
         shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
+    }
+
+    /// The clipboard page with a search typed in: only the copies that match are listed.
+    pub fn render_clipboard_search(scale: f32, query: &str) -> (u32, u32, Vec<u8>) {
+        let mut island = island(Style::Notch, true);
+        island.page = crate::dashboard::Page::Clipboard;
+        island.retarget();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(true, "12:44");
+        motion.set_page(crate::dashboard::Page::Clipboard);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        crate::clipboard::set_query(query);
+        let list: Vec<_> = sample_clips(7).into_iter().filter(|c| c.title().to_lowercase().contains(&query.to_lowercase())).collect();
+        let edit = crate::settings::TextEdit::new(query);
+        let shot = shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: Some(&edit), time: 0.3 });
+        crate::clipboard::set_query("");
+        shot
     }
 
     /// The Agents page with sample usage.
@@ -1354,7 +1412,10 @@ mod preview {
         shots.push(("slide_75", render_slide(2.0, 0.75)));
         shots.push(("clipboard", render_clipboard(2.0, 7, None)));
         shots.push(("clipboard_1x", render_clipboard(1.0, 7, None)));
-        shots.push(("clipboard_hover", render_clipboard(2.0, 5, Some(crate::dashboard::Target::ClipRow(1)))));
+        shots.push(("clipboard_hover", render_clipboard(2.0, 7, Some(crate::dashboard::Target::ClipRow(1)))));
+        shots.push(("clipboard_empty", render_clipboard(2.0, 0, None)));
+        shots.push(("clipboard_search", render_clipboard_search(2.0, "e")));
+        shots.push(("clipboard_nomatch", render_clipboard_search(2.0, "zzz")));
         shots.push(("clipboard_empty", render_clipboard(2.0, 0, None)));
         shots.push(("idle_music", render_music(Style::Notch, 3.0, &ready)));
         shots.push(("idle_music_1x", render_music(Style::Notch, 1.0, &ready)));

@@ -90,28 +90,11 @@ impl Gfx {
         let m = self.begin_card(&c, o, a, pose);
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
-        let left = c.x + 18.0;
+        let scale = o.scale;
 
-        self.text_at(&utf16("Clipboard"), &fonts.greeting, muted, a, o.at(left, c.y + 27.0), Align::Left);
-        let clips = scene.clips;
-        if clipboard::just_copied() {
-            self.text_at(&utf16("Copied"), &fonts.greeting, accent, a, o.at(left + 72.0, c.y + 27.0), Align::Left);
-        } else if !clips.is_empty() {
-            let count = if clips.len() > layout::CLIP_ROWS {
-                format!("newest {} of {}", layout::CLIP_ROWS, clips.len())
-            } else {
-                format!("{} saved", clips.len())
-            };
-            self.text_at(&utf16(&count), &fonts.label, muted, a * 0.7, o.at(left + 72.0, c.y + 27.0), Align::Left);
-        }
-
-        if clips.is_empty() {
-            let middle = c.x + c.w / 2.0;
-            self.text_at(&utf16("Nothing copied yet"), &fonts.date, white, a, o.at(middle, c.y + 112.0), Align::Center);
-            self.text_at(&utf16("Text you copy shows up here"), &fonts.label, muted, a, o.at(middle, c.y + 134.0), Align::Center);
-            self.clear_pose();
-            return;
-        }
+        let copied = clipboard::just_copied();
+        let title = if copied { "Copied" } else { "Clipboard" };
+        self.text_at(&utf16(title), &fonts.greeting, if copied { accent } else { muted }, a, o.at(c.x + 18.0, c.y + 26.5), Align::Left);
 
         // Each part swells about its own centre, on top of the card's pose.
         let place = |card: &Card, bubble: f32| {
@@ -119,26 +102,123 @@ impl Gfx {
             self.set_matrix(then(pose_matrix(at, Pose { scale: bubble.max(0.2), dy: 0.0 }), m));
         };
 
+        self.search_field(scene, o, a);
+
         let button = layout::CLIP_CLEAR;
         place(&button, scene.motion.bubbles.scale(Target::ClipClear));
-        let size = (button.w * o.scale, button.h * o.scale);
-        self.fill_round(o.at(button.x, button.y), size, button.h / 2.0 * o.scale, self.look.track, a * 0.8);
-        self.text_at(&utf16("Clear"), &fonts.side_text, white, a, o.at(button.x + button.w / 2.0, button.y + 17.5), Align::Center);
+        self.fill_round(o.at(button.x, button.y), (button.w * scale, button.h * scale), button.h / 2.0 * scale, look.track, a * 0.8);
+        self.text_at(&utf16("Clear"), &fonts.side_text, white, a, o.at(button.x + button.w / 2.0, button.y + button.h / 2.0 + 4.5), Align::Center);
+        place(&c, 1.0);
 
-        for (i, clip) in clips.iter().take(layout::CLIP_ROWS).enumerate() {
+        let clips = scene.clips;
+        if clips.is_empty() {
+            let middle = c.x + c.w / 2.0;
+            let (head, tail) = if clipboard::query().trim().is_empty() {
+                ("Nothing copied yet".to_string(), "Text and pictures you copy show up here".to_string())
+            } else {
+                ("No matches".to_string(), format!("Nothing copied has \u{201c}{}\u{201d} in it", clipboard::query().trim()))
+            };
+            let tail = self.fit_text(&tail, &fonts.label, c.w - 48.0, scale);
+            self.text_at(&utf16(&head), &fonts.date, white, a, o.at(middle, c.y + 118.0), Align::Center);
+            self.text_at(&tail, &fonts.label, muted, a, o.at(middle, c.y + 140.0), Align::Center);
+            self.clear_pose();
+            return;
+        }
+
+        let first = clipboard::scroll().min(clips.len().saturating_sub(1));
+        for (i, clip) in clips.iter().skip(first).take(layout::CLIP_ROWS).enumerate() {
             let row = layout::clip_row(i);
             let bubble = scene.motion.bubbles.scale(Target::ClipRow(i));
             place(&row, bubble);
             // Brighter while the pointer is on it.
             let lit = ((bubble - 1.0) / 0.012).clamp(0.0, 1.0);
-            let rgb = (ROW.0 + 0.04 * lit, ROW.1 + 0.045 * lit, ROW.2 + 0.055 * lit);
-            self.fill_round(o.at(row.x, row.y), (row.w * o.scale, row.h * o.scale), self.r_row() * o.scale, rgb, a);
+            let mut rgb = (ROW.0 + 0.04 * lit, ROW.1 + 0.045 * lit, ROW.2 + 0.055 * lit);
+            if clip.pinned {
+                rgb = (rgb.0 + (accent.0 - rgb.0) * 0.1, rgb.1 + (accent.1 - rgb.1) * 0.1, rgb.2 + (accent.2 - rgb.2) * 0.1);
+            }
+            self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), self.r_row() * scale, rgb, a);
+
+            let mut text_x = row.x + 14.0;
+            if let Some(image) = &clip.image {
+                // The picture, shrunk to fit a 44 x 28 box.
+                let fit = (44.0 / image.thumb_w as f32).min(28.0 / image.thumb_h as f32);
+                let (w, h) = (image.thumb_w as f32 * fit, image.thumb_h as f32 * fit);
+                let (x, y) = (row.x + 8.0 + (44.0 - w) / 2.0, row.y + (row.h - h) / 2.0);
+                let (px, py) = o.at(x, y);
+                let radius = 6.0 * scale;
+                let corners = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: px, top: py, right: px + w * scale, bottom: py + h * scale }, radiusX: radius, radiusY: radius };
+                let spot = Matrix3x2 { m11: fit * scale, m12: 0.0, m21: 0.0, m22: fit * scale, m31: px, m32: py };
+                match self.thumb_brush(image, spot, a) {
+                    Some(brush) => unsafe { self.ctx.FillRoundedRectangle(&corners, &brush) },
+                    None => self.glyph(icons_data::IMAGE, (px + w * scale / 2.0, py + h * scale / 2.0), 18.0 * scale, Ink::new(muted, a)),
+                }
+                text_x = row.x + 8.0 + 44.0 + 12.0;
+            }
+            let ink_y = row.y + row.h / 2.0 + 4.5;
+
+            // Pin: lit when pinned, faint otherwise and clearer under the pointer.
+            let pin = (row.x + row.w - 24.0, row.y + row.h / 2.0);
+            let (pin_rgb, pin_a) = if clip.pinned { (accent, 1.0) } else { (muted, 0.3 + 0.4 * lit) };
+            self.glyph(icons_data::PIN, o.at(pin.0, pin.1), 15.0 * scale, Ink::new(pin_rgb, a * pin_a));
 
             let age = utf16(&clipboard::ago(clip.at.elapsed().as_secs()));
-            self.text_at(&age, &fonts.label, muted, a, o.at(row.x + row.w - 12.0, row.y + 17.5), Align::Right);
-            let text = self.cached_fit(3 + i, &clipboard::preview(&clip.text), &fonts.label, row.w - 24.0 - 44.0, o.scale);
-            self.text_at(&text, &fonts.label, white, a, o.at(row.x + 12.0, row.y + 17.5), Align::Left);
+            self.text_at(&age, &fonts.label, muted, a * 0.9, o.at(row.x + row.w - 44.0, ink_y), Align::Right);
+            let room = row.x + row.w - 44.0 - 36.0 - text_x;
+            let text = self.cached_fit(3 + i, &clip.title(), &fonts.label, room, scale);
+            self.text_at(&text, &fonts.label, white, a, o.at(text_x, ink_y), Align::Left);
+        }
+
+        // A slim scroll bar when there is more than the rows show.
+        if clips.len() > layout::CLIP_ROWS {
+            self.clear_pose();
+            place(&c, 1.0);
+            let (top, bottom) = (layout::clip_row(0).y + 4.0, layout::clip_row(layout::CLIP_ROWS - 1).y + 32.0);
+            let (track, share) = (bottom - top, layout::CLIP_ROWS as f32 / clips.len() as f32);
+            let along = first as f32 / (clips.len() - layout::CLIP_ROWS) as f32;
+            let x = c.x + c.w - 5.5;
+            self.fill_round(o.at(x, top), (3.0 * scale, track * scale), 1.5 * scale, look.track, a * 0.5);
+            self.fill_round(o.at(x, top + (track - track * share) * along), (3.0 * scale, track * share * scale), 1.5 * scale, muted, a * 0.8);
         }
         self.clear_pose();
+    }
+
+    /// The search field between the title and the Clear button.
+    fn search_field(&self, scene: &Scene, o: Origin, a: f32) {
+        let (look, fonts) = (&self.look, &self.fonts);
+        let (white, accent, muted) = (look.hour, look.accent, look.suffix);
+        let (f, scale) = (layout::CLIP_SEARCH, o.scale);
+        let radius = f.h / 2.0 * scale;
+        self.fill_round(o.at(f.x, f.y), (f.w * scale, f.h * scale), radius, look.card_active, a);
+        let ink_y = f.y + f.h / 2.0 + 4.5;
+        let query = clipboard::query();
+        let lit = if scene.typing.is_some() { accent } else { muted };
+        self.glyph(icons_data::SEARCH, o.at(f.x + 16.0, f.y + f.h / 2.0), 13.0 * scale, Ink::new(lit, a * 0.9));
+        let left = f.x + 30.0;
+        let clip = D2D_RECT_F { left: o.at(left, 0.0).0, top: o.at(0.0, f.y).1, right: o.at(f.x + f.w - 12.0, 0.0).0, bottom: o.at(0.0, f.y + f.h).1 };
+        match scene.typing {
+            Some(edit) => {
+                self.color(accent, a * 0.7);
+                let rim = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: o.at(f.x, 0.0).0 + 0.5, top: o.at(0.0, f.y).1 + 0.5, right: o.at(f.x + f.w, 0.0).0 - 0.5, bottom: o.at(0.0, f.y + f.h).1 - 0.5 }, radiusX: radius, radiusY: radius };
+                unsafe { self.ctx.DrawRoundedRectangle(&rim, &self.brush, scale.max(1.0), None::<&ID2D1StrokeStyle>) };
+                let before = self.measure(&utf16(&edit.before_caret()), &fonts.label) / scale;
+                let shift = (before - (f.w - 46.0) + 2.0).max(0.0);
+                unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
+                if edit.is_empty() {
+                    self.text_at(&utf16("Search copies"), &fonts.label, muted, a * 0.7, o.at(left, ink_y), Align::Left);
+                } else {
+                    self.text_at(&utf16(&edit.text()), &fonts.label, white, a, o.at(left - shift, ink_y), Align::Left);
+                }
+                let blink = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() / 530).is_multiple_of(2);
+                if blink {
+                    self.fill_round(o.at(left + before - shift, f.y + 7.0), (1.5 * scale, (f.h - 14.0) * scale), 0.0, white, a);
+                }
+                unsafe { self.ctx.PopAxisAlignedClip() };
+            }
+            None if query.trim().is_empty() => self.text_at(&utf16("Search copies"), &fonts.label, muted, a * 0.8, o.at(left, ink_y), Align::Left),
+            None => {
+                let fitted = self.fit_text(&query, &fonts.label, f.w - 46.0, scale);
+                self.text_at(&fitted, &fonts.label, white, a, o.at(left, ink_y), Align::Left);
+            }
+        }
     }
 }

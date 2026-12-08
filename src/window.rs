@@ -42,6 +42,7 @@ thread_local! {
     /// The caret blinks: the main loop draws again.
     pub static TYPING_TICK: Cell<bool> = const { Cell::new(false) };
     /// The text being typed into one of the island's fields, while one has the keyboard.
+    static FIELD: Cell<Field> = const { Cell::new(Field::Note) };
     static TYPING: RefCell<Option<crate::settings::TextEdit>> = const { RefCell::new(None) };
     /// The window that had the focus before, to give it back.
     static RETURN_TO: Cell<HWND> = Cell::new(HWND::default());
@@ -132,19 +133,28 @@ pub fn typing_snapshot() -> Option<crate::settings::TextEdit> {
     TYPING.with(|t| t.borrow().clone())
 }
 
+/// Which field the keyboard is typing into.
+#[derive(Clone, Copy, PartialEq)]
+enum Field {
+    Note,
+    Search,
+}
+
 fn typing() -> bool {
     TYPING.with(|t| t.borrow().is_some())
 }
 
 /// Gives a field of the island the keyboard. The window never takes the focus by itself, so it
 /// is allowed to for as long as something is being typed.
-fn begin_typing(hwnd: HWND) {
+fn begin_typing(hwnd: HWND, field: Field) {
     if typing() {
         return;
     }
     unsafe {
         RETURN_TO.set(GetForegroundWindow());
-        TYPING.with(|t| *t.borrow_mut() = Some(crate::settings::TextEdit::new("")));
+        FIELD.set(field);
+        let start = if field == Field::Search { crate::clipboard::query() } else { String::new() };
+        TYPING.with(|t| *t.borrow_mut() = Some(crate::settings::TextEdit::new(&start)));
         with_island(|i| i.typing = true);
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !(WS_EX_NOACTIVATE.0 as isize));
@@ -179,6 +189,10 @@ fn type_with(change: impl FnOnce(&mut crate::settings::TextEdit)) {
             change(edit);
         }
     });
+    if FIELD.get() == Field::Search {
+        crate::clipboard::set_query(&typing_snapshot().map(|e| e.text()).unwrap_or_default());
+        CLIP_TICK.set(true);
+    }
     TYPING_TICK.set(true);
 }
 
@@ -272,7 +286,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             sources: rows,
             floating: i.floating() > 0.6,
             page: i.page,
-            clip_rows: crate::clipboard::count().min(dashboard::CLIP_ROWS),
+            clip_rows: crate::clipboard::visible_rows(),
             note_rows: crate::notes::all().len().min(dashboard::NOTE_ROWS),
             shelf_rows: crate::shelf::all().len().min(dashboard::SHELF_ROWS),
         };
@@ -547,12 +561,24 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             }
                         }
                         Some(Hit::Card(dock)) => toggle_dock(dock),
-                        Some(Hit::Floating(Floating::Page(page))) => with_island(|i| i.page = page),
+                        Some(Hit::Floating(Floating::Page(page))) => {
+                            end_typing(hwnd);
+                            with_island(|i| i.page = page);
+                        }
                         Some(Hit::Floating(Floating::Settings)) => crate::settings::open(),
                         Some(Hit::ClipRow(i)) => {
-                            crate::clipboard::copy_back(hwnd, i);
+                            if let Some(entry) = crate::clipboard::resolve(i) {
+                                crate::clipboard::copy_back(hwnd, entry);
+                            }
                             CLIP_TICK.set(true);
                         }
+                        Some(Hit::ClipPin(i)) => {
+                            if let Some(entry) = crate::clipboard::resolve(i) {
+                                crate::clipboard::toggle_pin(entry);
+                            }
+                            CLIP_TICK.set(true);
+                        }
+                        Some(Hit::ClipSearch) => begin_typing(hwnd, Field::Search),
                         Some(Hit::ShelfItem(i)) => {
                             // A press that did not turn into a drag opens the item.
                             if SHELF_PRESS.take().is_some()
@@ -566,7 +592,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             crate::shelf::remove(i);
                             SHELF_TICK.set(true);
                         }
-                        Some(Hit::NoteField) => begin_typing(hwnd),
+                        Some(Hit::NoteField) => begin_typing(hwnd, Field::Note),
                         Some(Hit::NoteRow(i)) => {
                             if let Some(note) = crate::notes::all().get(i) {
                                 crate::clipboard::put_text(hwnd, note);
@@ -623,6 +649,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     if i.page == dashboard::Page::Agents && i.expanded() && tools > 0 && notches != 0 {
                         i.agent = if notches < 0 { (i.agent + 1).min(tools - 1) } else { i.agent.saturating_sub(1) };
                     }
+                    if i.page == dashboard::Page::Clipboard && i.expanded() && notches != 0 {
+                        crate::clipboard::scroll_by(if notches < 0 { 1 } else { -1 });
+                        CLIP_TICK.set(true);
+                    }
                 });
                 LRESULT(0)
             }
@@ -641,7 +671,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_KEYDOWN if typing() => {
                 use crate::settings::TextEdit;
                 match VIRTUAL_KEY(wparam.0 as u16) {
-                    VK_ESCAPE => end_typing(hwnd),
+                    VK_ESCAPE => {
+                        if FIELD.get() == Field::Search {
+                            crate::clipboard::set_query("");
+                            CLIP_TICK.set(true);
+                        }
+                        end_typing(hwnd);
+                    }
+                    VK_RETURN if FIELD.get() == Field::Search => end_typing(hwnd),
                     VK_RETURN => {
                         let text = typing_snapshot().map(|e| e.text()).unwrap_or_default();
                         if crate::notes::add(&text) {
