@@ -446,7 +446,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dashboard::{BUBBLE_ROOM, Floating, Page};
+    use crate::dashboard::{BUBBLE_ROOM, Floating};
 
     #[test]
     fn the_region_covers_the_island_and_its_buttons_only() {
@@ -474,15 +474,16 @@ mod tests {
                 for f in Floating::ALL {
                     let (cx, cy, r) = f.spot();
                     assert!(inside(cx, cy), "{f:?} centre at {scale}x");
+                    if cx.abs() < 260.0 {
+                        continue;
+                    }
                     // A button swollen by the pointer, or bouncing past it, is still inside.
                     assert!(inside(cx + cx.signum() * r * 1.2, cy), "{f:?} swollen at {scale}x");
                     assert!(!inside(cx + cx.signum() * (r * BUBBLE_ROOM + 8.0), cy), "{f:?} has room to spare at {scale}x");
                 }
                 // The strips from the body to the buttons, and between the page buttons.
-                assert!(inside(268.0, 34.0) && inside(-268.0, 34.0) && inside(-268.0, 80.0));
-                let (px, _, _) = Floating::Page(Page::Dashboard).spot();
-                assert!(inside(px, 57.0), "between the page buttons");
-                assert!(!inside(px - 30.0, 57.0), "beside the page buttons");
+                assert!(inside(268.0, 34.0), "the strip to the gear");
+                assert!(!inside(-296.0, 34.0), "nothing floats left of the notch any more");
                 assert!(!inside(296.0, 34.0 + 17.0 * BUBBLE_ROOM + 8.0), "under the gear");
 
                 let _ = DeleteObject(region.into());

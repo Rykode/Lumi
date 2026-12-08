@@ -24,14 +24,23 @@ impl Gfx {
             let (center, radius) = (o.at(cx, cy), r * o.scale);
             self.set_matrix(pose_matrix(center, Pose { scale: ((0.6 + 0.4 * a) * bubble).max(0.2), dy: 0.0 }));
 
-            let (fill, ink) = if active { (CARD_ACTIVE, self.look.accent) } else { ((0.0, 0.0, 0.0), self.look.suffix) };
+            // The page buttons sit on the notch itself; the gear floats beside it.
+            let inside = cx.abs() < 260.0;
+            let (fill, ink) = match (active, inside) {
+                (true, _) => (CARD_ACTIVE, self.look.accent),
+                (false, true) => (CARD, self.look.suffix),
+                (false, false) => ((0.0, 0.0, 0.0), self.look.suffix),
+            };
             self.disc(center, radius, fill, a);
-            // A faint rim keeps the black disc visible on a dark wallpaper.
-            self.color(TRACK, a * 0.7);
-            let rim = D2D1_ELLIPSE { point: Vector2 { x: center.0, y: center.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
-            unsafe { self.ctx.DrawEllipse(&rim, &self.brush, o.scale, None::<&ID2D1StrokeStyle>) };
+            if !inside {
+                // A faint rim keeps the black disc visible on a dark wallpaper.
+                self.color(TRACK, a * 0.7);
+                let rim = D2D1_ELLIPSE { point: Vector2 { x: center.0, y: center.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
+                unsafe { self.ctx.DrawEllipse(&rim, &self.brush, o.scale, None::<&ID2D1StrokeStyle>) };
+            }
 
-            let u = o.scale;
+            // The icons are drawn for a 17 DIP button.
+            let u = o.scale * r / 17.0;
             match f {
                 Floating::Page(Page::Dashboard) => {
                     let (size, gap) = (6.6 * u, 2.6 * u);

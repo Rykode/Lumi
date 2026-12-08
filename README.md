@@ -22,7 +22,7 @@ Set your city from the settings window, or put it on the first line of `%APPDATA
 - Hover: expand into the dashboard (clock and week, weather, CPU and memory, music)
 - Music: previous, play/pause, next, click or drag the wave to seek; click the player row for the music app's own volume, with an arrow that opens a volume slider for every app making sound
 - Right click, anywhere on the notch: pin it open, or let it go
-- Round buttons beside the open notch: the grid and clipboard buttons on the left switch pages, the gear on the right opens the settings window
+- Open notch: the grid and clipboard buttons at its top switch pages; the gear beside it on the right opens the settings window
 - Clipboard page: the text you copy while Lumi runs, newest first. Click an entry to copy it again, Clear to empty the list. It is kept in memory only, and anything a password manager marks private is skipped
 - Settings: notch or pill, Celsius or Fahrenheit, what the closed notch shows, clipboard history on or off, city, start with Windows, and Quit Lumi. Saved in `%APPDATA%\Lumi\settings.txt`
 - Click the clock, weather or system card: a dock opens under the music player (a month calendar, the next hours, network and drives). Click again to close it. On the weather card, click the city name to change the city

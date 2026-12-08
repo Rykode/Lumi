@@ -7,13 +7,16 @@ pub struct Card {
     pub h: f32,
 }
 
-pub const CLOCK: Card = Card { x: -246.0, y: 14.0, w: 196.0, h: 142.0 };
-pub const WEATHER: Card = Card { x: -42.0, y: 14.0, w: 150.0, h: 142.0 };
-pub const SYSTEM: Card = Card { x: 116.0, y: 14.0, w: 130.0, h: 142.0 };
+/// The strip along the top of the open notch that holds the page buttons.
+pub const BAR: f32 = 30.0;
+
+pub const CLOCK: Card = Card { x: -246.0, y: 14.0 + BAR, w: 196.0, h: 142.0 };
+pub const WEATHER: Card = Card { x: -42.0, y: 14.0 + BAR, w: 150.0, h: 142.0 };
+pub const SYSTEM: Card = Card { x: 116.0, y: 14.0 + BAR, w: 130.0, h: 142.0 };
 /// The music player, a full-width row under the other cards.
-pub const MEDIA: Card = Card { x: -246.0, y: 164.0, w: 492.0, h: 66.0 };
+pub const MEDIA: Card = Card { x: -246.0, y: 164.0 + BAR, w: 492.0, h: 66.0 };
 /// Where a dock starts: under the player row.
-pub const DOCK_Y: f32 = 238.0;
+pub const DOCK_Y: f32 = 238.0 + BAR;
 
 /// More detail for one part of the dashboard, shown under the player when its card is clicked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -233,7 +236,7 @@ pub enum Page {
     Clipboard,
 }
 
-/// A round button floating beside the open notch.
+/// A round button: the page buttons sit in the open notch's top strip, settings floats beside it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Floating {
     Page(Page),
@@ -246,8 +249,8 @@ impl Floating {
     /// Centre and radius, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
         match self {
-            Floating::Page(Page::Dashboard) => (-296.0, 34.0, 17.0),
-            Floating::Page(Page::Clipboard) => (-296.0, 80.0, 17.0),
+            Floating::Page(Page::Dashboard) => (-19.0, BAR / 2.0 + 1.0, 13.0),
+            Floating::Page(Page::Clipboard) => (19.0, BAR / 2.0 + 1.0, 13.0),
             Floating::Settings => (296.0, 34.0, 17.0),
         }
     }
@@ -257,12 +260,13 @@ impl Floating {
 /// pointer (and bouncing on release) is not cut off by the window region.
 pub const BUBBLE_ROOM: f32 = 1.25;
 
-/// Outlines (in pixels) of the floating buttons and of the strips joining each to the body, so
+/// Outlines (in pixels) of the buttons outside the body and of the strips joining each to it, so
 /// the pointer can cross the gap without leaving the window and closing the notch.
 pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f32)>> {
     let mid = canvas_w / 2.0;
-    let mut shapes: Vec<Vec<(f32, f32)>> = Floating::ALL
+    Floating::ALL
         .into_iter()
+        .filter(|f| f.spot().0.abs() > 260.0)
         .flat_map(|f| {
             let (cx, cy, r) = f.spot();
             let wide = r * BUBBLE_ROOM + grow;
@@ -277,22 +281,16 @@ pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f3
             let strip = vec![(from * scale, (cy - r) * scale), (to * scale, (cy - r) * scale), (to * scale, (cy + r) * scale), (from * scale, (cy + r) * scale)];
             [circle, strip]
         })
-        .collect();
-    // The two page buttons are joined too, so the pointer can slide from one to the other.
-    let ((x, top, r), (_, bottom, _)) = (Floating::Page(Page::Dashboard).spot(), Floating::Page(Page::Clipboard).spot());
-    let r = r + grow;
-    let (l, rt) = ((mid + x - r) * scale, (mid + x + r) * scale);
-    shapes.push(vec![(l, top * scale), (rt, top * scale), (rt, bottom * scale), (l, bottom * scale)]);
-    shapes
+        .collect()
 }
 
 /// The clipboard page: one card holding a header and the newest entries.
-pub const CLIP_CARD: Card = Card { x: -246.0, y: 14.0, w: 492.0, h: 216.0 };
-pub const CLIP_CLEAR: Card = Card { x: 246.0 - 84.0, y: 14.0 + 10.0, w: 70.0, h: 26.0 };
+pub const CLIP_CARD: Card = Card { x: -246.0, y: 14.0 + BAR, w: 492.0, h: 216.0 };
+pub const CLIP_CLEAR: Card = Card { x: 246.0 - 84.0, y: 14.0 + BAR + 10.0, w: 70.0, h: 26.0 };
 pub const CLIP_ROWS: usize = 6;
 
 pub fn clip_row(i: usize) -> Card {
-    Card { x: -246.0 + 10.0, y: 14.0 + 46.0 + 28.0 * i as f32, w: 472.0, h: 26.0 }
+    Card { x: -246.0 + 10.0, y: 14.0 + BAR + 46.0 + 28.0 * i as f32, w: 472.0, h: 26.0 }
 }
 
 /// Which parts of the open notch are drawn, and so can be hit.
@@ -486,7 +484,7 @@ mod tests {
         let cards = [CLOCK, WEATHER, SYSTEM];
         for c in cards.into_iter().chain([MEDIA]) {
             assert!(c.x >= -260.0 + 14.0 - 0.01 && c.x + c.w <= 260.0 - 14.0 + 0.01);
-            assert!(c.y >= 12.0 && c.y + c.h <= 242.0 - 12.0);
+            assert!(c.y >= 12.0 && c.y + c.h <= 242.0 + BAR - 12.0);
         }
         assert!((DOCK_Y - (MEDIA.y + MEDIA.h) - 8.0).abs() < 0.01);
         for dock in [Dock::Clock, Dock::Weather, Dock::System, Dock::Music] {
@@ -590,9 +588,13 @@ mod tests {
             assert_eq!(hit(cx, cy, BOTH), Some(Hit::Floating(f)));
             assert_ne!(hit(cx, cy, Shown { floating: false, ..BOTH }), Some(Hit::Floating(f)));
         }
-        // Floating buttons sit outside the 520-wide body and do not overlap each other.
+        // The page buttons sit in the top strip above the cards; settings floats outside the 520-wide body.
         for f in Floating::ALL {
-            assert!(f.spot().0.abs() - f.spot().2 > 260.0);
+            let (cx, cy, r) = f.spot();
+            match f {
+                Floating::Settings => assert!(cx.abs() - r > 260.0),
+                Floating::Page(_) => assert!(cy + r < CLOCK.y && cx.abs() + r < 100.0),
+            }
         }
         let (a, b) = (Floating::Page(Page::Dashboard).spot(), Floating::Page(Page::Clipboard).spot());
         assert!(((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() > a.2 + b.2);
@@ -615,19 +617,8 @@ mod tests {
                 assert!(shape.iter().all(|p| p.0 >= 0.0 && p.0 <= 680.0 * scale && p.1 >= 0.0 && p.1 <= 505.0 * scale));
             }
         }
-        // Three buttons, each with a strip across the gap to the body, and one joining the page buttons.
-        let shapes = floating_region(680.0, 1.0, 0.0);
-        assert_eq!(shapes.len(), 7);
-        // The pointer can slide between the page buttons without leaving the region.
-        let (x, y_top, _) = Floating::Page(Page::Dashboard).spot();
-        let (_, y_bottom, _) = Floating::Page(Page::Clipboard).spot();
-        let (px, py) = (340.0 + x, (y_top + y_bottom) / 2.0);
-        let inside = |s: &Vec<(f32, f32)>| {
-            let (min, max) = s.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
-            let (top, bottom) = s.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
-            px >= min && px <= max && py >= top && py <= bottom
-        };
-        assert!(shapes.iter().any(inside));
+        // Only the settings button is outside the body: its circle, and a strip across the gap to the body.
+        assert_eq!(floating_region(680.0, 1.0, 0.0).len(), 2);
     }
 
     #[test]
