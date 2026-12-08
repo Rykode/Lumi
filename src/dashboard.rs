@@ -8,7 +8,7 @@ pub struct Card {
 }
 
 /// The strip along the top of the open notch that holds the page buttons.
-pub const BAR: f32 = 36.0;
+pub const BAR: f32 = 37.0;
 
 pub const CLOCK: Card = Card { x: -246.0, y: 14.0 + BAR, w: 196.0, h: 142.0 };
 pub const WEATHER: Card = Card { x: -42.0, y: 14.0 + BAR, w: 150.0, h: 142.0 };
@@ -270,7 +270,7 @@ pub enum Floating {
 pub fn tab(page: Page) -> Card {
     let (gap, count) = (6.0, Page::ALL.len() as f32);
     let w = (492.0 - gap * (count - 1.0)) / count;
-    Card { x: -246.0 + page.index() as f32 * (w + gap), y: 3.0, w, h: 30.0 }
+    Card { x: -246.0 + page.index() as f32 * (w + gap), y: 7.0, w, h: 36.0 }
 }
 
 /// How far the pages slide when they change: the width of the body.
