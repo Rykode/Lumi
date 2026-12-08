@@ -47,8 +47,8 @@ impl Gfx {
         let swell = scene.motion.bubbles.scale(layout::Target::Arrow);
         self.set_matrix(then(pose_matrix(o.at(ax, ay), Pose { scale: swell, dy: 0.0 }), m));
         self.fill_round(o.at(ax - r + 1.0, ay - r + 1.0), (2.0 * (r - 1.0) * s, 2.0 * (r - 1.0) * s), (r - 1.0) * s, TRACK, a * 0.55);
-        let chevron = if scene.island.sources_open { lucide::CHEVRON_UP } else { lucide::CHEVRON_DOWN };
-        self.lucide(chevron, o.at(ax, ay), 17.0 * s, Ink::line((0.85, 0.89, 0.97), a).weight(2.2));
+        let chevron = if scene.island.sources_open { icons_data::CARET_UP } else { icons_data::CARET_DOWN };
+        self.glyph(chevron, o.at(ax, ay), 17.0 * s, Ink::new((0.85, 0.89, 0.97), a));
         self.set_matrix(m);
 
         // Every source of sound: the system, then each app, with the music app highlighted.
@@ -87,12 +87,11 @@ impl Gfx {
     /// A speaker icon: more waves the louder it is, a cross when silent.
     fn speaker(&self, o: Origin, (cx, cy): (f32, f32), level: f32, silent: bool, alpha: f32) {
         let icon = match level {
-            _ if silent || level <= 0.0 => lucide::VOLUME_X,
-            l if l < 0.34 => lucide::VOLUME,
-            l if l < 0.67 => lucide::VOLUME_1,
-            _ => lucide::VOLUME_2,
+            _ if silent || level <= 0.0 => icons_data::SPEAKER_X,
+            l if l < 0.5 => icons_data::SPEAKER_LOW,
+            _ => icons_data::SPEAKER_HIGH,
         };
-        self.lucide(icon, o.at(cx, cy), 20.0 * o.scale, Ink::line((0.85, 0.89, 0.97), alpha * if silent { 0.6 } else { 1.0 }));
+        self.glyph(icon, o.at(cx, cy), 20.0 * o.scale, Ink::new((0.85, 0.89, 0.97), alpha * if silent { 0.6 } else { 1.0 }));
     }
 
     /// The month as a calendar: its name and counts on the left, the Monday-first grid on the right.

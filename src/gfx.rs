@@ -19,7 +19,7 @@ use windows::{
 mod dashboard;
 mod icons;
 use icons::Ink;
-mod lucide;
+mod icons_data;
 
 use crate::clock::Clock;
 use crate::island::{Island, Style};

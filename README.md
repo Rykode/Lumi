@@ -42,7 +42,7 @@ Set your city from the settings window, or put it on the first line of `%APPDATA
 - `settings.rs`: the settings, their file, and the settings window (`settings/`)
 - `motion.rs`: the bouncy clock animation
 - `weather.rs`: Open-Meteo weather on a background thread (WinHTTP)
-- `gfx/icons.rs`: draws icons (weather, buttons, speaker) from `gfx/lucide.rs`, which `tools/gen_icons.py` generates from [Lucide](https://lucide.dev) SVGs (ISC licence, notice in the file)
+- `gfx/icons.rs`: draws the solid icons (weather, buttons, speaker) from `gfx/icons_data.rs`, which `tools/gen_icons.py` generates from [Phosphor](https://phosphoricons.com) fill SVGs (MIT licence, notice in the file)
 - `spring.rs`: the spring behind every animation
 
 ## Not done yet

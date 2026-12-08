@@ -148,7 +148,7 @@ impl Gfx {
             Some(brush) => unsafe { self.ctx.FillRoundedRectangle(&corners, &brush) },
             None => {
                 self.fill_round((x, y), (size, size), radius, TRACK, alpha);
-                self.lucide(lucide::MUSIC, (x + size / 2.0, y + size / 2.0), size * 0.5, Ink::line(self.look.suffix, alpha));
+                self.glyph(icons_data::MUSIC_NOTE, (x + size / 2.0, y + size / 2.0), size * 0.5, Ink::new(self.look.suffix, alpha));
             }
         }
     }
@@ -199,14 +199,14 @@ impl Gfx {
             let swell = scene.motion.bubbles.scale(layout::Target::Button(control));
             self.set_matrix(then(pose_matrix(o.at(cx, cy), Pose { scale: swell, dy: 0.0 }), m));
             match control {
-                layout::Button::Previous => self.lucide(lucide::SKIP_BACK, centre, 20.0 * s, Ink::solid(white, alpha)),
-                layout::Button::Next => self.lucide(lucide::SKIP_FORWARD, centre, 20.0 * s, Ink::solid(white, alpha)),
+                layout::Button::Previous => self.glyph(icons_data::SKIP_BACK, centre, 20.0 * s, Ink::new(white, alpha)),
+                layout::Button::Next => self.glyph(icons_data::SKIP_FORWARD, centre, 20.0 * s, Ink::new(white, alpha)),
                 _ => {
                     let disc = 34.0 * s;
                     self.fill_round((centre.0 - disc / 2.0, centre.1 - disc / 2.0), (disc, disc), disc / 2.0, white, alpha);
                     let ink = (0.0, 0.0, 0.0);
-                    let glyph = if media.playing { lucide::PAUSE } else { lucide::PLAY };
-                    self.lucide(glyph, centre, 18.0 * s, Ink::solid(ink, alpha));
+                    let glyph = if media.playing { icons_data::PAUSE } else { icons_data::PLAY };
+                    self.glyph(glyph, centre, 18.0 * s, Ink::new(ink, alpha));
                 }
             }
             self.set_matrix(m);

@@ -1,5 +1,5 @@
 use super::*;
-use super::super::lucide;
+use super::super::icons_data;
 use crate::clipboard;
 use crate::dashboard::{Floating, Page, Target};
 
@@ -30,7 +30,7 @@ impl Gfx {
         self.color(TRACK, a * 0.7);
         let rim = D2D1_ELLIPSE { point: Vector2 { x: center.0, y: center.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
         unsafe { self.ctx.DrawEllipse(&rim, &self.brush, o.scale, None::<&ID2D1StrokeStyle>) };
-        self.lucide(lucide::SETTINGS, center, radius * 1.25, Ink::line(self.look.suffix, a));
+        self.glyph(icons_data::GEAR, center, radius * 1.25, Ink::new(self.look.suffix, a));
         self.clear_pose();
     }
 
@@ -62,8 +62,8 @@ impl Gfx {
             (m.0 + (c.0 - m.0) * w, m.1 + (c.1 - m.1) * w, m.2 + (c.2 - m.2) * w)
         };
         let tabs = [
-            (Page::Dashboard, "Dashboard", lucide::LAYOUT_GRID, 1.0 - t),
-            (Page::Clipboard, "Clipboard", lucide::CLIPBOARD_LIST, t),
+            (Page::Dashboard, "Dashboard", icons_data::GRID, 1.0 - t),
+            (Page::Clipboard, "Clipboard", icons_data::CLIPBOARD, t),
         ];
         for (page, label, glyph, weight) in tabs {
             let card = layout::tab(page);
@@ -74,7 +74,7 @@ impl Gfx {
             let width = icon + gap + self.measure(&text, &fonts.side_text);
             let left = centre.0 - width / 2.0;
             let rgb = mix(weight);
-            self.lucide(glyph, (left + icon / 2.0, centre.1), icon, Ink::line(rgb, a));
+            self.glyph(glyph, (left + icon / 2.0, centre.1), icon, Ink::new(rgb, a));
             self.text_at(&text, &fonts.side_text, rgb, a, (left + icon + gap, centre.1 + 4.0 * o.scale), Align::Left);
         }
         self.clear_pose();

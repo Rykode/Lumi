@@ -1,32 +1,26 @@
-use super::{Gfx, Pose, lucide};
+use windows::{
+    Foundation::Numerics::Vector2,
+    Win32::Graphics::Direct2D::Common::*,
+};
+
+use super::{Gfx, Pose, icons_data};
 use crate::weather::Kind;
 
-/// How an icon is painted: colour, opacity, stroke in the icon's own 24-unit grid (Lucide uses 2),
-/// and whether closed shapes are also filled.
+const CLOUD: (f32, f32, f32) = (0.82, 0.89, 1.0);
+const SKY: (f32, f32, f32) = (0.55, 0.74, 1.0);
+
+/// The colour and opacity an icon is filled with.
 #[derive(Clone, Copy)]
 pub(super) struct Ink {
     rgb: (f32, f32, f32),
     alpha: f32,
-    weight: f32,
-    solid: bool,
 }
 
 impl Ink {
-    pub(super) fn line(rgb: (f32, f32, f32), alpha: f32) -> Self {
-        Self { rgb, alpha, weight: 2.0, solid: false }
-    }
-
-    pub(super) fn solid(rgb: (f32, f32, f32), alpha: f32) -> Self {
-        Self { solid: true, ..Self::line(rgb, alpha) }
-    }
-
-    pub(super) fn weight(self, weight: f32) -> Self {
-        Self { weight, ..self }
+    pub(super) fn new(rgb: (f32, f32, f32), alpha: f32) -> Self {
+        Self { rgb, alpha }
     }
 }
-
-const CLOUD: (f32, f32, f32) = (0.82, 0.89, 1.0);
-const SKY: (f32, f32, f32) = (0.55, 0.74, 1.0);
 
 impl Gfx {
     /// Draws a weather icon centred on `at`, `size` pixels across, under its own pose.
@@ -42,37 +36,48 @@ impl Gfx {
     /// The same under the current transform.
     pub(super) fn draw_icon(&self, kind: Kind, day: bool, at: (f32, f32), size: f32, alpha: f32) {
         let (icon, rgb) = match kind {
-            Kind::Clear if day => (lucide::SUN, SKY),
-            Kind::Clear => (lucide::MOON, SKY),
-            Kind::PartlyCloudy if day => (lucide::CLOUD_SUN, CLOUD),
-            Kind::PartlyCloudy => (lucide::CLOUD_MOON, CLOUD),
-            Kind::Cloudy => (lucide::CLOUD, CLOUD),
-            Kind::Fog => (lucide::CLOUD_FOG, CLOUD),
-            Kind::Rain => (lucide::CLOUD_RAIN, SKY),
-            Kind::Snow => (lucide::CLOUD_SNOW, SKY),
-            Kind::Storm => (lucide::CLOUD_LIGHTNING, SKY),
+            Kind::Clear if day => (icons_data::SUN, SKY),
+            Kind::Clear => (icons_data::MOON, SKY),
+            Kind::PartlyCloudy if day => (icons_data::CLOUD_SUN, CLOUD),
+            Kind::PartlyCloudy => (icons_data::CLOUD_MOON, CLOUD),
+            Kind::Cloudy => (icons_data::CLOUD, CLOUD),
+            Kind::Fog => (icons_data::CLOUD_FOG, CLOUD),
+            Kind::Rain => (icons_data::CLOUD_RAIN, SKY),
+            Kind::Snow => (icons_data::CLOUD_SNOW, SKY),
+            Kind::Storm => (icons_data::CLOUD_LIGHTNING, SKY),
         };
-        self.lucide(icon, at, size, Ink::line(rgb, alpha.min(1.0)).weight(1.7));
+        self.glyph(icon, at, size, Ink::new(rgb, alpha.min(1.0)));
     }
 
-    /// A Lucide icon centred on `at`, `size` pixels across, under the current transform.
-    pub(super) fn lucide(&self, icon: lucide::Icon, (cx, cy): (f32, f32), size: f32, ink: Ink) {
-        let Ink { rgb, alpha, weight, solid } = ink;
-        if alpha <= 0.0 {
+    /// A solid icon centred on `at`, `size` pixels across, under the current transform. The
+    /// shapes are filled even-odd, so a shape inside another is a hole.
+    pub(super) fn glyph(&self, icon: icons_data::Icon, (cx, cy): (f32, f32), size: f32, ink: Ink) {
+        if ink.alpha <= 0.0 {
             return;
         }
         let k = size / 24.0;
-        for shape in icon {
-            let points: Vec<(f32, f32)> = shape.iter().map(|&(x, y)| (cx + (x - 12.0) * k, cy + (y - 12.0) * k)).collect();
-            if solid
-                && points.len() > 2
-                && points.first() == points.last()
-                && let Ok(path) = self.shape(&points)
-            {
-                self.color(rgb, alpha);
-                unsafe { self.ctx.FillGeometry(&path, &self.brush, None) };
+        unsafe {
+            let Ok(path) = self.factory.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(sink) = path.Open() else {
+                return;
+            };
+            sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            for shape in icon {
+                let mut points = shape.iter().map(|&(x, y)| Vector2 { x: cx + (x - 12.0) * k, y: cy + (y - 12.0) * k });
+                let Some(first) = points.next() else {
+                    continue;
+                };
+                sink.BeginFigure(first, D2D1_FIGURE_BEGIN_FILLED);
+                let rest: Vec<Vector2> = points.collect();
+                sink.AddLines(&rest);
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             }
-            self.stroke_path(&points, weight * k, rgb, alpha);
+            if sink.Close().is_ok() {
+                self.color(ink.rgb, ink.alpha);
+                self.ctx.FillGeometry(&path, &self.brush, None);
+            }
         }
     }
 }

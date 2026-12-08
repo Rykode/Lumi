@@ -1,9 +1,9 @@
-"""Turns Lucide SVG files into src/gfx/lucide.rs: every shape flattened to a polyline on the
-24x24 grid, so the app needs no SVG parser.
+"""Turns Phosphor "fill" SVG icons into src/gfx/icons_data.rs: every shape flattened to a closed
+polyline on a 24x24 grid, so the app needs no SVG parser.
 
     python -I tools/gen_icons.py <folder with the .svg files> <output .rs>
 
-Lucide is ISC licensed (https://lucide.dev); the notice is copied into the output.
+Phosphor Icons is MIT licensed (https://phosphoricons.com); the notice is copied into the output.
 """
 
 import math
@@ -12,12 +12,16 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-NAMES = [
-    "layout-grid", "clipboard-list", "settings", "skip-back", "skip-forward", "play", "pause",
-    "volume-x", "volume", "volume-1", "volume-2", "chevron-down", "chevron-up", "music",
-    "sun", "moon", "cloud-sun", "cloud-moon", "cloud", "cloud-fog", "cloud-rain", "cloud-snow",
-    "cloud-lightning",
-]
+# file name (without .svg) -> constant name
+ICONS = {
+    "squares-four": "GRID", "clipboard-text": "CLIPBOARD", "gear": "GEAR", "skip-back": "SKIP_BACK",
+    "skip-forward": "SKIP_FORWARD", "play": "PLAY", "pause": "PAUSE", "speaker-x": "SPEAKER_X",
+    "speaker-low": "SPEAKER_LOW", "speaker-high": "SPEAKER_HIGH",
+    "caret-down": "CARET_DOWN", "caret-up": "CARET_UP", "music-note": "MUSIC_NOTE", "sun": "SUN",
+    "moon": "MOON", "cloud-sun": "CLOUD_SUN", "cloud-moon": "CLOUD_MOON", "cloud": "CLOUD",
+    "cloud-fog": "CLOUD_FOG", "cloud-rain": "CLOUD_RAIN", "cloud-snow": "CLOUD_SNOW",
+    "cloud-lightning": "CLOUD_LIGHTNING",
+}
 
 
 def bezier(p0, p1, p2, p3, n=12):
@@ -182,7 +186,8 @@ def rect_shape(x, y, w, h, rx, ry):
 
 def convert(svg):
     shapes = []
-    for el in ET.fromstring(svg).iter():
+    root = ET.fromstring(svg)
+    for el in root.iter():
         tag = el.tag.split("}")[-1]
         g = lambda k, default=0.0: float(el.get(k, default))
         if tag == "path":
@@ -205,35 +210,35 @@ def convert(svg):
                    for a in (2 * math.pi * k / 32 for k in range(33))]
             pts[-1] = pts[0]
             shapes.append(pts)
-    return shapes
+    k = 24.0 / float(root.get("viewBox").split()[2])
+    return [[(x * k, y * k) for x, y in shape] for shape in shapes]
 
 
 def main():
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
     lines = [
-        "//! Lucide icons (https://lucide.dev), flattened to polylines on a 24x24 grid by",
-        "//! tools/gen_icons.py. A shape whose first and last points match is closed.",
+        "//! Icons from Phosphor Icons, fill weight (https://phosphoricons.com), flattened to closed",
+        "//! polylines on a 24x24 grid by tools/gen_icons.py. Fill them with the even-odd rule.",
         "//!",
-        "//! ISC License. Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part",
-        "//! of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.",
-        "//! Permission to use, copy, modify, and/or distribute this software for any purpose with or",
-        "//! without fee is hereby granted, provided that the above copyright notice and this permission",
-        "//! notice appear in all copies. THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL",
-        "//! WARRANTIES.",
+        "//! MIT License. Copyright (c) 2023 Phosphor Icons. Permission is hereby granted, free of charge,",
+        "//! to any person obtaining a copy of this software and associated documentation files, to deal",
+        "//! in the software without restriction, subject to this notice being included in all copies or",
+        "//! substantial portions. THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND.",
+        "",
+        "#![allow(clippy::approx_constant)]",
         "",
         "pub type Icon = &'static [&'static [(f32, f32)]];",
         "",
     ]
-    for name in NAMES:
+    for name, const in ICONS.items():
         shapes = convert((src / f"{name}.svg").read_text(encoding="utf-8"))
-        const = name.upper().replace("-", "_")
         lines.append(f"pub const {const}: Icon = &[")
         for shape in shapes:
             pts = ", ".join(f"({x:.3f}, {y:.3f})" for x, y in shape)
             lines.append(f"    &[{pts}],")
         lines.append("];")
         lines.append("")
-    out.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    out.write_text(chr(10).join(lines), encoding="utf-8", newline=chr(10))
     print(f"wrote {out}")
 
 
