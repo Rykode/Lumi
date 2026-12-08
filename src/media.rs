@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::{
     Foundation::TypedEventHandler,
-    Media::{Control::*, MediaPlaybackAutoRepeatMode},
+    Media::Control::*,
     Storage::Streams::{DataReader, IRandomAccessStreamReference},
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
@@ -34,14 +34,6 @@ pub struct Art {
     pub bgra: Vec<u8>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum RepeatMode {
-    #[default]
-    Off,
-    All,
-    One,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct Media {
     /// False when no app is publishing a media session.
@@ -55,10 +47,6 @@ pub struct Media {
     pub can_previous: bool,
     pub can_next: bool,
     pub can_toggle: bool,
-    pub shuffle: bool,
-    pub repeat: RepeatMode,
-    pub can_shuffle: bool,
-    pub can_repeat: bool,
     pub can_seek: bool,
     /// The system volume (0.0 to 1.0) and whether it is muted; read even when nothing is playing.
     pub volume: f32,
@@ -89,15 +77,9 @@ pub enum Command {
     Previous,
     PlayPause,
     Next,
-    Shuffle,
-    /// Cycles off, all, one.
-    Repeat,
     SeekMs(u64),
-    /// Moves the position by this many milliseconds.
-    SkipMs(i64),
     /// The system volume, 0.0 to 1.0.
     Volume(f32),
-    Mute,
 }
 
 /// "3:07", or "1:02:03" for long tracks.
@@ -122,9 +104,7 @@ fn publish_controls(media: &Media) {
     let bits = on(media.can_previous)
         | on(media.can_toggle) << 1
         | on(media.can_next) << 2
-        | on(media.can_shuffle) << 3
-        | on(media.can_repeat) << 4
-        | on(media.can_seek) << 5;
+        | on(media.can_seek) << 3;
     ENABLED.store(bits, Ordering::Relaxed);
 }
 
@@ -133,11 +113,9 @@ pub fn enabled(command: Command) -> bool {
         Command::Previous => 0,
         Command::PlayPause => 1,
         Command::Next => 2,
-        Command::Shuffle => 3,
-        Command::Repeat => 4,
-        Command::SeekMs(_) | Command::SkipMs(_) => 5,
+        Command::SeekMs(_) => 3,
         // The system volume does not need a player.
-        Command::Volume(_) | Command::Mute => return true,
+        Command::Volume(_) => return true,
     };
     ENABLED.load(Ordering::Relaxed) >> bit & 1 == 1
 }
@@ -299,7 +277,6 @@ fn attach(session: GlobalSystemMediaTransportControlsSession, tx: &Sender<Msg>) 
 fn perform(attached: Option<&Attached>, command: Command) {
     match command {
         Command::Volume(level) => set_volume(level),
-        Command::Mute => toggle_mute(),
         other => {
             if let Some(a) = attached {
                 let _ = run(&a.session, other);
@@ -313,27 +290,8 @@ fn run(session: &GlobalSystemMediaTransportControlsSession, command: Command) ->
         Command::Previous => session.TrySkipPreviousAsync()?.join(),
         Command::PlayPause => session.TryTogglePlayPauseAsync()?.join(),
         Command::Next => session.TrySkipNextAsync()?.join(),
-        Command::Shuffle => {
-            let on = session.GetPlaybackInfo()?.IsShuffleActive().and_then(|r| r.Value()).unwrap_or(false);
-            session.TryChangeShuffleActiveAsync(!on)?.join()
-        }
-        Command::Repeat => {
-            let now = session.GetPlaybackInfo()?.AutoRepeatMode().and_then(|r| r.Value()).unwrap_or(MediaPlaybackAutoRepeatMode::None);
-            let next = if now == MediaPlaybackAutoRepeatMode::None {
-                MediaPlaybackAutoRepeatMode::List
-            } else if now == MediaPlaybackAutoRepeatMode::List {
-                MediaPlaybackAutoRepeatMode::Track
-            } else {
-                MediaPlaybackAutoRepeatMode::None
-            };
-            session.TryChangeAutoRepeatModeAsync(next)?.join()
-        }
         Command::SeekMs(ms) => seek(session, ms),
-        Command::SkipMs(delta) => {
-            let now = current();
-            seek(session, now.position_now().saturating_add_signed(delta).min(now.duration_ms))
-        }
-        Command::Volume(_) | Command::Mute => Ok(false),
+        Command::Volume(_) => Ok(false),
     }
 }
 
@@ -368,15 +326,6 @@ fn set_volume(level: f32) {
     }
 }
 
-fn toggle_mute() {
-    if let Some(volume) = endpoint() {
-        unsafe {
-            let muted = volume.GetMute().is_ok_and(|m| m.as_bool());
-            let _ = volume.SetMute(!muted, std::ptr::null());
-        }
-    }
-}
-
 /// 100 ns ticks between 1601 and 1970, which is where Windows media timestamps start.
 const EPOCH_GAP_TICKS: i64 = 116_444_736_000_000_000;
 
@@ -397,12 +346,6 @@ fn read(
 
     let info = session.GetPlaybackInfo().ok()?;
     let playing = info.PlaybackStatus().ok()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-    let shuffle = info.IsShuffleActive().and_then(|r| r.Value()).unwrap_or(false);
-    let repeat = match info.AutoRepeatMode().and_then(|r| r.Value()) {
-        Ok(m) if m == MediaPlaybackAutoRepeatMode::List => RepeatMode::All,
-        Ok(m) if m == MediaPlaybackAutoRepeatMode::Track => RepeatMode::One,
-        _ => RepeatMode::Off,
-    };
     let controls = info.Controls().ok();
     let enabled = |f: fn(&GlobalSystemMediaTransportControlsSessionPlaybackControls) -> Result<bool>| {
         controls.as_ref().is_some_and(|c| f(c).unwrap_or(false))
@@ -445,10 +388,6 @@ fn read(
         can_toggle: enabled(|c| c.IsPlayPauseToggleEnabled()),
         volume: 0.0,
         muted: false,
-        shuffle,
-        repeat,
-        can_shuffle: enabled(|c| c.IsShuffleEnabled()),
-        can_repeat: enabled(|c| c.IsRepeatEnabled()),
         can_seek: enabled(|c| c.IsPlaybackPositionEnabled()),
         art,
         read_at: Some(Instant::now()),

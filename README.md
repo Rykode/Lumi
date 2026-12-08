@@ -18,7 +18,7 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 ## Controls
 
 - Hover: expand into the dashboard (clock and week, weather, CPU and memory, music)
-- Music buttons: previous, play/pause, next for whatever app is playing (any app that shows in Windows' media controls)
+- Music: previous, play/pause, next, click or drag the wave to seek; click the player row for a volume slider
 - Left click: pin open or closed; on the weather card, set your city
 - Right click: quit
 

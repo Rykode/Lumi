@@ -9,8 +9,8 @@ pub const CANVAS_W: f32 = 600.0;
 pub const CANVAS_H: f32 = 350.0;
 
 const EXPANDED: (f32, f32) = (520.0, 242.0);
-/// The same with the music options dock underneath.
-const EXPANDED_MORE: (f32, f32) = (520.0, 308.0);
+/// The same with the volume dock underneath.
+const EXPANDED_MORE: (f32, f32) = (520.0, 294.0);
 const ARC_STEPS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,7 +43,7 @@ pub struct Island {
     pub h: Spring,
     pub hovered: bool,
     pub pinned: bool,
-    /// Whether the music options dock is open. Only meaningful while the island is open.
+    /// Whether the volume dock is open. Only meaningful while the island is open.
     pub options: bool,
 }
 

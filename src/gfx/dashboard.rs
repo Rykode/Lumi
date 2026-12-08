@@ -1,6 +1,5 @@
 use super::*;
 use crate::dashboard::{self as layout, Card};
-use crate::media::RepeatMode;
 
 const CARD: (f32, f32, f32) = (0.075, 0.085, 0.105);
 const TRACK: (f32, f32, f32) = (0.16, 0.18, 0.23);
@@ -160,7 +159,7 @@ impl Gfx {
         let chevron = [o.at(c.x + 480.0, c.y + 12.0 - tip), o.at(c.x + 484.0, c.y + 12.0 + tip), o.at(c.x + 488.0, c.y + 12.0 - tip)];
         self.stroke_path(&chevron, 1.6 * s, muted, a * 0.8);
 
-        for control in layout::Button::ALL.into_iter().filter(|b| !b.in_dock()) {
+        for control in layout::Button::ALL {
             let (cx, cy, _) = control.spot();
             let on = media.active
                 && match control {
@@ -217,68 +216,38 @@ impl Gfx {
         let c = layout::OPTIONS;
         self.begin_card(&c, o, a, pose);
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
-        let accent = look.accent;
+        let (white, accent) = (look.hour, look.accent);
         let s = o.scale;
-        let line = 1.8 * s;
+        let v = layout::VOLUME;
+        let level = media.volume.clamp(0.0, 1.0);
+        let quiet = if media.muted { 0.4 } else { 1.0 };
 
-        for button in layout::Button::ALL.into_iter().filter(|b| b.in_dock()) {
-            let (cx, cy, _) = button.spot();
-            let (lit, usable) = match button {
-                layout::Button::Shuffle => (media.shuffle, media.active && media.can_shuffle),
-                layout::Button::Repeat => (media.repeat != RepeatMode::Off, media.active && media.can_repeat),
-                layout::Button::Back | layout::Button::Forward => (false, media.active && media.can_seek),
-                _ => (media.muted, true),
-            };
-            let alpha = a * if usable { 1.0 } else { 0.3 };
-            let rgb = if lit { accent } else { (0.85, 0.89, 0.97) };
-            let pt = |dx: f32, dy: f32| o.at(cx + dx, cy + dy);
-            let path = |points: &[(f32, f32)]| -> Vec<(f32, f32)> { points.iter().map(|p| pt(p.0, p.1)).collect() };
-            match button {
-                layout::Button::Shuffle => {
-                    self.stroke_path(&path(&[(-8.0, 5.0), (-3.0, 5.0), (3.0, -5.0), (6.0, -5.0)]), line, rgb, alpha);
-                    self.stroke_path(&path(&[(-8.0, -5.0), (-3.0, -5.0), (3.0, 5.0), (6.0, 5.0)]), line, rgb, alpha);
-                    self.fill_poly(&[pt(5.0, -8.5), pt(10.0, -5.0), pt(5.0, -1.5)], rgb, alpha);
-                    self.fill_poly(&[pt(5.0, 1.5), pt(10.0, 5.0), pt(5.0, 8.5)], rgb, alpha);
-                }
-                layout::Button::Repeat => {
-                    let ring = [(-4.0, -5.0), (5.0, -5.0), (8.0, -3.0), (8.0, 3.0), (5.0, 5.0), (-5.0, 5.0), (-8.0, 3.0), (-8.0, -3.0), (-5.0, -5.0)];
-                    self.stroke_path(&path(&ring), line, rgb, alpha);
-                    self.fill_poly(&[pt(0.0, -8.5), pt(5.0, -5.0), pt(0.0, -1.5)], rgb, alpha);
-                    if media.repeat == RepeatMode::One {
-                        self.text_at(&utf16("1"), &fonts.side_text, rgb, alpha, pt(0.0, 3.6), Align::Center);
-                    }
-                }
-                layout::Button::Back | layout::Button::Forward => {
-                    let forward = button == layout::Button::Forward;
-                    let side = if forward { 1.0 } else { -1.0 };
-                    self.fill_poly(&[pt(side * 13.0, 0.0), pt(side * 7.5, -5.0), pt(side * 7.5, 5.0)], rgb, alpha);
-                    self.text_at(&utf16("10"), &fonts.side_num, rgb, alpha, pt(-side * 5.0, 4.4), Align::Center);
-                }
-                _ => {
-                    self.fill_poly(&[pt(-8.0, -3.0), pt(-4.0, -3.0), pt(1.0, -7.0), pt(1.0, 7.0), pt(-4.0, 3.0), pt(-8.0, 3.0)], rgb, alpha);
-                    if media.muted {
-                        self.stroke_path(&path(&[(4.0, -3.0), (9.0, 3.0)]), line, rgb, alpha);
-                        self.stroke_path(&path(&[(9.0, -3.0), (4.0, 3.0)]), line, rgb, alpha);
-                    } else {
-                        let centre = (cx + 1.0, cy);
-                        self.stroke_path(&self.arc_points(o, centre, 4.5, -50.0, 50.0), line, rgb, alpha);
-                        self.stroke_path(&self.arc_points(o, centre, 8.0, -50.0, 50.0), line, rgb, alpha);
-                    }
-                }
+        // A speaker that shows how loud it is (nothing to click: the slider does the work).
+        let (cx, cy) = (c.x + 30.0, v.y);
+        let rgb = (0.85, 0.89, 0.97);
+        let line = 1.8 * s;
+        let pt = |dx: f32, dy: f32| o.at(cx + dx, cy + dy);
+        self.fill_poly(&[pt(-8.0, -3.0), pt(-4.0, -3.0), pt(1.0, -7.0), pt(1.0, 7.0), pt(-4.0, 3.0), pt(-8.0, 3.0)], rgb, a * quiet);
+        if media.muted || level == 0.0 {
+            self.stroke_path(&[pt(4.0, -3.0), pt(9.0, 3.0)], line, rgb, a);
+            self.stroke_path(&[pt(9.0, -3.0), pt(4.0, 3.0)], line, rgb, a);
+        } else {
+            self.stroke_path(&self.arc_points(o, (cx + 1.0, cy), 4.5, -50.0, 50.0), line, rgb, a);
+            if level > 0.5 {
+                self.stroke_path(&self.arc_points(o, (cx + 1.0, cy), 8.0, -50.0, 50.0), line, rgb, a);
             }
         }
 
-        // System volume: a straight slider with a thumb, dimmed while muted.
-        let v = layout::VOLUME;
-        let level = media.volume.clamp(0.0, 1.0);
         let at = v.x0 + (v.x1 - v.x0) * level;
-        let strength = if media.muted { 0.4 } else { 1.0 };
         let width = 3.4 * s;
         self.stroke_path(&[o.at(v.x0, v.y), o.at(v.x1, v.y)], width, TRACK, a);
         if level > 0.0 {
-            self.stroke_path(&[o.at(v.x0, v.y), o.at(at, v.y)], width, accent, a * strength);
+            self.stroke_path(&[o.at(v.x0, v.y), o.at(at, v.y)], width, accent, a * quiet);
         }
-        self.fill_round(o.at(at - 2.0, v.y - 8.0), (4.0 * s, 16.0 * s), 2.0 * s, accent, a * strength);
+        self.fill_round(o.at(at - 2.0, v.y - 8.0), (4.0 * s, 16.0 * s), 2.0 * s, accent, a * quiet);
+
+        let percent = if media.muted { "Muted".to_string() } else { format!("{}%", (level * 100.0).round() as u32) };
+        self.text_at(&utf16(&percent), &fonts.side_num, white, a, o.at(c.x + c.w - 24.0, v.y + 4.4), Align::Right);
         self.clear_pose();
     }
 

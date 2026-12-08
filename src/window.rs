@@ -96,11 +96,6 @@ fn command_for(button: Button) -> Command {
         Button::Previous => Command::Previous,
         Button::PlayPause => Command::PlayPause,
         Button::Next => Command::Next,
-        Button::Shuffle => Command::Shuffle,
-        Button::Repeat => Command::Repeat,
-        Button::Back => Command::SkipMs(-10_000),
-        Button::Forward => Command::SkipMs(10_000),
-        Button::Mute => Command::Mute,
     }
 }
 

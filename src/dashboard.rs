@@ -12,50 +12,27 @@ pub const WEATHER: Card = Card { x: -42.0, y: 14.0, w: 150.0, h: 142.0 };
 pub const SYSTEM: Card = Card { x: 116.0, y: 14.0, w: 130.0, h: 142.0 };
 /// The music player, a full-width row under the other cards.
 pub const MEDIA: Card = Card { x: -246.0, y: 164.0, w: 492.0, h: 66.0 };
-/// More music options, shown under the player when it is clicked.
-pub const OPTIONS: Card = Card { x: -246.0, y: 238.0, w: 492.0, h: 58.0 };
+/// The volume dock, shown under the player when it is clicked.
+pub const OPTIONS: Card = Card { x: -246.0, y: 238.0, w: 492.0, h: 44.0 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Button {
     Previous,
     PlayPause,
     Next,
-    Shuffle,
-    Repeat,
-    Back,
-    Forward,
-    Mute,
 }
 
 impl Button {
-    pub const ALL: [Button; 8] = [
-        Button::Previous,
-        Button::PlayPause,
-        Button::Next,
-        Button::Shuffle,
-        Button::Repeat,
-        Button::Back,
-        Button::Forward,
-        Button::Mute,
-    ];
+    pub const ALL: [Button; 3] = [Button::Previous, Button::PlayPause, Button::Next];
 
     /// Centre of the button and the radius that hits it, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
-        let (player, dock) = (MEDIA.y + 33.0, OPTIONS.y + 29.0);
+        let y = MEDIA.y + 33.0;
         match self {
-            Button::Previous => (MEDIA.x + 372.0, player, 15.0),
-            Button::PlayPause => (MEDIA.x + 418.0, player, 19.0),
-            Button::Next => (MEDIA.x + 464.0, player, 15.0),
-            Button::Shuffle => (OPTIONS.x + 34.0, dock, 16.0),
-            Button::Repeat => (OPTIONS.x + 78.0, dock, 16.0),
-            Button::Back => (OPTIONS.x + 136.0, dock, 17.0),
-            Button::Forward => (OPTIONS.x + 192.0, dock, 17.0),
-            Button::Mute => (OPTIONS.x + 246.0, dock, 16.0),
+            Button::Previous => (MEDIA.x + 372.0, y, 15.0),
+            Button::PlayPause => (MEDIA.x + 418.0, y, 19.0),
+            Button::Next => (MEDIA.x + 464.0, y, 15.0),
         }
-    }
-
-    pub fn in_dock(self) -> bool {
-        matches!(self, Button::Shuffle | Button::Repeat | Button::Back | Button::Forward | Button::Mute)
     }
 }
 
@@ -81,7 +58,7 @@ impl Slider {
 /// The music progress line in the player.
 pub const SEEK: Slider = Slider { x0: MEDIA.x + 72.0, x1: MEDIA.x + 292.0, y: MEDIA.y + 52.0 };
 /// The system volume line in the dock.
-pub const VOLUME: Slider = Slider { x0: OPTIONS.x + 272.0, x1: OPTIONS.x + 466.0, y: OPTIONS.y + 29.0 };
+pub const VOLUME: Slider = Slider { x0: OPTIONS.x + 58.0, x1: OPTIONS.x + 410.0, y: OPTIONS.y + 22.0 };
 
 /// What a pointer is over.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -101,8 +78,7 @@ pub struct Shown {
 }
 
 pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
-    let buttons = Button::ALL.into_iter().filter(|b| if b.in_dock() { shown.dock } else { shown.player });
-    for button in buttons {
+    for button in Button::ALL.into_iter().filter(|_| shown.player) {
         let (cx, cy, r) = button.spot();
         if (dx - cx).powi(2) + (dy - cy).powi(2) <= r * r {
             return Some(Hit::Button(button));
@@ -202,7 +178,7 @@ mod tests {
             assert!(c.y >= 12.0 && c.y + c.h <= 242.0 - 12.0);
         }
         let dock_bottom = OPTIONS.y + OPTIONS.h;
-        assert!(dock_bottom <= 308.0 - 12.0);
+        assert!(dock_bottom <= 294.0 - 12.0);
         assert!((OPTIONS.y - (MEDIA.y + MEDIA.h) - 8.0).abs() < 0.01);
         for pair in cards.windows(2) {
             let gap = pair[1].x - (pair[0].x + pair[0].w);
@@ -216,17 +192,16 @@ mod tests {
     const BOTH: Shown = Shown { player: true, dock: true };
 
     #[test]
-    fn buttons_sit_inside_their_row_and_do_not_overlap() {
+    fn buttons_sit_inside_the_player_and_do_not_overlap() {
         for b in Button::ALL {
             let (cx, cy, r) = b.spot();
-            let row = if b.in_dock() { OPTIONS } else { MEDIA };
-            assert!(row.contains(cx - r, cy - r) && row.contains(cx + r, cy + r), "{b:?}");
+            assert!(MEDIA.contains(cx - r, cy - r) && MEDIA.contains(cx + r, cy + r), "{b:?}");
             assert_eq!(hit(cx, cy, BOTH), Some(Hit::Button(b)), "{b:?}");
         }
-        for pair in Button::ALL.iter().enumerate().flat_map(|(i, a)| Button::ALL[i + 1..].iter().map(move |b| (a, b))) {
-            let (a, b) = (pair.0.spot(), pair.1.spot());
+        for pair in Button::ALL.windows(2) {
+            let (a, b) = (pair[0].spot(), pair[1].spot());
             let gap = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
-            assert!(gap >= a.2 + b.2, "{:?} overlaps {:?}", pair.0, pair.1);
+            assert!(gap >= a.2 + b.2, "{:?} overlaps {:?}", pair[0], pair[1]);
         }
     }
 
