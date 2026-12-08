@@ -7,6 +7,7 @@ mod clock;
 mod dashboard;
 mod gfx;
 mod island;
+mod live;
 mod media;
 mod motion;
 mod settings;
@@ -37,7 +38,7 @@ use clock::Clock;
 use island::Style;
 use motion::Motion;
 use window::{
-    CLIP_TICK, CLOCK_TICK, MEDIA_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
+    CLIP_TICK, CLOCK_TICK, LIVE_TICK, MEDIA_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
     with_island,
 };
 
@@ -70,6 +71,9 @@ fn main() -> Result<()> {
     let mut media = media::current();
     media::start(hwnd);
     clipboard::start(hwnd);
+    live::start(hwnd);
+    let mut live = live::Live::default();
+    let mut volume_seen = live::volume().2;
     let mut clips = clipboard::snapshot();
     motion.on_time(&clock.time);
 
@@ -79,7 +83,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -123,6 +127,20 @@ fn main() -> Result<()> {
                 redraw = true;
             }
 
+            if LIVE_TICK.replace(false) {
+                let (level, muted, seq) = live::volume();
+                if seq != volume_seen {
+                    volume_seen = seq;
+                    if settings::get().pop_volume {
+                        live.show(live::Kind::Volume { level, muted }, Instant::now());
+                    }
+                }
+                if let Some(left) = live.remaining(Instant::now()) {
+                    window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
+                }
+                redraw = true;
+            }
+
             if CLIP_TICK.replace(false) {
                 clips = clipboard::snapshot();
                 redraw |= stats_on;
@@ -153,7 +171,10 @@ fn main() -> Result<()> {
             let dt = (now - last).as_secs_f32();
             last = now;
 
+            let showing = live.active(Instant::now());
+            motion.set_live(showing);
             let animating = with_island(|i| {
+                i.live = if showing { live.kind().map(|k| k.size(i.style)) } else { None };
                 i.retarget();
                 let was = i.animating();
                 if was {
@@ -221,7 +242,7 @@ fn main() -> Result<()> {
                 if animating || reshape {
                     update_region(hwnd, scale);
                 }
-                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
             }
         }
     }

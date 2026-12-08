@@ -28,7 +28,7 @@ impl Style {
         }
     }
 
-    fn collapsed(self) -> (f32, f32) {
+    pub fn collapsed_size(self) -> (f32, f32) {
         match self {
             Style::Notch => (180.0, 30.0),
             Style::Pill => (140.0, 36.0),
@@ -51,11 +51,13 @@ pub struct Island {
     pub source_rows: usize,
     /// The open page. Only the dashboard has docks.
     pub page: Page,
+    /// The size the closed notch grows to while a live activity shows.
+    pub live: Option<(f32, f32)>,
 }
 
 impl Island {
     pub fn new(style: Style) -> Self {
-        let (w, h) = style.collapsed();
+        let (w, h) = style.collapsed_size();
         // Slightly under-damped so it overshoots a little.
         Self {
             style,
@@ -68,6 +70,7 @@ impl Island {
             sources_open: false,
             source_rows: 1,
             page: Page::Dashboard,
+            live: None,
         }
     }
 
@@ -92,7 +95,7 @@ impl Island {
     }
 
     pub fn collapsed_height(&self) -> f32 {
-        self.style.collapsed().1
+        self.style.collapsed_size().1
     }
 
     pub fn expanded(&self) -> bool {
@@ -123,7 +126,7 @@ impl Island {
         let (w, h) = match (self.expanded(), self.dock) {
             (true, Some(dock)) => (520.0, DOCK_Y + self.dock_card(dock).h + 12.0),
             (true, None) => EXPANDED,
-            _ => self.style.collapsed(),
+            _ => self.live.unwrap_or_else(|| self.style.collapsed_size()),
         };
         self.w.target = w;
         self.h.target = h;
@@ -140,7 +143,7 @@ impl Island {
 
     /// 0.0 collapsed .. 1.0 expanded.
     pub fn progress(&self) -> f32 {
-        let min_h = self.style.collapsed().1;
+        let min_h = self.style.collapsed_size().1;
         ((self.h.value - min_h) / (EXPANDED.1 - min_h)).clamp(0.0, 1.0)
     }
 
@@ -216,7 +219,7 @@ mod tests {
     fn notch_sits_flush_with_ears_at_rest() {
         let island = Island::new(Style::Notch);
         let (min_x, min_y, max_x, max_y) = bounds(&island.outline(1.0, 0.0));
-        let (w, h) = Style::Notch.collapsed();
+        let (w, h) = Style::Notch.collapsed_size();
         assert!(min_y.abs() < 0.01, "top edge must touch the screen edge");
         assert!((max_y - h).abs() < 0.01);
         assert!(((max_x - min_x) - (w + 2.0 * 8.0)).abs() < 0.01, "ears add 8 px each side");
@@ -270,6 +273,21 @@ mod tests {
         assert_eq!(island.floating(), 1.0);
         island.w.value = 480.0;
         assert_eq!(island.floating(), 0.0);
+    }
+
+    #[test]
+    fn a_live_activity_grows_the_closed_notch_only() {
+        let mut island = Island::new(Style::Notch);
+        island.live = Some((250.0, 34.0));
+        island.retarget();
+        assert_eq!((island.w.target, island.h.target), (250.0, 34.0));
+        island.hovered = true;
+        island.retarget();
+        assert_eq!((island.w.target, island.h.target), EXPANDED, "hovering opens the dashboard instead");
+        island.hovered = false;
+        island.live = None;
+        island.retarget();
+        assert_eq!((island.w.target, island.h.target), Style::Notch.collapsed_size());
     }
 
     #[test]

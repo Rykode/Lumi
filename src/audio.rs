@@ -38,7 +38,7 @@ fn device() -> Option<windows::Win32::Media::Audio::IMMDevice> {
     }
 }
 
-fn master() -> Option<IAudioEndpointVolume> {
+pub fn master() -> Option<IAudioEndpointVolume> {
     unsafe { device()?.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok() }
 }
 
@@ -93,6 +93,11 @@ fn each_session(mut f: impl FnMut(String, &ISimpleAudioVolume, bool)) {
 }
 
 /// The system volume first, then each app that has an audio session, loudest stream per app.
+/// The overall volume (0 to 1) and whether it is muted.
+pub fn master_state(m: &IAudioEndpointVolume) -> Option<(f32, bool)> {
+    unsafe { Some((m.GetMasterVolumeLevelScalar().ok()?, m.GetMute().ok()?.as_bool())) }
+}
+
 pub fn read_sources() -> Vec<Source> {
     let mut out = Vec::new();
     if let Some(m) = master() {

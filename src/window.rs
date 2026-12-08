@@ -31,6 +31,7 @@ thread_local! {
     pub static WAVE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static CLIP_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SETTINGS_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static LIVE_TICK: Cell<bool> = const { Cell::new(false) };
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
     /// The slider being dragged (seek or volume), with the mouse captured.
@@ -47,6 +48,7 @@ thread_local! {
 const CLOCK_TIMER: usize = 1;
 const STATS_TIMER: usize = 3;
 const WAVE_TIMER: usize = 4;
+const LIVE_TIMER: usize = 5;
 const PBT_APMRESUMESUSPEND: usize = 7;
 const PBT_APMRESUMEAUTOMATIC: usize = 18;
 
@@ -56,6 +58,13 @@ pub fn arm_clock_timer(hwnd: HWND) {
         let now = GetLocalTime();
         let wait = ms_until_next_minute(now.wSecond, now.wMilliseconds) + 30;
         SetTimer(Some(hwnd), CLOCK_TIMER, wait, None);
+    }
+}
+
+/// One-shot timer for when the live activity ends.
+pub fn arm_live_timer(hwnd: HWND, ms: u32) {
+    unsafe {
+        SetTimer(Some(hwnd), LIVE_TIMER, ms.max(10), None);
     }
 }
 
@@ -384,6 +393,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // A right click anywhere on the notch, over a widget or not, pins it open or lets it go.
             WM_RBUTTONUP => {
                 with_island(|i| i.pinned = !i.pinned);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == LIVE_TIMER => {
+                let _ = KillTimer(Some(hwnd), LIVE_TIMER);
+                LIVE_TICK.set(true);
+                LRESULT(0)
+            }
+            crate::live::WM_LIVE => {
+                LIVE_TICK.set(true);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == WAVE_TIMER => {

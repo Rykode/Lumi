@@ -11,6 +11,8 @@ pub struct Motion {
     pub music: Spring,
     /// How tall the music progress wave is: 1 while playing, 0 when paused.
     pub wave: Spring,
+    /// 1 while a live activity shows in the closed notch.
+    pub live: Spring,
     /// 0 on the dashboard, 1 on the clipboard page: the two fade through each other.
     pub page: Spring,
     /// How each interactive part answers the pointer.
@@ -68,10 +70,15 @@ impl Motion {
             wave: pop(0.0, 120.0, 18.0),
             music: pop(0.0, 170.0, 20.0),
             page: pop(0.0, 260.0, 26.0),
+            live: pop(0.0, 260.0, 26.0),
             bubbles: Bubbles::new(),
             hops: Vec::new(),
             last: Vec::new(),
         }
+    }
+
+    pub fn set_live(&mut self, on: bool) {
+        self.live.target = if on { 1.0 } else { 0.0 };
     }
 
     pub fn set_page(&mut self, page: crate::dashboard::Page) {
@@ -118,7 +125,7 @@ impl Motion {
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music, &mut self.page]
+        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music, &mut self.page, &mut self.live]
             .into_iter()
             .chain(self.bubbles.springs.iter_mut())
             .chain(self.hops.iter_mut())
@@ -140,6 +147,7 @@ impl Motion {
             && self.wave.at_rest()
             && self.music.at_rest()
             && self.page.at_rest()
+            && self.live.at_rest()
             && self.bubbles.springs.iter().all(Spring::at_rest)
             && self.hops.iter().all(Spring::at_rest))
     }
