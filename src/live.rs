@@ -1,6 +1,7 @@
 //! Live activities: short-lived things the closed notch grows to show (the volume changing, a
 //! copy, Caps Lock) and the background watcher that notices them.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use windows::{
 
 use crate::audio;
 use crate::island::Style;
+use crate::privacy::{self, Sensor, Usage};
 
 pub const WM_LIVE: u32 = WM_APP + 3;
 
@@ -24,6 +26,8 @@ pub enum Kind {
     /// Something was copied; `preview` is its first line.
     Copied { preview: String },
     Caps(bool),
+    /// An app started using the microphone, camera or location.
+    Sensor { sensor: Sensor, app: String },
 }
 
 impl Kind {
@@ -33,6 +37,7 @@ impl Kind {
             Kind::Volume { .. } => Duration::from_millis(1600),
             Kind::Copied { .. } => Duration::from_millis(1500),
             Kind::Caps(_) => Duration::from_millis(1400),
+            Kind::Sensor { .. } => Duration::from_millis(2600),
         }
     }
 
@@ -43,6 +48,7 @@ impl Kind {
             Kind::Volume { .. } => (250.0, height),
             Kind::Copied { .. } => (300.0, height),
             Kind::Caps(_) => (230.0, height),
+            Kind::Sensor { .. } => (330.0, height),
         }
     }
 }
@@ -102,6 +108,16 @@ impl CapsTracker {
     }
 }
 
+static USAGE: Mutex<Usage> = Mutex::new(Usage { apps: [None, None, None] });
+static USAGE_SEQ: AtomicU32 = AtomicU32::new(0);
+
+/// Which apps use the microphone, camera and location as the watcher last saw it, and a number
+/// that changes with every change.
+pub fn privacy() -> (Usage, u32) {
+    let usage = USAGE.lock().map(|u| u.clone()).unwrap_or_default();
+    (usage, USAGE_SEQ.load(Ordering::Relaxed))
+}
+
 static LEVEL: AtomicU32 = AtomicU32::new(0);
 static MUTED: AtomicBool = AtomicBool::new(false);
 static VOLUME_SEQ: AtomicU32 = AtomicU32::new(0);
@@ -128,6 +144,7 @@ pub fn start(hwnd: HWND) {
             let _ = PostMessageW(Some(HWND(target as *mut _)), WM_LIVE, WPARAM(0), LPARAM(0));
         };
         let mut last: Option<(f32, bool)> = None;
+        let mut last_usage = Usage::default();
         let mut master = None;
         let mut tick = 0u32;
         loop {
@@ -145,6 +162,18 @@ pub fn start(hwnd: HWND) {
                 }
                 if last.is_none_or(|l| changed(l, reading)) {
                     last = Some(reading);
+                }
+            }
+            // The registry is read once a second.
+            if tick.is_multiple_of(10) {
+                let usage = privacy::read();
+                if usage != last_usage {
+                    if let Ok(mut shared) = USAGE.lock() {
+                        shared.clone_from(&usage);
+                    }
+                    USAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+                    last_usage = usage;
+                    notify();
                 }
             }
             std::thread::sleep(Duration::from_millis(100));

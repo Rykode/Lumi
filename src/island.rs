@@ -53,6 +53,8 @@ pub struct Island {
     pub page: Page,
     /// The size the closed notch grows to while a live activity shows.
     pub live: Option<(f32, f32)>,
+    /// How many of the microphone, camera and location are in use: each adds an icon to the closed notch.
+    pub sensors: usize,
 }
 
 impl Island {
@@ -71,6 +73,7 @@ impl Island {
             source_rows: 1,
             page: Page::Dashboard,
             live: None,
+            sensors: 0,
         }
     }
 
@@ -82,6 +85,11 @@ impl Island {
         } else {
             card
         }
+    }
+
+    /// How much wider the closed notch is on each side to make room for the sensor icons.
+    pub fn wing(&self) -> f32 {
+        if self.sensors == 0 { 0.0 } else { 12.0 + 18.0 * self.sensors.min(3) as f32 }
     }
 
     /// Switches between the notch and the pill, keeping hover and pin.
@@ -126,7 +134,10 @@ impl Island {
         let (w, h) = match (self.expanded(), self.dock) {
             (true, Some(dock)) => (520.0, DOCK_Y + self.dock_card(dock).h + 12.0),
             (true, None) => EXPANDED,
-            _ => self.live.unwrap_or_else(|| self.style.collapsed_size()),
+            _ => self.live.unwrap_or_else(|| {
+                let (w, h) = self.style.collapsed_size();
+                (w + 2.0 * self.wing(), h)
+            }),
         };
         self.w.target = w;
         self.h.target = h;
@@ -288,6 +299,23 @@ mod tests {
         island.live = None;
         island.retarget();
         assert_eq!((island.w.target, island.h.target), Style::Notch.collapsed_size());
+    }
+
+    #[test]
+    fn sensor_icons_widen_the_closed_notch_on_both_sides() {
+        let mut island = Island::new(Style::Notch);
+        let base = Style::Notch.collapsed_size();
+        island.retarget();
+        assert_eq!(island.w.target, base.0);
+        for n in 1..=3 {
+            island.sensors = n;
+            island.retarget();
+            assert_eq!(island.w.target, base.0 + 2.0 * (12.0 + 18.0 * n as f32));
+            assert_eq!(island.h.target, base.1);
+        }
+        island.hovered = true;
+        island.retarget();
+        assert_eq!(island.w.target, EXPANDED.0, "open, the wings are gone");
     }
 
     #[test]

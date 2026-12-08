@@ -508,7 +508,7 @@ impl Gfx {
             let fade_side = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
             let music = motion.music.value.clamp(0.0, 1.0);
             if music > 0.01 {
-                self.now_playing(media, island.style, time, music * idle_alpha, (mid, top + island.collapsed_height() / 2.0), half, scale, idle_pose);
+                self.now_playing(media, island.style, time, music * idle_alpha, (mid, top + island.collapsed_height() / 2.0), half - island.wing(), scale, idle_pose);
             }
             // Only the notch is wide enough; the pill keeps just the time.
             if let (true, true, Style::Notch, Report::Ready(w)) = (self.look.flanks && crate::settings::get().flanks, music < 0.99, island.style, report) {
@@ -528,6 +528,14 @@ impl Gfx {
                 let icon_at = (px(mid + icon_x), px(top + island.collapsed_height() / 2.0 + 1.4));
                 self.weather_icon(weather::kind(w.code), w.is_day, icon_at, px(17.0), a * 0.9, idle_pose);
                 self.text_line(&temp, &self.fonts.side_num, self.look.suffix, a, (px(mid + temp_x), px(base)), idle_pose);
+            }
+
+            if !scene.sensors.is_empty() {
+                let wing = island.wing();
+                let base = island.style.collapsed_size().0;
+                // The icons appear as the wings grow out.
+                let grown = ((2.0 * half - base) / (2.0 * wing.max(1.0))).clamp(0.0, 1.0);
+                self.sensor_icons(scene.sensors, idle_alpha * grown * grown, (mid + half - wing, top + island.collapsed_height() / 2.0), scale);
             }
 
             if let Some(kind) = scene.live
@@ -561,6 +569,8 @@ pub struct Scene<'a> {
     pub clips: &'a [crate::clipboard::Clip],
     /// The live activity to draw in the closed notch, fading in or out with `motion.live`.
     pub live: Option<&'a crate::live::Kind>,
+    /// The sensors in use, shown as icons in the closed notch.
+    pub sensors: &'a [crate::privacy::Sensor],
     /// Seconds into the wave's cycle (`dashboard::WAVE_PERIOD`), kept small so it stays precise.
     pub time: f32,
 }
@@ -897,7 +907,7 @@ mod preview {
 
     pub fn render_dock(style: Style, open: bool, dock: Option<crate::dashboard::Dock>, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
         let (island, clock, motion) = (island_with(style, open, dock), Clock::fixed(time), settled(open, time));
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, clips: &[], live: None, time: 0.4 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, clips: &[], live: None, sensors: &[], time: 0.4 })
     }
 
     /// The volume dock with the audio sources opened.
@@ -908,7 +918,7 @@ mod preview {
         island.w.snap();
         island.h.snap();
         let (clock, motion) = (Clock::fixed("12:44"), settled(true, "12:44"));
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], time: 0.3 })
     }
 
     /// The open notch with the pointer on something: `hover` and `pressed` are aimed and the springs run `steps` frames.
@@ -920,7 +930,7 @@ mod preview {
         for _ in 0..steps {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], time: 0.3 })
     }
 
     fn sample_clips(n: usize) -> Vec<crate::clipboard::Clip> {
@@ -956,7 +966,7 @@ mod preview {
             motion.step(1.0 / 120.0);
         }
         let list = sample_clips(clips);
-        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], time: 0.3 })
     }
 
     /// The pages part-way through sliding: `t` is 0 for the dashboard, 1 for the clipboard.
@@ -969,7 +979,7 @@ mod preview {
         motion.page.value = t;
         motion.page.target = t;
         let list = sample_clips(5);
-        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], time: 0.3 })
     }
 
     /// The settings window with `hover` under the pointer, as BGRA at `scale`.
@@ -1009,6 +1019,22 @@ mod preview {
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
 
+    /// The closed notch with the given sensors in use.
+    pub fn render_sensors(scale: f32, sensors: &[crate::privacy::Sensor], playing: bool) -> (u32, u32, Vec<u8>) {
+        let mut island = island(Style::Notch, false);
+        island.sensors = sensors.len();
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(false, "12:44");
+        motion.set_music(playing);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors, time: 0.3 })
+    }
+
     /// The closed notch showing a live activity.
     pub fn render_live(style: Style, scale: f32, kind: &crate::live::Kind) -> (u32, u32, Vec<u8>) {
         let mut island = island(style, false);
@@ -1022,7 +1048,7 @@ mod preview {
         for _ in 0..600 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(kind), time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(kind), sensors: &[], time: 0.3 })
     }
 
     /// The collapsed notch while music plays.
@@ -1034,7 +1060,7 @@ mod preview {
         for _ in 0..600 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, time: 0.3 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], time: 0.3 })
     }
 
     /// A digit part-way through its hop in the open notch.
@@ -1046,7 +1072,7 @@ mod preview {
         for _ in 0..5 {
             motion.step(1.0 / 120.0);
         }
-        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, time: 0.4 })
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], time: 0.4 })
     }
 
     /// Draws whatever this PC is playing, with its real cover: `LUMI_PREVIEW_DIR=<dir> cargo test live_music -- --ignored`.
@@ -1075,7 +1101,7 @@ mod preview {
         let (report, media, stats) = (weather(), media(true), stats());
         let started = std::time::Instant::now();
         for i in 0..200 {
-            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &[], live: None, time: i as f32 / 30.0 };
+            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &[], live: None, sensors: &[], time: i as f32 / 30.0 };
             gfx.render(&scene, scale).unwrap();
         }
         println!("open frame: {:.2} ms each", started.elapsed().as_secs_f64() * 1000.0 / 200.0);
@@ -1098,7 +1124,7 @@ mod preview {
         let (report, media, stats) = (weather(), media(true), stats());
         let started = std::time::Instant::now();
         for i in 0..200 {
-            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &[], live: None, time: i as f32 / 30.0 % 1.6 };
+            let scene = Scene { island: &island, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &[], live: None, sensors: &[], time: i as f32 / 30.0 % 1.6 };
             gfx.render(&scene, scale).unwrap();
         }
         println!("collapsed frame: {:.2} ms each", started.elapsed().as_secs_f64() * 1000.0 / 200.0);
@@ -1150,6 +1176,13 @@ mod preview {
             shots.push(("live_copied_short", render_live(Style::Notch, 3.0, &Kind::Copied { preview: "fn main()".into() })));
             shots.push(("live_caps_on", render_live(Style::Notch, 3.0, &Kind::Caps(true))));
             shots.push(("live_caps_off", render_live(Style::Notch, 3.0, &Kind::Caps(false))));
+            {
+                use crate::privacy::Sensor::*;
+                shots.push(("sensors_mic", render_sensors(3.0, &[Microphone], false)));
+                shots.push(("sensors_all", render_sensors(3.0, &[Microphone, Camera, Location], false)));
+                shots.push(("sensors_music", render_sensors(3.0, &[Camera, Location], true)));
+            }
+            shots.push(("live_sensor", render_live(Style::Notch, 3.0, &Kind::Sensor { sensor: crate::privacy::Sensor::Microphone, app: "chrome".into() })));
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }

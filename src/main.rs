@@ -8,6 +8,7 @@ mod dashboard;
 mod gfx;
 mod island;
 mod live;
+mod privacy;
 mod media;
 mod motion;
 mod settings;
@@ -75,6 +76,8 @@ fn main() -> Result<()> {
     window::watch_keyboard(hwnd);
     let mut live = live::Live::default();
     let mut volume_seen = live::volume().2;
+    let mut usage = privacy::Usage::default();
+    let mut usage_seen = 0;
     let mut clips = clipboard::snapshot();
     motion.on_time(&clock.time);
 
@@ -84,7 +87,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &[], time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -135,6 +138,19 @@ fn main() -> Result<()> {
                     if settings::get().pop_volume {
                         live.show(live::Kind::Volume { level, muted }, Instant::now());
                     }
+                }
+                let (now_usage, seq) = live::privacy();
+                if seq != usage_seen {
+                    usage_seen = seq;
+                    if settings::get().pop_privacy {
+                        for sensor in now_usage.active() {
+                            if usage.app(sensor).is_none() {
+                                let app = now_usage.app(sensor).unwrap_or_default().to_string();
+                                live.show(live::Kind::Sensor { sensor, app }, Instant::now());
+                            }
+                        }
+                    }
+                    usage = now_usage;
                 }
                 if let Some(on) = window::CAPS_EVENT.take()
                     && settings::get().pop_caps
@@ -187,7 +203,9 @@ fn main() -> Result<()> {
 
             let showing = live.active(Instant::now());
             motion.set_live(showing);
+            let sensors = if settings::get().pop_privacy { usage.active() } else { Vec::new() };
             let animating = with_island(|i| {
+                i.sensors = sensors.len();
                 i.live = if showing { live.kind().map(|k| k.size(i.style)) } else { None };
                 i.retarget();
                 let was = i.animating();
@@ -256,7 +274,7 @@ fn main() -> Result<()> {
                 if animating || reshape {
                     update_region(hwnd, scale);
                 }
-                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
             }
         }
     }

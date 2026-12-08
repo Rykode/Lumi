@@ -2,10 +2,34 @@
 
 use super::*;
 use crate::live::Kind;
+use crate::privacy::Sensor;
+
+const MIC: (f32, f32, f32) = (1.0, 0.62, 0.18);
+const CAMERA: (f32, f32, f32) = (0.3, 0.85, 0.45);
+const LOCATION: (f32, f32, f32) = (0.45, 0.68, 1.0);
+
+fn sensor_look(sensor: Sensor) -> (icons_data::Icon, (f32, f32, f32)) {
+    match sensor {
+        Sensor::Microphone => (icons_data::MICROPHONE, MIC),
+        Sensor::Camera => (icons_data::CAMERA, CAMERA),
+        Sensor::Location => (icons_data::LOCATION, LOCATION),
+    }
+}
 
 const TRACK_COLOUR: (f32, f32, f32) = (0.2, 0.22, 0.28);
 
 impl Gfx {
+    /// The sensors in use, one small coloured icon each, starting at `at` (the left of the right-hand wing).
+    pub(super) fn sensor_icons(&self, sensors: &[Sensor], a: f32, (x, cy): (f32, f32), scale: f32) {
+        if a <= 0.0 {
+            return;
+        }
+        for (i, &sensor) in sensors.iter().take(3).enumerate() {
+            let (icon, rgb) = sensor_look(sensor);
+            self.glyph(icon, ((x + 15.0 + 18.0 * i as f32) * scale, cy * scale), 13.0 * scale, Ink::new(rgb, a));
+        }
+    }
+
     /// `w` and `h` are the notch's size while the activity shows; `a` fades the content.
     pub(super) fn live_activity(&self, kind: &Kind, a: f32, (mid, top): (f32, f32), (w, h): (f32, f32), scale: f32) {
         if a <= 0.0 {
@@ -17,6 +41,17 @@ impl Gfx {
         let (left, right, cy) = (mid - w / 2.0, mid + w / 2.0, top + h / 2.0);
 
         match kind {
+            Kind::Sensor { sensor, app } => {
+                let (icon, rgb) = sensor_look(*sensor);
+                self.glyph(icon, (p(left + 28.0), p(cy)), p(18.0), Ink::new(rgb, a));
+                let title: Vec<u16> = format!("{} in use", sensor.name()).encode_utf16().collect();
+                self.text_at(&title, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
+                let from = left + 46.0 + self.measure(&title, &fonts.track) / scale + 12.0;
+                if !app.is_empty() {
+                    let fitted = self.fit_text(app, &fonts.label, (right - 22.0 - from).max(20.0), scale);
+                    self.text_at(&fitted, &fonts.label, look.suffix, a, (p(right - 22.0), p(cy + 4.5)), Align::Right);
+                }
+            }
             Kind::Caps(on) => {
                 let ink = if *on { accent } else { look.suffix };
                 self.glyph(icons_data::CAPS, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ink, a));
