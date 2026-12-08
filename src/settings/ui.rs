@@ -61,6 +61,7 @@ pub enum Control {
     HideFullscreen,
     AutoHide,
     ChooseApps,
+    ChooseFolders,
     Quit,
     Minimize,
     Close,
@@ -172,7 +173,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 52] = [
+    pub const ALL: [Control; 53] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -222,6 +223,7 @@ impl Control {
         Control::HideFullscreen,
         Control::AutoHide,
         Control::ChooseApps,
+        Control::ChooseFolders,
         Control::Quit,
         Control::Minimize,
         Control::Close,
@@ -353,6 +355,7 @@ const POPUPS: &[(&str, &[RowSpec])] = &[
             ("", Widget::Pair(Control::PopVolume, "Volume", Control::PopCopy, "Copied")),
             ("", Widget::Pair(Control::PopCaps, "Caps Lock", Control::PopPrivacy, "Mic & camera")),
             ("", Widget::Pair(Control::PopInsert, "Insert key", Control::PopDownload, "Downloads")),
+            ("Folders watched for downloads", Widget::Button(Control::ChooseFolders, "Choose")),
             ("Windows notifications", Widget::Toggle(Control::PopNotify)),
         ],
     ),

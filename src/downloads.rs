@@ -264,7 +264,7 @@ pub fn take_finished() -> Option<Finished> {
     FINISHED.lock().ok().and_then(|mut f| if f.is_empty() { None } else { Some(f.remove(0)) })
 }
 
-fn folder() -> Option<PathBuf> {
+fn downloads_folder() -> Option<PathBuf> {
     use windows::Win32::{
         System::Com::CoTaskMemFree,
         UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
@@ -279,6 +279,141 @@ fn folder() -> Option<PathBuf> {
         }
     }
     std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads"))
+}
+
+static EXTRA: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn extra_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Lumi").join("download_folders.txt"))
+}
+
+fn parse_folders(text: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if !line.is_empty() && !out.iter().any(|p| p.as_os_str().eq_ignore_ascii_case(line)) {
+            out.push(PathBuf::from(line));
+        }
+    }
+    out
+}
+
+/// The folders the user added, besides Downloads.
+pub fn extra_folders() -> Vec<PathBuf> {
+    EXTRA.lock().map(|e| e.clone()).unwrap_or_default()
+}
+
+/// Reads the saved folders; the watcher uses them from then on.
+pub fn load_folders() {
+    let text = extra_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    if let Ok(mut e) = EXTRA.lock() {
+        *e = parse_folders(&text);
+    }
+}
+
+/// Adds the folder, or takes it out again if it was there, and saves the list.
+pub fn toggle_folder(dir: &std::path::Path) {
+    let Ok(mut e) = EXTRA.lock() else {
+        return;
+    };
+    match e.iter().position(|p| p.as_os_str().eq_ignore_ascii_case(dir.as_os_str())) {
+        Some(at) => {
+            e.remove(at);
+        }
+        None => e.push(dir.to_path_buf()),
+    }
+    if let Some(path) = extra_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let scratch = path.with_extension("txt.tmp");
+        if std::fs::write(&scratch, e.iter().map(|p| format!("{}\n", p.display())).collect::<String>()).is_ok() {
+            let _ = std::fs::rename(scratch, path);
+        }
+    }
+}
+
+/// Every folder watched: Downloads, then the ones that were added.
+fn watched() -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = downloads_folder().into_iter().collect();
+    for dir in extra_folders() {
+        if !all.iter().any(|p| p.as_os_str().eq_ignore_ascii_case(dir.as_os_str())) {
+            all.push(dir);
+        }
+    }
+    all
+}
+
+/// Asks for a folder with the system's folder picker.
+fn browse(owner: HWND) -> Option<PathBuf> {
+    use windows::{
+        Win32::{
+            System::Com::CoTaskMemFree,
+            UI::Shell::{BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW},
+        },
+        core::{PWSTR, w},
+    };
+    unsafe {
+        let mut shown = [0u16; 260];
+        let info = BROWSEINFOW {
+            hwndOwner: owner,
+            pszDisplayName: PWSTR(shown.as_mut_ptr()),
+            lpszTitle: w!("Choose a folder to watch for downloads"),
+            ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
+            ..Default::default()
+        };
+        let pidl = SHBrowseForFolderW(&info);
+        if pidl.is_null() {
+            return None;
+        }
+        let mut path = [0u16; 260];
+        let ok = SHGetPathFromIDListW(pidl, &mut path);
+        CoTaskMemFree(Some(pidl as *const _));
+        let len = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+        ok.as_bool().then(|| PathBuf::from(String::from_utf16_lossy(&path[..len]))).filter(|p| p.is_dir())
+    }
+}
+
+/// Shows the watched folders at the pointer: Downloads (always), the added ones to take off again, and
+/// "Add a folder". Returns whether the list changed.
+pub fn choose_folders(owner: HWND) -> bool {
+    use windows::{
+        Win32::{
+            Foundation::POINT,
+            UI::WindowsAndMessaging::{AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu},
+        },
+        core::{HSTRING, w},
+    };
+    let extra = extra_folders();
+    let chosen = unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return false;
+        };
+        let downloads = downloads_folder().map_or_else(|| "Downloads".to_string(), |d| d.display().to_string());
+        let _ = AppendMenuW(menu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, &HSTRING::from(downloads));
+        for (i, dir) in extra.iter().enumerate() {
+            let _ = AppendMenuW(menu, MF_STRING | MF_CHECKED, 100 + i, &HSTRING::from(dir.display().to_string()));
+        }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Add a folder\u{2026}"));
+        let mut at = POINT::default();
+        let _ = GetCursorPos(&mut at);
+        let _ = SetForegroundWindow(owner);
+        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, owner, None);
+        let _ = DestroyMenu(menu);
+        chosen.0 as usize
+    };
+    match chosen {
+        1 => browse(owner).is_some_and(|dir| {
+            toggle_folder(&dir);
+            true
+        }),
+        n if n >= 100 => extra.get(n - 100).is_some_and(|dir| {
+            toggle_folder(dir);
+            true
+        }),
+        _ => false,
+    }
 }
 
 /// The partial files in `dir`.
@@ -312,16 +447,16 @@ pub fn start(hwnd: HWND) {
                 was_active = false;
                 continue;
             }
-            let Some(dir) = folder() else {
-                continue;
-            };
-            let (mut active, gone) = tracker.update(Instant::now(), &scan(&dir, SystemTime::now()), &written_by, &|seen: &Seen| written_fraction(&seen.path, seen.bytes));
+            let dirs = watched();
+            let now = SystemTime::now();
+            let seen: Vec<Seen> = dirs.iter().flat_map(|d| scan(d, now)).collect();
+            let (mut active, gone) = tracker.update(Instant::now(), &seen, &written_by, &|seen: &Seen| written_fraction(&seen.path, seen.bytes));
             active.sort_by_key(|i| std::cmp::Reverse(i.bytes));
             let mut news = !active.is_empty() || was_active;
             for name in gone {
                 // It finished if the real file is there now; otherwise it was cancelled.
-                if let Ok(meta) = std::fs::metadata(dir.join(&name))
-                    && meta.is_file()
+                let done = dirs.iter().find_map(|d| std::fs::metadata(d.join(&name)).ok().filter(|m| m.is_file()));
+                if let Some(meta) = done
                     && let Ok(mut f) = FINISHED.lock()
                 {
                     f.push(Finished { name, bytes: meta.len() });
@@ -516,9 +651,41 @@ mod tests {
     #[test]
     #[ignore]
     fn live_downloads() {
-        let dir = folder().unwrap();
+        let dir = downloads_folder().unwrap();
         println!("{dir:?}: {:?}", scan(&dir, SystemTime::now()));
         assert!(dir.is_dir());
+    }
+
+    #[test]
+    fn the_folder_list_ignores_blanks_and_repeats_and_is_saved_when_it_changes() {
+        assert_eq!(parse_folders("\u{feff}D:/Dl\n\n  d:/dl \nE:/More\n"), [PathBuf::from("D:/Dl"), PathBuf::from("E:/More")]);
+        let _guard = crate::appdata_lock();
+        let root = std::env::temp_dir().join(format!("lumi-folders-{}", std::process::id()));
+        let scratch = root.join("watched");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&scratch).unwrap();
+        unsafe { std::env::set_var("APPDATA", &root) };
+        if let Ok(mut e) = EXTRA.lock() {
+            e.clear();
+        }
+        toggle_folder(&scratch);
+        assert_eq!(extra_folders(), std::slice::from_ref(&scratch));
+        // It is saved, comes back after a restart, and is watched besides Downloads.
+        if let Ok(mut e) = EXTRA.lock() {
+            e.clear();
+        }
+        load_folders();
+        assert_eq!(extra_folders(), std::slice::from_ref(&scratch));
+        assert!(watched().contains(&scratch) && watched().len() >= 2);
+        std::fs::write(scratch.join("movie.mkv.fdmdownload"), b"x").unwrap();
+        let seen: Vec<Seen> = watched().iter().flat_map(|d| scan(d, SystemTime::now())).collect();
+        assert!(seen.iter().any(|s| s.name == "movie.mkv"), "a download in an added folder is found");
+        // Choosing it again takes it off.
+        toggle_folder(&scratch);
+        assert!(extra_folders().is_empty());
+        load_folders();
+        assert!(extra_folders().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// One test, because it makes a scratch folder: the scan sees partial files only.

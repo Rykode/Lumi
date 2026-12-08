@@ -105,6 +105,7 @@ fn main() -> Result<()> {
     dragdrop::accept(hwnd);
     notifications::start(hwnd);
     downloads::set_enabled(settings::get().pop_download);
+    downloads::load_folders();
     downloads::start(hwnd);
     let mut was_over = false;
     let mut calendar = calendar::snapshot();
