@@ -117,6 +117,7 @@ fn main() -> Result<()> {
     let mut shown_now = true;
     let mut live = live::Live::default();
     let mut dl_pick: Option<String> = None;
+    let mut dl_started = false;
     let mut volume_seen = live::volume().2;
     let mut usage = privacy::Usage::default();
     let mut usage_seen = 0;
@@ -259,7 +260,14 @@ fn main() -> Result<()> {
                     live.show(live::Kind::Downloaded { name: done.name, bytes: done.bytes }, Instant::now());
                     redraw = true;
                 } else if on && let Some(kind) = pick_download(&mut dl_pick, 0) {
-                    live.show(kind, Instant::now());
+                    // Downloads that were already paused when the app started are not pushed on the notch:
+                    // the button is there to bring them up.
+                    let first = !std::mem::replace(&mut dl_started, true);
+                    if first && downloads::active().iter().all(|d| d.paused) {
+                        live.park_download(Instant::now());
+                    } else {
+                        live.show(kind, Instant::now());
+                    }
                     redraw = true;
                 }
                 if redraw && let Some(left) = live.remaining(Instant::now()) {
