@@ -37,11 +37,12 @@ impl Clock {
             let mut time = [0u16; 64];
             let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&st), PCWSTR::null(), Some(&mut time));
 
-            // 1 January 2024 was a Monday.
+            // The shortest day names are one distinct character in CJK and Arabic, unlike the first letter of "ddd".
             let initials = (0..7)
                 .map(|i| {
-                    let day = SYSTEMTIME { wYear: 2024, wMonth: 1, wDay: 1 + i, ..Default::default() };
-                    let name = String::from_utf16_lossy(&format_date(w!("ddd"), &day, 32));
+                    let mut name = [0u16; 16];
+                    let n = GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTESTDAYNAME1 + i, Some(&mut name));
+                    let name = String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize]);
                     name.chars().next().map(String::from).unwrap_or_default()
                 })
                 .collect();

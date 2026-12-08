@@ -47,7 +47,7 @@ fn main() -> Result<()> {
     let mut motion = Motion::new();
     let mut report = weather::current();
     let mut sampler = system::Sampler::default();
-    let mut stats = system::Stats::default();
+    let mut stats = sampler.sample();
     let mut stats_on = false;
     weather::start(hwnd);
     motion.on_time(&clock.time);
@@ -122,11 +122,9 @@ fn main() -> Result<()> {
             if expanded != stats_on {
                 stats_on = expanded;
                 set_stats_timer(hwnd, expanded);
-                if expanded {
-                    sampler.reset();
-                    stats = sampler.sample();
-                    redraw = true;
-                }
+                // Sampling on both edges keeps a baseline, so CPU never opens at a made-up 0%.
+                stats = sampler.sample();
+                redraw = expanded || redraw;
             }
             if STATS_TICK.replace(false) && stats_on {
                 stats = sampler.sample();

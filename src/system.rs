@@ -34,11 +34,6 @@ fn cpu_load(before: Times, now: Times) -> f32 {
 }
 
 impl Sampler {
-    /// Forgets the last reading, so the next CPU figure covers only the time after it.
-    pub fn reset(&mut self) {
-        self.last = None;
-    }
-
     pub fn sample(&mut self) -> Stats {
         let mut times = (FILETIME::default(), FILETIME::default(), FILETIME::default());
         let read = unsafe { GetSystemTimes(Some(&mut times.0), Some(&mut times.1), Some(&mut times.2)) };

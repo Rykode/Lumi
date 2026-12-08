@@ -57,7 +57,9 @@ pub fn set_scale(scale: f32) {
 fn over_weather(x: i32, y: i32) -> bool {
     let s = SCALE.get();
     let (dx, dy) = (x as f32 / s - CANVAS_W / 2.0, y as f32 / s);
-    with_island(|i| i.progress() > 0.5) && crate::dashboard::WEATHER.contains(dx, dy)
+    // Only once the body has grown past the card, which is when it is drawn.
+    let grown = with_island(|i| i.rect().3 - i.rect().1 >= crate::dashboard::WEATHER.y + crate::dashboard::WEATHER.h + 8.0);
+    grown && crate::dashboard::WEATHER.contains(dx, dy)
 }
 
 /// A one-second timer for the dashboard's live numbers, running only while the notch is open.

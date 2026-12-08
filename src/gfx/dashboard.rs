@@ -115,7 +115,7 @@ impl Gfx {
                 let temp = utf16(&format!("{}\u{b0}", w.temp));
                 self.text_at(&temp, &fonts.temp, white, a, o.at(c.x + 70.0, c.y + 59.0), Align::Left);
                 self.text_at(&utf16(weather::label(w.code)), &fonts.date, accent, a, o.at(left, c.y + 92.0), Align::Left);
-                let city = self.fit_text(&w.city, &fonts.label, c.w - 28.0, o.scale);
+                let city = self.cached_city(&w.city, &fonts.label, c.w - 28.0, o.scale);
                 self.text_at(&city, &fonts.label, white, a, o.at(left, c.y + 112.0), Align::Left);
                 let range = utf16(&format!("H {}\u{b0}   L {}\u{b0}", w.high, w.low));
                 self.text_at(&range, &fonts.side_num, muted, a, o.at(left, c.y + 134.0), Align::Left);

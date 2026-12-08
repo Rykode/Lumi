@@ -35,6 +35,8 @@ pub struct Gfx {
     dwrite: IDWriteFactory,
     fonts: Fonts,
     look: Look,
+    /// The city name cut to fit its card, for one name and scale.
+    city_fit: std::cell::RefCell<Option<(String, u32, Vec<u16>)>>,
     _dcomp_device: IDCompositionDevice,
     _dcomp_target: Option<IDCompositionTarget>,
     _dcomp_visual: IDCompositionVisual,
@@ -104,6 +106,7 @@ impl Gfx {
                 dwrite,
                 fonts,
                 look,
+                city_fit: Default::default(),
                 _dcomp_device: dcomp_device,
                 _dcomp_target: dcomp_target,
                 _dcomp_visual: dcomp_visual,
@@ -315,6 +318,19 @@ impl Gfx {
 
     fn set_matrix(&self, m: Matrix3x2) {
         unsafe { self.ctx.SetTransform(&m) };
+    }
+
+    fn cached_city(&self, city: &str, font: &Font, max: f32, scale: f32) -> Vec<u16> {
+        let key = scale.to_bits();
+        if let Some((name, k, line)) = &*self.city_fit.borrow()
+            && name == city
+            && *k == key
+        {
+            return line.clone();
+        }
+        let line = self.fit_text(city, font, max, scale);
+        *self.city_fit.borrow_mut() = Some((city.to_string(), key, line.clone()));
+        line
     }
 
     /// `text` cut with an ellipsis until it is at most `max` DIPs wide.
