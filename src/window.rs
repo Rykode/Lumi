@@ -305,7 +305,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // Capture can be taken away (another app, the lock screen); end the drag with it.
             WM_CAPTURECHANGED | WM_CANCELMODE => {
-                DRAG.set(None);
+                if DRAG.take().is_some() {
+                    // CANCELMODE does not release capture by itself when handled here.
+                    if msg == WM_CANCELMODE {
+                        let _ = ReleaseCapture();
+                    }
+                    // The pointer may be outside by now; let the notch close if so.
+                    track_leave(hwnd);
+                }
                 LRESULT(0)
             }
             // No tray icon yet, so right click is the way out.

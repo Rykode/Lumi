@@ -139,7 +139,10 @@ fn main() -> Result<()> {
             if expanded != stats_on {
                 stats_on = expanded;
                 set_stats_timer(hwnd, expanded);
-                // Sampling on both edges keeps a baseline, so CPU never opens at a made-up 0%.
+                // Sampling on both edges keeps a CPU baseline, so it never opens at a made-up 0%.
+                if expanded {
+                    sampler.reopen();
+                }
                 stats = sampler.sample();
                 redraw = expanded || redraw;
             }

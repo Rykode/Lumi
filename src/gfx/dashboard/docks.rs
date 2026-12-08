@@ -120,15 +120,21 @@ impl Gfx {
         let s = o.scale;
 
         let Report::Ready(w) = scene.report else {
-            self.text_at(&utf16("Set a city to see the forecast"), &fonts.date, muted, a, o.at(c.x + c.w / 2.0, c.y + 48.0), Align::Center);
+            let message = match scene.report {
+                Report::Loading => "Loading the forecast\u{2026}",
+                Report::Offline => "The forecast is offline",
+                _ => "Set a city to see the forecast",
+            };
+            self.text_at(&utf16(message), &fonts.date, muted, a, o.at(c.x + c.w / 2.0, c.y + 48.0), Align::Center);
             self.clear_pose();
             return;
         };
         let cell = (c.w - 24.0) / 8.0;
-        for (i, hour) in w.hours.iter().enumerate().take(8) {
+        for (i, hour) in w.upcoming().iter().enumerate() {
             let x = c.x + 12.0 + cell * (i as f32 + 0.5);
             let label_rgb = if i == 0 { accent } else { muted };
-            self.text_at(&utf16(&hour.label), &fonts.side_text, label_rgb, a, o.at(x, c.y + 20.0), Align::Center);
+            let label = if i == 0 { "Now" } else { hour.label.as_str() };
+            self.text_at(&utf16(label), &fonts.side_text, label_rgb, a, o.at(x, c.y + 20.0), Align::Center);
             self.draw_icon(weather::kind(hour.code), hour.is_day, o.at(x, c.y + 43.0), 26.0 * s, a);
             self.text_at(&utf16(&format!("{}\u{b0}", hour.temp)), &fonts.side_num, white, a, o.at(x, c.y + 74.0), Align::Center);
         }
@@ -162,7 +168,9 @@ impl Gfx {
 
         let right = c.x + 262.0;
         let right_end = c.x + c.w - 16.0;
-        self.text_at(&utf16("Drives"), &fonts.side_text, muted, a, o.at(right, c.y + 20.0), Align::Left);
+        let more = stats.drives.len().saturating_sub(3);
+        let title = if more > 0 { format!("Drives (+{more} more)") } else { "Drives".to_string() };
+        self.text_at(&utf16(&title), &fonts.side_text, muted, a, o.at(right, c.y + 20.0), Align::Left);
         for (drive, base) in stats.drives.iter().take(3).zip(rows) {
             self.text_at(&utf16(&format!("{}:", drive.letter)), &fonts.label, muted, a, o.at(right, base), Align::Left);
             let bar = (84.0 * s, 4.0 * s);

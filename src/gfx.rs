@@ -725,6 +725,9 @@ mod preview {
             city: "Paris".into(),
             high: 5,
             low: 1,
+            now_index: 0,
+            minute: 0,
+            fetched: std::time::Instant::now(),
             hours: vec![
                 hour("Now", 3, 2, true),
                 hour("1 PM", 4, 2, true),

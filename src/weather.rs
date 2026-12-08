@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use windows::{
     Win32::{
@@ -24,8 +24,21 @@ pub struct Weather {
     /// Today's highest and lowest temperature.
     pub high: i32,
     pub low: i32,
-    /// The current hour and the ones after it.
+    /// Every hour of the forecast (today and tomorrow).
     pub hours: Vec<HourCell>,
+    /// Which of them was the current hour when this was fetched, and how far into it.
+    pub now_index: usize,
+    pub minute: u32,
+    pub fetched: Instant,
+}
+
+impl Weather {
+    /// The current hour and the next seven, moved on as time passes since the fetch.
+    pub fn upcoming(&self) -> &[HourCell] {
+        let passed = ((u64::from(self.minute) * 60 + self.fetched.elapsed().as_secs()) / 3600) as usize;
+        let start = (self.now_index + passed).min(self.hours.len().saturating_sub(1));
+        &self.hours[start..(start + 8).min(self.hours.len())]
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -254,14 +267,23 @@ fn parse_current(body: &str, city: &str) -> Option<Weather> {
     // `daily_units` repeats the key names, so start at the data block.
     let daily = body.find("\"daily\":{").map(|i| &body[i..]);
     let today = |key: &str| daily.and_then(|d| first_of_array(d, key)).map_or(temp, |v| v.round() as i32);
+    let code = number_after(current, "weather_code")? as u8;
+    let is_day = number_after(current, "is_day")? != 0.0;
+    // The city's own date and time, from the same response, so "now" is right in any time zone.
+    let reported = string_after(current, "time").unwrap_or_default();
+    let minute: u32 = reported.get(14..16).and_then(|m| m.parse().ok()).unwrap_or(0);
+    let (hours, now_index) = hourly_cells(body, reported.get(..13).unwrap_or(""), temp, code, is_day);
     Some(Weather {
         temp,
-        code: number_after(current, "weather_code")? as u8,
-        is_day: number_after(current, "is_day")? != 0.0,
+        code,
+        is_day,
         city: city.to_string(),
         high: today("temperature_2m_max").max(temp),
         low: today("temperature_2m_min").min(temp),
-        hours: next_hours(body, temp, number_after(current, "weather_code")? as u8, number_after(current, "is_day")? != 0.0),
+        hours,
+        now_index,
+        minute,
+        fetched: Instant::now(),
     })
 }
 
@@ -283,32 +305,33 @@ fn numbers_in(json: &str, key: &str) -> Vec<f64> {
     array_after(json, key).map(|a| a.split(',').map(|n| n.trim().parse().unwrap_or(f64::NAN)).collect()).unwrap_or_default()
 }
 
-/// The current hour and the following ones from the hourly forecast, 8 cells.
-/// Falls back to just the current conditions if the forecast is missing.
-fn next_hours(body: &str, temp: i32, code: u8, is_day: bool) -> Vec<HourCell> {
-    let now = || HourCell { label: "Now".into(), temp, code, is_day };
+/// Every hour of the hourly forecast, and the index of the hour that `stamp` ("2026-12-08T15",
+/// the city's current date and hour) falls in. The first matching hour takes the current conditions.
+/// Without a forecast or a match there is one cell: now.
+fn hourly_cells(body: &str, stamp: &str, temp: i32, code: u8, is_day: bool) -> (Vec<HourCell>, usize) {
+    let now = || (vec![HourCell { label: "Now".into(), temp, code, is_day }], 0);
     let Some(hourly) = body.find("\"hourly\":{").map(|i| &body[i..]) else {
-        return vec![now()];
+        return now();
     };
     let (temps, codes, days) = (numbers_in(hourly, "temperature_2m"), numbers_in(hourly, "weather_code"), numbers_in(hourly, "is_day"));
-    // "2026-12-08T15:00": the hour is the two digits after the T.
-    let hours: Vec<u16> = array_after(hourly, "time")
-        .map(|a| a.split(',').filter_map(|t| t.trim().trim_matches('"').get(11..13)?.parse().ok()).collect())
-        .unwrap_or_default();
-    // Start at the cell for the current hour, which is the last hour that is not ahead of now.
-    let this_hour = crate::clock::current_hour();
-    let start = hours.iter().position(|&h| h == this_hour).unwrap_or(0);
-    let cells: Vec<HourCell> = (start..hours.len().min(temps.len()).min(codes.len()).min(days.len()))
-        .filter(|&i| !temps[i].is_nan())
-        .take(8)
-        .map(|i| HourCell {
-            label: if i == start { "Now".into() } else { crate::clock::hour_label(hours[i]) },
-            temp: temps[i].round() as i32,
-            code: codes[i] as u8,
-            is_day: days[i] != 0.0,
+    let times: Vec<&str> = array_after(hourly, "time").map(|a| a.split(',').map(|t| t.trim().trim_matches('"')).collect()).unwrap_or_default();
+    let count = times.len().min(temps.len()).min(codes.len()).min(days.len());
+    let Some(now_index) = times[..count].iter().position(|t| t.get(..13) == Some(stamp)) else {
+        return now();
+    };
+    let cells = (0..count)
+        .map(|i| {
+            // A null in the forecast becomes NaN; show such an hour as the previous one rather than as clear sky.
+            let ok = !(temps[i].is_nan() || codes[i].is_nan() || days[i].is_nan());
+            if i == now_index || !ok {
+                let hour: u16 = times[i].get(11..13).and_then(|h| h.parse().ok()).unwrap_or(0);
+                return HourCell { label: crate::clock::hour_label(hour), temp, code, is_day };
+            }
+            let hour: u16 = times[i].get(11..13).and_then(|h| h.parse().ok()).unwrap_or(0);
+            HourCell { label: crate::clock::hour_label(hour), temp: temps[i].round() as i32, code: codes[i] as u8, is_day: days[i] != 0.0 }
         })
         .collect();
-    if cells.is_empty() { vec![now()] } else { cells }
+    (cells, now_index)
 }
 
 /// The first number of `"key":[1.5,2.5]`.
@@ -436,22 +459,57 @@ mod tests {
     #[test]
     fn reads_the_current_block_not_the_units() {
         let w = parse_current(FORECAST, "London").unwrap();
-        assert_eq!(w, Weather { temp: 9, code: 3, is_day: true, city: "London".into(), high: 11, low: 6, hours: vec![HourCell { label: "Now".into(), temp: 9, code: 3, is_day: true }] });
+        assert_eq!((w.temp, w.code, w.is_day, w.high, w.low), (9, 3, true, 11, 6));
+        assert_eq!(w.city, "London");
+        // This sample has no hourly block, so there is one cell for now.
+        assert_eq!(w.upcoming(), [HourCell { label: "Now".into(), temp: 9, code: 3, is_day: true }]);
+    }
+
+    fn hourly_body(now: &str) -> String {
+        let times: Vec<String> = (0..24).map(|h| format!("\"2026-12-08T{h:02}:00\"")).collect();
+        let temps: Vec<String> = (0..24).map(|h| format!("{}.4", h)).collect();
+        format!(
+            r#"{{"current":{{"time":"{now}","temperature_2m":9.4,"weather_code":61,"is_day":0}},"hourly_units":{{"temperature_2m":"C"}},"hourly":{{"time":[{}],"temperature_2m":[{}],"weather_code":[{}],"is_day":[{}]}}}}"#,
+            times.join(","),
+            temps.join(","),
+            vec!["3"; 24].join(","),
+            vec!["1"; 24].join(","),
+        )
     }
 
     #[test]
-    fn the_hourly_forecast_becomes_cells_from_the_current_hour() {
-        let hour = crate::clock::current_hour();
-        let times: Vec<String> = (0..10).map(|i| format!("\"2026-12-08T{:02}:00\"", (hour + i) % 24)).collect();
-        let body = format!(
-            r#"{{"current":{{"temperature_2m":9.4,"weather_code":3,"is_day":1}},"hourly_units":{{"temperature_2m":"C"}},"hourly":{{"time":[{}],"temperature_2m":[9.4,10.2,11.6,12.0,-1.4,3.0,4.0,5.0,6.0,7.0],"weather_code":[3,3,61,61,0,0,1,2,3,3],"is_day":[1,1,1,0,0,0,0,0,0,1]}}}}"#,
-            times.join(",")
-        );
-        let cells = next_hours(&body, 9, 3, true);
-        assert_eq!(cells.len(), 8);
-        assert_eq!((cells[0].label.as_str(), cells[0].temp, cells[0].code), ("Now", 9, 3));
-        assert_eq!((cells[2].temp, cells[2].code), (12, 61));
-        assert_eq!((cells[4].temp, cells[4].is_day), (-1, false));
+    fn now_is_the_cities_hour_taken_from_the_same_response() {
+        // The city is at 22:10 whatever this PC's clock says.
+        let w = parse_current(&hourly_body("2026-12-08T22:10"), "Paris").unwrap();
+        assert_eq!((w.now_index, w.minute), (22, 10));
+        let cells = w.upcoming();
+        assert_eq!(cells.len(), 2, "only 22:00 and 23:00 are left of the forecast");
+        // The current hour shows the current conditions, not the hourly guess.
+        assert_eq!((cells[0].temp, cells[0].code, cells[0].is_day), (9, 61, false));
+        assert_eq!((cells[1].temp, cells[1].code), (23, 3));
+    }
+
+    #[test]
+    fn upcoming_moves_on_as_the_forecast_ages() {
+        let mut w = parse_current(&hourly_body("2026-12-08T10:50"), "Paris").unwrap();
+        assert_eq!(w.upcoming().len(), 8);
+        assert_eq!(w.upcoming()[1].temp, 11);
+        // 20 minutes later the hour has rolled over; two hours later it is two further on.
+        w.fetched = Instant::now() - Duration::from_secs(20 * 60);
+        assert_eq!(w.upcoming()[1].temp, 12);
+        w.fetched = Instant::now() - Duration::from_secs(2 * 3600);
+        assert_eq!(w.upcoming()[1].temp, 13);
+        w.fetched = Instant::now() - Duration::from_secs(100 * 3600);
+        assert_eq!(w.upcoming().len(), 1, "far past the forecast it keeps the last hour");
+    }
+
+    #[test]
+    fn a_missing_match_or_a_null_does_not_invent_weather() {
+        let (cells, i) = hourly_cells(&hourly_body("2026-12-08T10:00"), "2030-01-01T00", 5, 2, true);
+        assert_eq!((cells.len(), i, cells[0].label.as_str()), (1, 0, "Now"));
+        let nulled = hourly_body("2026-12-08T10:00").replacen("\"weather_code\":[3,", "\"weather_code\":[null,", 1);
+        let (cells, _) = hourly_cells(&nulled, "2026-12-08T10", 9, 61, false);
+        assert_eq!(cells[0].code, 61, "an unreadable hour keeps the current conditions");
     }
 
     #[test]

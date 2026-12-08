@@ -167,14 +167,14 @@ pub fn wave(x0: f32, x1: f32, cy: f32, amplitude: f32, wavelength: f32, phase: f
         .collect()
 }
 
-/// "850 B/s", "12 KB/s", "1.2 MB/s".
+/// "850 B/s", "12 KB/s", "1.2 MB/s". Each unit stops where its rounded value would read 1000.
 pub fn speed_text(bytes_per_sec: u64) -> String {
     let b = bytes_per_sec as f64;
     if b < 1_000.0 {
-        format!("{} B/s", bytes_per_sec)
-    } else if b < 1_000_000.0 {
+        format!("{bytes_per_sec} B/s")
+    } else if b < 999_500.0 {
         format!("{:.0} KB/s", b / 1_000.0)
-    } else if b < 1_000_000_000.0 {
+    } else if b < 999_950_000.0 {
         format!("{:.1} MB/s", b / 1_000_000.0)
     } else {
         format!("{:.2} GB/s", b / 1_000_000_000.0)
@@ -184,13 +184,18 @@ pub fn speed_text(bytes_per_sec: u64) -> String {
 /// "512 GB", "1.8 TB".
 pub fn size_text(bytes: u64) -> String {
     let b = bytes as f64;
-    if b < 1_000_000_000_000.0 { format!("{:.0} GB", b / 1_000_000_000.0) } else { format!("{:.1} TB", b / 1_000_000_000_000.0) }
+    if b < 999_500_000_000.0 { format!("{:.0} GB", b / 1_000_000_000.0) } else { format!("{:.1} TB", b / 1_000_000_000_000.0) }
 }
 
-/// "1 Gbps", "100 Mbps".
+/// "1 Gbps", "2.5 Gbps", "100 Mbps".
 pub fn link_text(bits_per_sec: u64) -> String {
     let b = bits_per_sec as f64;
-    if b >= 1_000_000_000.0 { format!("{:.0} Gbps", b / 1_000_000_000.0) } else { format!("{:.0} Mbps", b / 1_000_000.0) }
+    if b >= 999_500_000.0 {
+        let g = b / 1_000_000_000.0;
+        if (g - g.round()).abs() < 0.05 { format!("{:.0} Gbps", g) } else { format!("{g:.1} Gbps") }
+    } else {
+        format!("{:.0} Mbps", b / 1_000_000.0)
+    }
 }
 
 pub fn greeting(hour: u16) -> &'static str {
@@ -247,6 +252,9 @@ mod tests {
         assert_eq!(size_text(1_800_000_000_000), "1.8 TB");
         assert_eq!(link_text(1_000_000_000), "1 Gbps");
         assert_eq!(link_text(100_000_000), "100 Mbps");
+        assert_eq!(link_text(2_500_000_000), "2.5 Gbps");
+        assert_eq!(speed_text(999_700), "1.0 MB/s");
+        assert_eq!(size_text(999_600_000_000), "1.0 TB");
     }
 
     #[test]

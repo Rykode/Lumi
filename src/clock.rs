@@ -88,10 +88,6 @@ impl Clock {
     }
 }
 
-pub fn current_hour() -> u16 {
-    unsafe { GetLocalTime() }.wHour
-}
-
 /// "3 PM" or "15", as the user's regional settings show an hour on its own.
 pub fn hour_label(hour: u16) -> String {
     let st = SYSTEMTIME { wYear: 2024, wMonth: 1, wDay: 1, wHour: hour % 24, ..Default::default() };
