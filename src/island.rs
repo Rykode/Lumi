@@ -150,6 +150,12 @@ impl Island {
         if self.player || self.page != Page::Dashboard { 0.0 } else { dashboard::PLAYER_SHIFT }
     }
 
+    /// How much shorter the body is on a page than on the dashboard: pages are one card, with no
+    /// room needed below it.
+    fn trim(&self) -> f32 {
+        if self.page == Page::Dashboard { 0.0 } else { EXPANDED.1 - (dashboard::CLIP_CARD.y + dashboard::CLIP_CARD.h + dashboard::EDGE) }
+    }
+
     pub fn collapsed_height(&self) -> f32 {
         self.collapsed_size().1
     }
@@ -207,7 +213,7 @@ impl Island {
         }
         let (w, h) = match (self.expanded(), self.dock) {
             (true, Some(dock)) => (520.0, DOCK_Y + self.dock_card(dock).h + 12.0 - self.shift()),
-            (true, None) => (EXPANDED.0, EXPANDED.1 - self.shift()),
+            (true, None) => (EXPANDED.0, EXPANDED.1 - self.shift() - self.trim()),
             _ => self.live.unwrap_or_else(|| {
                 self.closed_size()
             }),
@@ -228,7 +234,7 @@ impl Island {
     /// 0.0 collapsed .. 1.0 expanded.
     pub fn progress(&self) -> f32 {
         let min_h = self.collapsed_height();
-        ((self.h.value - min_h) / (EXPANDED.1 - self.shift() - min_h)).clamp(0.0, 1.0)
+        ((self.h.value - min_h) / (EXPANDED.1 - self.shift() - self.trim() - min_h)).clamp(0.0, 1.0)
     }
 
     /// Body rect in DIPs inside the canvas: (left, top, right, bottom).
@@ -343,7 +349,8 @@ mod tests {
         island.page = Page::Clipboard;
         island.retarget();
         assert_eq!(island.dock, None);
-        assert_eq!(island.h.target, EXPANDED.1);
+        let page_height = dashboard::CLIP_CARD.y + dashboard::CLIP_CARD.h + dashboard::EDGE;
+        assert_eq!(island.h.target, page_height, "a page ends right under its card");
         island.hovered = false;
         island.retarget();
         assert_eq!(island.page, Page::Dashboard);
@@ -406,10 +413,10 @@ mod tests {
         island.dock = Some(Dock::Music);
         island.retarget();
         assert_eq!(island.dock, None);
-        // Other pages keep their full height.
+        // Other pages have their own height, whether or not there is a player.
         island.page = Page::Clipboard;
         island.retarget();
-        assert_eq!(island.h.target, full);
+        assert_eq!(island.h.target, dashboard::CLIP_CARD.y + dashboard::CLIP_CARD.h + dashboard::EDGE);
     }
 
     #[test]
