@@ -1586,8 +1586,8 @@ mod preview {
             }
             shots.push(("live_sensor", render_live(Style::Notch, 3.0, &Kind::Sensor { sensor: crate::privacy::Sensor::Microphone, app: "chrome".into() })));
             shots.push(("live_notice", render_live(Style::Notch, 3.0, &Kind::Notice(crate::notifications::Notice { app: "Messages".into(), title: "Sana".into(), body: "Are you free for a quick call at 3 this afternoon?".into() }))));
-            shots.push(("live_download", render_live(Style::Notch, 3.0, &Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, speed: 8_400_000.0, count: 1 })));
-            shots.push(("live_download_many", render_live(Style::Notch, 3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, speed: 2_100_000.0, count: 3 })));
+            shots.push(("live_download", render_live(Style::Notch, 3.0, &Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 8_400_000.0, count: 1 })));
+            shots.push(("live_download_many", render_live(Style::Notch, 3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, total: None, speed: 2_100_000.0, count: 3 })));
             shots.push(("live_downloaded", render_live(Style::Notch, 3.0, &Kind::Downloaded { name: "Quarterly report final.pdf".into(), bytes: 2_400_000 })));
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));

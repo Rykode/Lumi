@@ -32,7 +32,7 @@ pub enum Kind {
     /// An app started using the microphone, camera or location.
     Sensor { sensor: Sensor, app: String },
     /// A file is arriving: its name, what has come so far, how fast, and how many downloads are under way.
-    Download { name: String, bytes: u64, speed: f64, count: usize },
+    Download { name: String, bytes: u64, total: Option<u64>, speed: f64, count: usize },
     /// A download finished.
     Downloaded { name: String, bytes: u64 },
 }

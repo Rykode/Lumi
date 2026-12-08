@@ -258,7 +258,7 @@ fn main() -> Result<()> {
                     redraw = true;
                 } else if on && let Some(first) = downloads::active().into_iter().next() {
                     let count = downloads::active().len();
-                    live.show(live::Kind::Download { name: first.name, bytes: first.bytes, speed: first.speed, count }, Instant::now());
+                    live.show(live::Kind::Download { name: first.name, bytes: first.bytes, total: first.total, speed: first.speed, count }, Instant::now());
                     redraw = true;
                 }
                 if redraw && let Some(left) = live.remaining(Instant::now()) {
@@ -416,7 +416,9 @@ fn main() -> Result<()> {
             }
             // Something moves while music plays: the wave when open, the bars when collapsed.
             // Closed, the wave timer only serves the notch's bars, which the music setting can turn off.
-            let moving_music = playing && (stats_on || settings::get().music);
+            // A download chip keeps its bar moving, so it redraws on the same timer.
+            let downloading = live.active(Instant::now()) && matches!(live.kind(), Some(live::Kind::Download { .. }));
+            let moving_music = (playing && (stats_on || settings::get().music)) || downloading;
             if moving_music != wave_on {
                 wave_on = moving_music;
                 set_wave_timer(hwnd, wave_on);

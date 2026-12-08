@@ -24,9 +24,20 @@ const STALE_AFTER: Duration = Duration::from_secs(20);
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub name: String,
+    /// What has arrived (an estimate for a download manager that reserves the whole file at once).
     pub bytes: u64,
+    /// The size of the whole file, when it is known.
+    pub total: Option<u64>,
     /// Bytes per second, smoothed.
     pub speed: f64,
+}
+
+impl Item {
+    /// How far along it is, 0 to 1, when the total is known.
+    #[cfg(test)]
+    pub fn fraction(&self) -> Option<f32> {
+        self.total.filter(|t| *t > 0).map(|t| (self.bytes as f64 / t as f64).clamp(0.0, 1.0) as f32)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,36 +71,80 @@ pub fn bytes_text(bytes: u64) -> String {
     }
 }
 
-/// One partial file as seen on a scan: the name it is becoming, its size, and whether it was written to recently.
-pub type Seen = (String, u64, bool);
+/// One partial file as seen on a scan.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    /// The name it is becoming.
+    pub name: String,
+    pub bytes: u64,
+    /// Whether it was written to recently.
+    pub fresh: bool,
+    /// The program that writes files with this ending, if it is a download manager that reserves
+    /// the whole file when it starts (so the file's size says nothing about progress).
+    pub manager: Option<&'static str>,
+}
 
-/// Remembers what was seen, to work out speeds and to notice what has finished.
+/// The program that writes partial files of this kind, for the ones that reserve their size up front.
+pub fn manager_of(file: &str) -> Option<&'static str> {
+    let lower = file.to_lowercase();
+    [(".fdmdownload", "fdm.exe"), (".!qb", "qbittorrent.exe"), (".!ut", "utorrent.exe"), (".bc!", "bitcomet.exe"), (".td", "thunder.exe")]
+        .into_iter()
+        .find(|(ext, _)| lower.ends_with(ext))
+        .map(|(_, exe)| exe)
+}
+
+struct Track {
+    first_bytes: u64,
+    last_bytes: u64,
+    at: Instant,
+    speed: f64,
+    /// For a reserved file: what the manager had written in all at the last scan, and this file's share of what it has written since.
+    io_last: u64,
+    progress: u64,
+    /// The size has changed since first seen, so it is growing like a browser's file after all.
+    grew: bool,
+}
+
+/// Remembers what was seen, to work out speeds and progress and to notice what has finished.
 #[derive(Default)]
 pub struct Tracker {
-    known: HashMap<String, (u64, Instant, f64)>,
+    known: HashMap<String, Track>,
 }
 
 impl Tracker {
     /// Takes a scan: the downloads under way, and the names that were under way but are no longer.
-    pub fn update(&mut self, now: Instant, scan: &[Seen]) -> (Vec<Item>, Vec<String>) {
-        let mut active = Vec::new();
-        let mut gone: Vec<String> = Vec::new();
-        for (name, bytes, fresh) in scan {
-            if !fresh {
-                continue;
+    /// `written` says how many bytes a program has written in all so far.
+    pub fn update(&mut self, now: Instant, scan: &[Seen], written: &dyn Fn(&str) -> Option<u64>) -> (Vec<Item>, Vec<String>) {
+        let mut active: Vec<Item> = Vec::new();
+        let fresh: Vec<&Seen> = scan.iter().filter(|s| s.fresh).collect();
+        for seen in &fresh {
+            let io = seen.manager.and_then(written);
+            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false });
+            let dt = now.duration_since(t.at).as_secs_f64().max(0.05);
+            if seen.bytes != t.first_bytes {
+                t.grew = true;
             }
-            let speed = match self.known.get(name) {
-                Some((last, at, speed)) => {
-                    let dt = now.duration_since(*at).as_secs_f64().max(0.05);
-                    let instant = bytes.saturating_sub(*last) as f64 / dt;
-                    // Smoothed, so a burst or a stall does not make it jump.
-                    speed * 0.6 + instant * 0.4
-                }
-                None => 0.0,
+            // Downloads of the same manager share what it writes.
+            let sharing = fresh.iter().filter(|o| o.manager == seen.manager && o.manager.is_some()).count().max(1) as u64;
+            let reserved = seen.manager.is_some() && io.is_some() && !t.grew;
+            let (bytes, total, instant) = if reserved {
+                let now_io = io.unwrap_or(0);
+                // What the manager wrote since the last look, split between its downloads.
+                let delta = now_io.saturating_sub(t.io_last) / sharing;
+                t.io_last = now_io;
+                t.progress += delta;
+                // Never quite the whole of it until the file is renamed.
+                (t.progress.min(seen.bytes.saturating_sub(seen.bytes / 100)), Some(seen.bytes), delta as f64 / dt)
+            } else {
+                (seen.bytes, None, seen.bytes.saturating_sub(t.last_bytes) as f64 / dt)
             };
-            self.known.insert(name.clone(), (*bytes, now, speed));
-            active.push(Item { name: name.clone(), bytes: *bytes, speed });
+            // Smoothed, so a burst or a stall does not make it jump.
+            t.speed = if t.speed == 0.0 && instant > 0.0 && t.at == now { instant } else { t.speed * 0.6 + instant * 0.4 };
+            t.last_bytes = seen.bytes;
+            t.at = now;
+            active.push(Item { name: seen.name.clone(), bytes, total, speed: t.speed });
         }
+        let mut gone: Vec<String> = Vec::new();
         self.known.retain(|name, _| {
             let still = active.iter().any(|i| &i.name == name);
             if !still {
@@ -99,6 +154,38 @@ impl Tracker {
         });
         (active, gone)
     }
+}
+
+/// How many bytes the programs called `exe` have written in all (every running copy together).
+fn written_by(exe: &str) -> Option<u64> {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS},
+            Threading::{GetProcessIoCounters, IO_COUNTERS, OpenProcess, PROCESS_QUERY_INFORMATION},
+        },
+    };
+    let mut total = None;
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            if String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case(exe)
+                && let Ok(process) = OpenProcess(PROCESS_QUERY_INFORMATION, false, entry.th32ProcessID)
+            {
+                let mut counters = IO_COUNTERS::default();
+                if GetProcessIoCounters(process, &mut counters).is_ok() {
+                    *total.get_or_insert(0u64) += counters.WriteTransferCount;
+                }
+                let _ = CloseHandle(process);
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    total
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -144,10 +231,11 @@ fn scan(dir: &std::path::Path, now: SystemTime) -> Vec<Seen> {
     entries
         .flatten()
         .filter_map(|e| {
-            let name = final_name(&e.file_name().to_string_lossy())?;
+            let file = e.file_name().to_string_lossy().into_owned();
+            let name = final_name(&file)?;
             let meta = e.metadata().ok().filter(|m| m.is_file())?;
             let fresh = meta.modified().ok().and_then(|t| now.duration_since(t).ok()).is_none_or(|age| age < STALE_AFTER);
-            Some((name, meta.len(), fresh))
+            Some(Seen { name, bytes: meta.len(), fresh, manager: manager_of(&file) })
         })
         .collect()
 }
@@ -168,7 +256,7 @@ pub fn start(hwnd: HWND) {
             let Some(dir) = folder() else {
                 continue;
             };
-            let (mut active, gone) = tracker.update(Instant::now(), &scan(&dir, SystemTime::now()));
+            let (mut active, gone) = tracker.update(Instant::now(), &scan(&dir, SystemTime::now()), &written_by);
             active.sort_by_key(|i| std::cmp::Reverse(i.bytes));
             let mut news = !active.is_empty() || was_active;
             for name in gone {
@@ -223,23 +311,70 @@ mod tests {
         assert_eq!(bytes_text(1_300_000_000), "1.3 GB");
     }
 
+    fn seen(name: &str, bytes: u64, fresh: bool, manager: Option<&'static str>) -> Seen {
+        Seen { name: name.to_string(), bytes, fresh, manager }
+    }
+
     #[test]
     fn the_tracker_finds_speed_and_what_has_finished() {
         let mut t = Tracker::default();
         let t0 = Instant::now();
-        let file = |bytes, fresh| vec![("a.zip".to_string(), bytes, fresh)];
-        let (a, gone) = t.update(t0, &file(1_000_000, true));
-        assert_eq!((a.len(), a[0].speed, gone.len()), (1, 0.0, 0));
-        let (a, _) = t.update(t0 + Duration::from_secs(1), &file(3_000_000, true));
+        let none = |_: &str| None;
+        let file = |bytes, fresh| vec![seen("a.zip", bytes, fresh, None)];
+        let (a, gone) = t.update(t0, &file(1_000_000, true), &none);
+        assert_eq!((a.len(), a[0].speed, gone.len(), a[0].total), (1, 0.0, 0, None));
+        let (a, _) = t.update(t0 + Duration::from_secs(1), &file(3_000_000, true), &none);
         assert!(a[0].speed > 700_000.0 && a[0].speed < 2_000_000.0, "{}", a[0].speed);
-        let (a, _) = t.update(t0 + Duration::from_secs(2), &file(5_000_000, true));
+        let (a, _) = t.update(t0 + Duration::from_secs(2), &file(5_000_000, true), &none);
         assert!(a[0].speed > 1_100_000.0, "it settles towards 2 MB/s: {}", a[0].speed);
         // A stale leftover is not a download.
-        let (a, gone) = t.update(t0 + Duration::from_secs(3), &file(5_000_000, false));
+        let (a, gone) = t.update(t0 + Duration::from_secs(3), &file(5_000_000, false), &none);
         assert!(a.is_empty());
         assert_eq!(gone, ["a.zip"], "and what stopped counts as gone");
-        let (_, gone) = t.update(t0 + Duration::from_secs(4), &[]);
+        let (_, gone) = t.update(t0 + Duration::from_secs(4), &[], &none);
         assert!(gone.is_empty(), "gone is reported once");
+    }
+
+    #[test]
+    fn a_reserved_file_shows_progress_from_what_its_manager_writes() {
+        let mut t = Tracker::default();
+        let t0 = Instant::now();
+        let total = 9_000_000_000u64;
+        // The manager has written 500 MB for other things by the time the file shows up, then 25 MB/s.
+        let io = std::cell::Cell::new(500_000_000u64);
+        let written = |exe: &str| (exe == "fdm.exe").then(|| io.get());
+        let file = || vec![seen("win.iso", total, true, Some("fdm.exe"))];
+        let (a, _) = t.update(t0, &file(), &written);
+        assert_eq!((a[0].bytes, a[0].total), (0, Some(total)));
+        for sec in 1..=4u64 {
+            io.set(io.get() + 25_000_000);
+            let (a, _) = t.update(t0 + Duration::from_secs(sec), &file(), &written);
+            assert_eq!(a[0].bytes, 25_000_000 * sec, "progress counts only what was written since it appeared");
+            assert!(a[0].speed > 5_000_000.0 && a[0].speed < 30_000_000.0, "{}", a[0].speed);
+            assert!((a[0].fraction().unwrap() - (25_000_000.0 * sec as f64 / total as f64) as f32).abs() < 1e-4);
+        }
+        // Two downloads share what the manager writes.
+        let two = || vec![seen("win.iso", total, true, Some("fdm.exe")), seen("other.iso", 4_000_000_000, true, Some("fdm.exe"))];
+        io.set(io.get() + 40_000_000);
+        let (a, _) = t.update(t0 + Duration::from_secs(5), &two(), &written);
+        let first = a.iter().find(|i| i.name == "win.iso").unwrap();
+        assert_eq!(first.bytes, 100_000_000 + 20_000_000, "the 40 MB is split between the two");
+        // Without the manager running, or once the file grows, it is treated like a browser's.
+        let mut t = Tracker::default();
+        let (a, _) = t.update(t0, &[seen("x.zip", 1_000, true, Some("fdm.exe"))], &|_: &str| None);
+        assert_eq!(a[0].total, None);
+        let mut t = Tracker::default();
+        t.update(t0, &[seen("x.zip", 1_000, true, Some("fdm.exe"))], &written);
+        let (a, _) = t.update(t0 + Duration::from_secs(1), &[seen("x.zip", 5_000, true, Some("fdm.exe"))], &written);
+        assert_eq!((a[0].bytes, a[0].total), (5_000, None));
+    }
+
+    #[test]
+    fn the_writes_of_a_running_program_can_be_read() {
+        // This test program writes to the console and files: its own count is there.
+        let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(written_by(&me).is_some());
+        assert_eq!(written_by("definitely-not-running.exe"), None);
     }
 
     /// Scans the real Downloads folder: `cargo test live_downloads -- --ignored --nocapture`.
@@ -259,11 +394,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("big.iso.crdownload"), vec![0u8; 2048]).unwrap();
         std::fs::write(dir.join("done.pdf"), b"x").unwrap();
+        std::fs::write(dir.join("iso.fdmdownload"), b"x").unwrap();
         let found = scan(&dir, SystemTime::now());
-        assert_eq!(found, [("big.iso".to_string(), 2048, true)]);
+        let mut found = found;
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(found, [seen("big.iso", 2048, true, None), seen("iso", 1, true, Some("fdm.exe"))]);
         // An hour later the file has not been written to for an hour: a leftover.
         let later = SystemTime::now() + Duration::from_secs(3600);
-        assert!(scan(&dir, later).iter().all(|s| !s.2));
+        assert!(scan(&dir, later).iter().all(|s| !s.fresh));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

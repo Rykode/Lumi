@@ -60,24 +60,39 @@ impl Gfx {
                     }
                 }
             }
-            Kind::Download { name, bytes, speed, count } => {
+            Kind::Download { name, bytes, total, speed, count } => {
                 self.glyph(icons_data::DOWNLOAD, (p(left + 28.0), p(cy - 3.0)), p(18.0), Ink::new(accent, a));
                 let room = right - 22.0 - (left + 50.0);
                 let label = if *count > 1 { format!("Downloading {count} files") } else { "Downloading".to_string() };
                 self.text_at(&utf16(&label), &fonts.side_text, look.suffix, a, (p(left + 50.0), p(cy - 7.0)), Align::Left);
-                let detail = if *speed >= 1.0 { format!("{} \u{b7} {}/s", crate::downloads::bytes_text(*bytes), crate::downloads::bytes_text(*speed as u64)) } else { crate::downloads::bytes_text(*bytes) };
+                // With a known size: how far along it is, and of how much.
+                let amount = match total {
+                    Some(t) => format!("{} of {}", crate::downloads::bytes_text(*bytes), crate::downloads::bytes_text(*t)),
+                    None => crate::downloads::bytes_text(*bytes),
+                };
+                let detail = if *speed >= 1.0 { format!("{amount} \u{b7} {}/s", crate::downloads::bytes_text(*speed as u64)) } else { amount };
                 self.text_at(&utf16(&detail), &fonts.side_text, look.suffix, a, (p(right - 22.0), p(cy - 7.0)), Align::Right);
                 let shown = self.fit_text(&crate::downloads::display_name(name), &fonts.date, room, scale);
                 self.text_at(&shown, &fonts.date, white, a, (p(left + 50.0), p(cy + 10.0)), Align::Left);
-                // The total is not known, so a bar that keeps moving says it is working.
                 let (x0, x1, y) = (left + 50.0, right - 22.0, cy + 17.5);
                 self.fill_round((p(x0), p(y)), (p(x1 - x0), p(2.5)), p(1.25), TRACK_COLOUR, a);
-                let travel = (time / crate::dashboard::WAVE_PERIOD).fract();
-                let seg = (x1 - x0) * 0.3;
-                let start = x0 - seg + (x1 - x0 + seg) * travel;
-                let (from, to) = (start.max(x0), (start + seg).min(x1));
-                if to > from {
-                    self.fill_round((p(from), p(y)), (p(to - from), p(2.5)), p(1.25), accent, a);
+                match (*total).filter(|t| *t > 0) {
+                    // A known size gives a bar that fills.
+                    Some(t) => {
+                        let done = (*bytes as f64 / t as f64).clamp(0.0, 1.0) as f32;
+                        self.fill_round((p(x0), p(y)), (p((x1 - x0) * done).max(p(2.5)), p(2.5)), p(1.25), accent, a);
+                    }
+                    // Otherwise a bar that keeps sweeping says it is working: it runs in from the left, across,
+                    // and out at the right, once every couple of seconds.
+                    None => {
+                        let seg = (x1 - x0) * 0.3;
+                        let travel = (time / crate::dashboard::WAVE_PERIOD).fract();
+                        let start = x0 - seg + (x1 - x0 + seg) * travel;
+                        let (from, to) = (start.max(x0), (start + seg).min(x1));
+                        if to > from {
+                            self.fill_round((p(from), p(y)), (p(to - from), p(2.5)), p(1.25), accent, a);
+                        }
+                    }
                 }
             }
             Kind::Downloaded { name, bytes } => {
