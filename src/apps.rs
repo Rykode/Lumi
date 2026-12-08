@@ -6,10 +6,10 @@ use std::cell::RefCell;
 
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HWND, LPARAM, MAX_PATH, RECT},
+        Foundation::{CloseHandle, HWND, LPARAM, MAX_PATH, POINT, RECT},
         Graphics::{
             Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
-            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow},
+            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow},
         },
         System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
         UI::WindowsAndMessaging::*,
@@ -179,20 +179,34 @@ fn fills_screen(hwnd: HWND) -> bool {
     }
 }
 
-/// The app in front, if its window is maximized.
-pub fn maximized_in_front(own: &[HWND]) -> Option<String> {
+/// The app whose maximized window is on show at the top of the primary screen, where the notch is,
+/// whichever window has the focus. The spot looked at is a bit to the side of the notch, outside the
+/// island's own window area, so Lumi itself is never what is found.
+pub fn maximized_at_top(own: &[HWND]) -> Option<String> {
     unsafe {
-        let front = GetForegroundWindow();
-        if front.0.is_null() || own.contains(&front) || !IsWindowVisible(front).as_bool() || IsIconic(front).as_bool() || !fills_screen(front) {
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
             return None;
         }
-        exe_of(front).filter(|app| *app != own_exe())
+        let r = info.rcMonitor;
+        let spot = POINT { x: ((r.left + r.right) / 2 - 400).max(r.left + (r.right - r.left) / 4), y: r.top + 2 };
+        let hit = WindowFromPoint(spot);
+        if hit.0.is_null() {
+            return None;
+        }
+        let top = GetAncestor(hit, GA_ROOT);
+        let top = if top.0.is_null() { hit } else { top };
+        if own.contains(&top) || !IsWindowVisible(top).as_bool() || IsIconic(top).as_bool() || !fills_screen(top) {
+            return None;
+        }
+        exe_of(top).filter(|app| *app != own_exe())
     }
 }
 
-/// Whether the app in front is a chosen one and maximized.
+/// Whether a chosen app has its maximized window showing at the top of the screen.
 pub fn hiding_front_app(own: &[HWND]) -> bool {
-    maximized_in_front(own).is_some_and(|app| contains(&app))
+    maximized_at_top(own).is_some_and(|app| contains(&app))
 }
 
 /// Shows the list of apps at the pointer; picking one chooses it or lets it go. Returns whether the list changed.
@@ -209,7 +223,7 @@ pub fn choose(owner: HWND, own: &[HWND]) -> bool {
         if list.is_empty() {
             let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("No open apps found"));
         }
-        let mut at = windows::Win32::Foundation::POINT::default();
+        let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
         let _ = SetForegroundWindow(owner);
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, owner, None);
@@ -240,7 +254,7 @@ mod tests {
     fn live_apps() {
         let apps = running(&[]);
         println!("running: {apps:?}");
-        println!("front maximized: {:?}", maximized_in_front(&[]));
+        println!("maximized at the top: {:?}", maximized_at_top(&[]));
         assert!(apps.iter().any(|a| a.ends_with(".exe")));
     }
 
