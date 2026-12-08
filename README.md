@@ -11,6 +11,14 @@ cargo run -- --pill    # floating pill
 
 Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 
+## Develop with auto reload
+
+```
+python tools/dev.py            # add --pill and so on after it; they go to Lumi
+```
+
+Watches `src/` and `Cargo.toml`. When you save, it builds into `target/hot`, starts the new build, then stops the old one (about 3 seconds for a small change). A failed build prints the errors and leaves the running Lumi alone. Saved settings carry over; the pinned state and open page reset.
+
 ## Weather
 
 Set your city from the settings window, or put it on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the open notch and refreshes every 30 minutes.
