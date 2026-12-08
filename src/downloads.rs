@@ -101,12 +101,28 @@ pub struct Seen {
     pub path: PathBuf,
     /// Not a partial file at all, only a file that was seen growing.
     pub generic: bool,
+    /// The browsers that write files with this ending, to tell whether one of them is running.
+    pub browsers: &'static [&'static str],
 }
 
 impl Seen {
     /// Where it is and what it is becoming: one per download, whoever writes it.
     pub fn key(&self) -> String {
         format!("{}\u{0}{}", self.path.display(), self.name)
+    }
+}
+
+/// The browsers whose unfinished files look like this one.
+pub fn browsers_of(file: &str) -> &'static [&'static str] {
+    let lower = file.to_lowercase();
+    if lower.ends_with(".crdownload") {
+        &["chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe", "chromium.exe"]
+    } else if lower.ends_with(".opdownload") {
+        &["opera.exe"]
+    } else if lower.ends_with(".part") {
+        &["firefox.exe"]
+    } else {
+        &[]
     }
 }
 
@@ -153,6 +169,8 @@ pub struct Tracker {
     known: HashMap<String, Track>,
     /// Says whether a finished file of that name is there; without it, a file that is gone is finished.
     pub exists: Option<Exists>,
+    /// Whether the first scan has been taken: what it finds was under way before the app started.
+    seen_first: bool,
     /// The sizes of files that are not partial ones, to see which are growing.
     sizes: HashMap<String, u64>,
 }
@@ -163,6 +181,7 @@ impl Tracker {
     /// `filled` says how much of a reserved file has been written, 0 to 1, if it can tell.
     pub fn update(&mut self, now: Instant, scan: &[Seen], written: &dyn Fn(&str) -> Option<u64>, filled: &dyn Fn(&Seen) -> Option<f32>) -> (Vec<Item>, Vec<String>) {
         let mut active: Vec<Item> = Vec::new();
+        let initial = !std::mem::replace(&mut self.seen_first, true);
         // A file counts while it shows signs of life: a recent write, a changed size, or its manager
         // busy writing. A directory listing can lag behind a file that is open for writing, so one
         // quiet moment does not end it; a leftover from long ago never starts.
@@ -190,7 +209,11 @@ impl Tracker {
                 // A file the app has not met (it was just restarted, or a torrent whose file is not touched
                 // on disk) counts when its manager is running and the file is part-filled: under way, or paused.
                 None if seen.generic => growing.contains(&seen.key()),
-                None => seen.fresh || (io.is_some() && filled(seen).is_some_and(|f| f > 0.0 && f < 0.995)),
+                None => {
+                    // A browser's unfinished file that is not being written, with the browser still open, is paused.
+                    let browser_open = seen.bytes > 0 && seen.browsers.iter().any(|b| written(b).is_some());
+                    seen.fresh || browser_open || (io.is_some() && filled(seen).is_some_and(|f| f > 0.0 && f < 0.995))
+                }
             };
             if alive {
                 fresh.push(seen);
@@ -199,7 +222,7 @@ impl Tracker {
         let still: Vec<String> = self.known.iter().filter(|(_, t)| t.paused).map(|(n, _)| n.clone()).collect();
         for seen in &fresh {
             let io = seen.manager.and_then(written);
-            let t = self.known.entry(seen.key()).or_insert(Track { name: seen.name.clone(), generic: seen.generic, first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: if seen.fresh || seen.generic { now } else { now.checked_sub(PAUSE_AFTER).unwrap_or(now) }, shown: 0, paused: false, last: None, missing: None });
+            let t = self.known.entry(seen.key()).or_insert(Track { name: seen.name.clone(), generic: seen.generic, first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: if (seen.fresh && !initial) || seen.generic { now } else { now.checked_sub(PAUSE_AFTER).unwrap_or(now) }, shown: 0, paused: false, last: None, missing: None });
             let dt = now.duration_since(t.at).as_secs_f64().max(0.05);
             if seen.bytes != t.first_bytes {
                 t.grew = true;
@@ -207,7 +230,9 @@ impl Tracker {
             // Downloads of the same manager share what it writes.
             // Only the ones that are going count: a paused one writes nothing.
             let sharing = fresh.iter().filter(|o| o.manager == seen.manager && o.manager.is_some() && !still.contains(&o.key())).count().max(1) as u64;
-            let was_paused = t.paused;
+            // Alone in its manager, a file is the one whose writes the manager shows, paused or not.
+            let alone = fresh.iter().filter(|o| o.manager == seen.manager && o.manager.is_some()).count() <= 1;
+            let was_paused = t.paused && !alone;
             let reserved = seen.manager.is_some() && io.is_some() && !t.grew;
             let mut moved = seen.bytes != t.last_bytes;
             let (bytes, total, instant) = if reserved {
@@ -606,15 +631,15 @@ fn scan(dir: &std::path::Path, now: SystemTime) -> Vec<Seen> {
         let lower = file.to_lowercase();
         // The listing's own size and time lag behind a file that is open for writing, so ask the file.
         let seen = if let Some(name) = final_name(&file) {
-            std::fs::metadata(entry.path()).ok().filter(|m| m.is_file()).map(|meta| Seen { name, bytes: meta.len(), fresh: age_ok(&meta), manager: manager_of(&file), path: entry.path(), generic: false })
+            std::fs::metadata(entry.path()).ok().filter(|m| m.is_file()).map(|meta| Seen { name, bytes: meta.len(), fresh: age_ok(&meta), manager: manager_of(&file), path: entry.path(), generic: false, browsers: browsers_of(&file) })
         } else if let Some(real) = lower.strip_suffix(".aria2").map(|_| file[..file.len() - 6].to_string()).filter(|r| !r.is_empty()) {
             // aria2 keeps a control file beside the file it is filling, which is named as it will stay.
             let path = dir.join(&real);
-            std::fs::metadata(&path).ok().filter(|m| m.is_file()).map(|meta| Seen { name: real, bytes: meta.len(), fresh: age_ok(&meta), manager: manager_of(&file), path, generic: false })
+            std::fs::metadata(&path).ok().filter(|m| m.is_file()).map(|meta| Seen { name: real, bytes: meta.len(), fresh: age_ok(&meta), manager: manager_of(&file), path, generic: false, browsers: &[] })
         } else if lower == "desktop.ini" || file.starts_with("~$") || file.starts_with('.') {
             None
         } else {
-            std::fs::metadata(entry.path()).ok().filter(|m| m.is_file()).map(|meta| Seen { name: file.clone(), bytes: meta.len(), fresh: age_ok(&meta), manager: None, path: entry.path(), generic: true })
+            std::fs::metadata(entry.path()).ok().filter(|m| m.is_file()).map(|meta| Seen { name: file.clone(), bytes: meta.len(), fresh: age_ok(&meta), manager: None, path: entry.path(), generic: true, browsers: &[] })
         };
         found.extend(seen);
     }
@@ -891,8 +916,32 @@ user_pref("x", 1);"#;
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn downloads_that_were_there_before_a_restart_start_paused_and_wake_when_they_move() {
+        let t0 = Instant::now();
+        let none = |_: &str| None;
+        // A browser's file with the browser open: there, and paused (without the browser, a leftover).
+        let mut chrome = seen("a.zip", 5_000, false, None);
+        chrome.browsers = &["chrome.exe"];
+        let open = |exe: &str| (exe == "chrome.exe").then_some(1u64);
+        let mut t = Tracker::default();
+        let (a, _) = t.update(t0, std::slice::from_ref(&chrome), &open, &no_look);
+        assert!(a.len() == 1 && a[0].paused);
+        assert!(Tracker::default().update(t0, std::slice::from_ref(&chrome), &none, &no_look).0.is_empty());
+        // Even a file that looks freshly written is paused at first: it is only moving if it keeps moving.
+        let mut t = Tracker::default();
+        let fresh = |bytes| [seen("b.zip", bytes, true, None)];
+        let (a, _) = t.update(t0, &fresh(1_000), &none, &no_look);
+        assert!(a[0].paused);
+        let (a, _) = t.update(t0 + Duration::from_secs(1), &fresh(2_000), &none, &no_look);
+        assert!(!a[0].paused, "and it wakes the moment it grows");
+        // One that starts after the app is running is not paused.
+        let (a, _) = t.update(t0 + Duration::from_secs(2), &[seen("b.zip", 3_000, true, None), seen("c.zip", 10, true, None)], &none, &no_look);
+        assert!(a.iter().all(|i| !i.paused));
+    }
+
     fn seen(name: &str, bytes: u64, fresh: bool, manager: Option<&'static str>) -> Seen {
-        Seen { name: name.to_string(), bytes, fresh, manager, path: PathBuf::new(), generic: false }
+        Seen { name: name.to_string(), bytes, fresh, manager, path: PathBuf::new(), generic: false, browsers: &[] }
     }
 
     #[test]
@@ -1001,6 +1050,9 @@ user_pref("x", 1);"#;
     fn live_downloads() {
         let dir = downloads_folder().unwrap();
         println!("{dir:?}: {:?}", scan(&dir, SystemTime::now()));
+        for s in scan(&dir, SystemTime::now()) {
+            println!("{} io={:?} filled={:?}", s.name, s.manager.and_then(written_by), written_fraction(&s.path, s.bytes));
+        }
         assert!(dir.is_dir());
     }
 
