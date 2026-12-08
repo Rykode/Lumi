@@ -11,6 +11,10 @@ cargo run -- --pill    # floating pill
 
 Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 
+## Weather
+
+Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the open notch, in Celsius or Fahrenheit following Windows' regional settings, and refreshes every 30 minutes.
+
 ## Controls
 
 - Hover: expand
@@ -25,6 +29,8 @@ Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 - `island.rs`: island state, sizes and shape
 - `clock.rs`: formatted time and date, minute timer maths
 - `motion.rs`: the bouncy clock animation
+- `weather.rs`: Open-Meteo weather on a background thread (WinHTTP)
+- `gfx/icons.rs`: the weather icons
 - `spring.rs`: the spring behind every animation
 
 ## Not done yet
@@ -33,5 +39,5 @@ Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 - Doesn't draw over exclusive-fullscreen apps
 - Doesn't re-assert topmost when another topmost window covers it
 - No recovery after a GPU reset
-- Only widget is the clock
+- Only widgets are the clock and the weather
 - Style is only picked with `--pill`; no settings yet

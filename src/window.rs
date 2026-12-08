@@ -12,6 +12,7 @@ use windows::{
 
 use crate::clock::ms_until_next_minute;
 use crate::island::{CANVAS_H, CANVAS_W, Island, Style};
+use crate::weather::WM_WEATHER;
 
 // Not exported by the windows crate's feature set; value from winuser.h.
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -21,6 +22,7 @@ thread_local! {
     pub static ISLAND: RefCell<Island> = RefCell::new(Island::new(Style::Notch));
     pub static RELAYOUT: Cell<bool> = const { Cell::new(false) };
     pub static CLOCK_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static WEATHER_TICK: Cell<bool> = const { Cell::new(false) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -155,16 +157,22 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 arm_clock_timer(hwnd);
                 LRESULT(0)
             }
+            WM_WEATHER => {
+                WEATHER_TICK.set(true);
+                LRESULT(0)
+            }
             WM_TIMECHANGE => {
                 CLOCK_TICK.set(true);
                 arm_clock_timer(hwnd);
                 wake(hwnd);
+                crate::weather::refresh();
                 LRESULT(0)
             }
             WM_POWERBROADCAST if wparam.0 == PBT_APMRESUMEAUTOMATIC || wparam.0 == PBT_APMRESUMESUSPEND => {
                 CLOCK_TICK.set(true);
                 arm_clock_timer(hwnd);
                 wake(hwnd);
+                crate::weather::refresh();
                 LRESULT(1)
             }
             WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {

@@ -16,8 +16,11 @@ use windows::{
     core::*,
 };
 
+mod icons;
+
 use crate::clock::Clock;
 use crate::island::Island;
+use crate::weather::{self, Report};
 use crate::motion::Motion;
 
 const TRANSPARENT: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
@@ -131,6 +134,35 @@ impl Gfx {
         }
     }
 
+    fn measure(&self, text: &[u16], font: &Font) -> f32 {
+        unsafe {
+            let Ok(layout) = self.dwrite.CreateTextLayout(text, &font.format, 4000.0, 200.0) else {
+                return 0.0;
+            };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            match layout.GetMetrics(&mut m) {
+                Ok(()) => m.width,
+                Err(_) => 0.0,
+            }
+        }
+    }
+
+    /// "Label - City", with the city cut until the line fits `max` DIPs.
+    fn fit_label(&self, label: &str, city: &str, max: f32, scale: f32) -> Vec<u16> {
+        let mut name: Vec<char> = city.chars().collect();
+        let mut cut = false;
+        loop {
+            let text: String = name.iter().collect();
+            let ellipsis = if cut { "\u{2026}" } else { "" };
+            let line: Vec<u16> = format!("{label} \u{b7} {text}{ellipsis}").encode_utf16().collect();
+            if name.is_empty() || self.measure(&line, &self.fonts.date) / scale <= max {
+                return line;
+            }
+            name.pop();
+            cut = true;
+        }
+    }
+
     /// Scales about the rect's centre and shifts it down by `dy` pixels.
     fn set_pose(&self, rect: &D2D_RECT_F, pose: Pose) {
         let cx = (rect.left + rect.right) / 2.0;
@@ -231,7 +263,7 @@ impl Gfx {
         }
     }
 
-    pub fn draw(&self, island: &Island, clock: &Clock, motion: &Motion, scale: f32) -> Result<()> {
+    pub fn draw(&self, island: &Island, clock: &Clock, report: &Report, motion: &Motion, scale: f32) -> Result<()> {
         unsafe {
             let (l, t, r, b) = island.rect();
 
@@ -244,12 +276,14 @@ impl Gfx {
 
             let p = island.progress();
             let (mid, top) = ((l + r) / 2.0, t);
-            let slot = |from: f32, to: f32| D2D_RECT_F {
-                left: (mid - 200.0) * scale,
+            // A slot centred `cx` DIPs from the middle, `half` DIPs to each side.
+            let slot_at = |cx: f32, half: f32, from: f32, to: f32| D2D_RECT_F {
+                left: (mid + cx - half) * scale,
                 top: (top + from) * scale,
-                right: (mid + 200.0) * scale,
+                right: (mid + cx + half) * scale,
                 bottom: (top + to) * scale,
             };
+            let slot = |from: f32, to: f32| slot_at(0.0, 200.0, from, to);
 
             // A line fades in once the bottom edge has passed it, so it is never cut off.
             let height = b - t;
@@ -263,11 +297,57 @@ impl Gfx {
             let small = pose(0.6 + 0.4 * motion.closed_time.value, 0.0);
             self.digits(&clock.time, &self.fonts.small, &slot(0.0, collapsed), (0.93, 0.95, 1.0), 1.0 - p * 3.0, small, &hops);
 
-            let big = pose(0.7 + 0.3 * motion.open_time.value, (1.0 - motion.open_time.value) * -10.0);
-            self.digits(&clock.time, &self.fonts.big, &slot(8.0, 68.0), (0.96, 0.97, 1.0), reveal(50.0, 66.0), big, &hops);
+            let half = (r - l) / 2.0;
+            // Content also fades with the notch's width, so the side edges never cut it.
+            let fade_h = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 6.0) / 12.0).clamp(0.0, 1.0);
+            let wide = |text: &[u16], font: &Font| self.measure(text, font) / scale;
+            let muted = (0.50, 0.69, 1.0);
+            let white = (0.96, 0.97, 1.0);
+            let (clock_x, weather_x) = (-92.0_f32, 96.0_f32);
 
-            let date = pose(0.8 + 0.2 * motion.open_date.value, (1.0 - motion.open_date.value) * -6.0);
-            self.text(&clock.date, &self.fonts.date, &slot(66.0, 94.0), (0.50, 0.69, 1.0), reveal(76.0, 96.0), date);
+            if height > 50.0 {
+                let top_row = reveal(50.0, 66.0);
+                let low_row = reveal(76.0, 96.0);
+
+                let time_w = wide(&clock.time, &self.fonts.big);
+                let fit = (176.0 / time_w.max(1.0)).min(1.0);
+                let big = pose((0.7 + 0.3 * motion.open_time.value) * fit, (1.0 - motion.open_time.value) * -10.0);
+                let a = top_row.min(fade_h(clock_x, time_w * fit));
+                self.digits(&clock.time, &self.fonts.big, &slot_at(clock_x, 100.0, 8.0, 68.0), white, a, big, &hops);
+
+                let date = pose(0.8 + 0.2 * motion.open_date.value, (1.0 - motion.open_date.value) * -6.0);
+                let a = low_row.min(fade_h(clock_x, wide(&clock.date, &self.fonts.date)));
+                self.text(&clock.date, &self.fonts.date, &slot_at(clock_x, 100.0, 66.0, 94.0), muted, a, date);
+
+                // The weather pops with the date spring, so it trails the time.
+                let wpose = pose(0.8 + 0.2 * motion.open_date.value, (1.0 - motion.open_date.value) * -8.0);
+                match report {
+                    Report::Ready(w) => {
+                        let icon_at = ((mid + weather_x - 50.0) * scale, (top + 38.0) * scale);
+                        let a = top_row.min(fade_h(weather_x - 50.0, 42.0));
+                        self.weather_icon(weather::kind(w.code), w.is_day, icon_at, 42.0 * scale, a, wpose);
+
+                        let temp: Vec<u16> = format!("{}\u{b0}", w.temp).encode_utf16().collect();
+                        let a = top_row.min(fade_h(weather_x + 28.0, wide(&temp, &self.fonts.temp)));
+                        self.text(&temp, &self.fonts.temp, &slot_at(weather_x + 28.0, 62.0, 12.0, 66.0), white, a, wpose);
+
+                        let line = self.fit_label(weather::label(w.code), &w.city, 172.0, scale);
+                        let a = low_row.min(fade_h(weather_x, wide(&line, &self.fonts.date)));
+                        self.text(&line, &self.fonts.date, &slot_at(weather_x, 98.0, 66.0, 94.0), muted, a, wpose);
+                    }
+                    other => {
+                        let hint = match other {
+                            Report::NoCity => "No city set \u{b7} click to add",
+                            Report::UnknownCity => "City not found \u{b7} click to change",
+                            Report::Offline => "Weather offline",
+                            _ => "Loading\u{2026}",
+                        };
+                        let hint: Vec<u16> = hint.encode_utf16().collect();
+                        let a = top_row.min(fade_h(weather_x, wide(&hint, &self.fonts.date)));
+                        self.text(&hint, &self.fonts.date, &slot_at(weather_x, 98.0, 30.0, 66.0), muted, a, wpose);
+                    }
+                }
+            }
 
             self.ctx.EndDraw(None, None)?;
             self.swap.Present(1, DXGI_PRESENT(0)).ok()
@@ -292,6 +372,7 @@ struct Fonts {
     small: Font,
     big: Font,
     date: Font,
+    temp: Font,
 }
 
 impl Fonts {
@@ -300,6 +381,7 @@ impl Fonts {
             small: font(dwrite, w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0 * scale)?,
             big: font(dwrite, w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_LIGHT, 46.0 * scale)?,
             date: font(dwrite, w!("Segoe UI Variable Text"), DWRITE_FONT_WEIGHT_NORMAL, 13.0 * scale)?,
+            temp: font(dwrite, w!("Segoe UI Variable Display"), DWRITE_FONT_WEIGHT_LIGHT, 34.0 * scale)?,
         })
     }
 }
@@ -317,6 +399,7 @@ fn font(dwrite: &IDWriteFactory, family: PCWSTR, weight: DWRITE_FONT_WEIGHT, px:
         )?;
         format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
         format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         Ok(Font { format, px })
     }
 }

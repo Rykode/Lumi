@@ -6,6 +6,7 @@ mod gfx;
 mod island;
 mod motion;
 mod spring;
+mod weather;
 mod window;
 
 use std::time::Instant;
@@ -22,7 +23,7 @@ use gfx::Gfx;
 use clock::Clock;
 use island::Style;
 use motion::Motion;
-use window::{CLOCK_TICK, RELAYOUT, apply_region, with_island};
+use window::{CLOCK_TICK, RELAYOUT, WEATHER_TICK, apply_region, with_island};
 
 fn main() -> Result<()> {
     unsafe {
@@ -40,6 +41,8 @@ fn main() -> Result<()> {
     window::arm_clock_timer(hwnd);
     let mut clock = Clock::now();
     let mut motion = Motion::new();
+    let mut report = weather::current();
+    weather::start(hwnd);
     motion.on_time(&clock.time);
 
     let mut first = true;
@@ -48,7 +51,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(i, &clock, &motion, scale))?;
+        with_island(|i| gfx.draw(i, &clock, &report, &motion, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -71,6 +74,11 @@ fn main() -> Result<()> {
 
             let mut redraw = first;
             first = false;
+
+            if WEATHER_TICK.replace(false) {
+                report = weather::current();
+                redraw = true;
+            }
 
             if CLOCK_TICK.replace(false) {
                 clock = Clock::now();
@@ -111,7 +119,7 @@ fn main() -> Result<()> {
 
             if animating || moving || redraw {
                 update_region(hwnd, scale);
-                with_island(|i| gfx.draw(i, &clock, &motion, scale))?;
+                with_island(|i| gfx.draw(i, &clock, &report, &motion, scale))?;
             }
         }
     }
