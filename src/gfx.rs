@@ -711,10 +711,25 @@ impl Gfx {
             if let Some(kind) = scene.live
                 && live_a > 0.01
             {
-                let size = kind.size(island.closed_size());
+                let size = island.live.unwrap_or_else(|| kind.size(island.closed_size()));
                 // The content waits until the body is nearly as wide as it needs.
                 let room = ((2.0 * half - size.0 + 30.0) / 30.0).clamp(0.0, 1.0);
-                self.live_activity(kind, live_a * room * (1.0 - (p - 0.05).max(0.0) * 3.0).clamp(0.0, 1.0), (mid, top), size, scale, time);
+                let a = live_a * room * (1.0 - (p - 0.05).max(0.0) * 3.0).clamp(0.0, 1.0);
+                // With several activities going on the content keeps clear of the arrows at both ends.
+                let multi = island.live_count > 1;
+                let inner = if multi { (size.0 - crate::live::MULTI_EXTRA, size.1) } else { size };
+                self.live_activity(kind, a, (mid, top), inner, scale, time);
+                if multi {
+                    let cy = top + size.1 / 2.0;
+                    for (side, icon) in [(-1i8, icons_data::CARET_LEFT), (1, icons_data::CARET_RIGHT)] {
+                        let hot = island.arrow_hot == side;
+                        let x = mid + f32::from(side) * (size.0 / 2.0 - 17.0);
+                        if hot {
+                            self.fill_round(((x - 11.0) * scale, (cy - 11.0) * scale), (22.0 * scale, 22.0 * scale), 11.0 * scale, self.look.track, a * 0.9);
+                        }
+                        self.glyph(icon, (x * scale, cy * scale), 13.0 * scale, Ink::new(if hot { self.look.hour } else { self.look.suffix }, a * if hot { 1.0 } else { 0.8 }));
+                    }
+                }
             }
 
             if height > 40.0 {
@@ -1432,6 +1447,25 @@ mod preview {
     }
 
     /// The closed notch showing a live activity.
+    /// A live chip while `count` activities are going on, with the pointer on an arrow (`hot` -1, 0 or 1).
+    pub fn render_live_multi(scale: f32, kind: &crate::live::Kind, count: usize, hot: i8) -> (u32, u32, Vec<u8>) {
+        let mut island = island(Style::Notch, false);
+        let (w, h) = kind.size(island.closed_size());
+        island.live = Some((w + crate::live::MULTI_EXTRA, h));
+        island.live_count = count;
+        island.arrow_hot = hot;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(false, "12:44");
+        motion.set_live(true);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(kind), sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
+    }
+
     pub fn render_live(style: Style, scale: f32, kind: &crate::live::Kind) -> (u32, u32, Vec<u8>) {
         let mut island = island(style, false);
         island.live = Some(kind.size(island.closed_size()));
@@ -1589,6 +1623,8 @@ mod preview {
             shots.push(("live_download", render_live(Style::Notch, 3.0, &Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 8_400_000.0, count: 1 })));
             shots.push(("live_download_many", render_live(Style::Notch, 3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, total: None, speed: 2_100_000.0, count: 3 })));
             shots.push(("live_downloaded", render_live(Style::Notch, 3.0, &Kind::Downloaded { name: "Quarterly report final.pdf".into(), bytes: 2_400_000 })));
+            shots.push(("live_multi", render_live_multi(3.0, &Kind::Volume { level: 0.62, muted: false }, 3, 0)));
+            shots.push(("live_multi_hot", render_live_multi(3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, total: Some(200_000_000), speed: 2_100_000.0, count: 1 }, 2, 1)));
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }

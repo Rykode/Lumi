@@ -117,6 +117,10 @@ pub struct Island {
     pub page: Page,
     /// The size the closed notch grows to while a live activity shows.
     pub live: Option<(f32, f32)>,
+    /// How many live activities are going on, which is on show, and which arrow the pointer is on (-1, 0, 1).
+    pub live_count: usize,
+    pub live_index: usize,
+    pub arrow_hot: i8,
     /// How many of the microphone, camera and location are in use: each adds an icon to the closed notch.
     pub sensors: usize,
     /// Whether something is there to play, so the dashboard shows its player row.
@@ -153,6 +157,9 @@ impl Island {
             source_rows: 1,
             page: Page::Dashboard,
             live: None,
+            live_count: 0,
+            live_index: 0,
+            arrow_hot: 0,
             sensors: 0,
             player: true,
             agent: 0,
@@ -215,6 +222,22 @@ impl Island {
 
     pub fn top_margin(&self) -> f32 {
         self.style.top_margin(&self.look)
+    }
+
+    /// Which arrow of the live chip is at the point `(dx, dy)` (DIPs from the notch's middle and top):
+    /// -1 on the left, 1 on the right. Only while several activities are going on and the notch is closed.
+    pub fn live_arrow_at(&self, dx: f32, dy: f32) -> Option<i8> {
+        let (w, h) = self.live?;
+        if self.expanded() || self.live_count < 2 || !(0.0..=h + 4.0).contains(&dy) {
+            return None;
+        }
+        if (-w / 2.0..=-w / 2.0 + 40.0).contains(&dx) {
+            Some(-1)
+        } else if (w / 2.0 - 40.0..=w / 2.0).contains(&dx) {
+            Some(1)
+        } else {
+            None
+        }
     }
 
     /// Whether only the nudge shows: auto-hide is on and nothing asks for the island.

@@ -356,13 +356,28 @@ fn main() -> Result<()> {
             let dt = (now - last).as_secs_f32();
             last = now;
 
-            let showing = live.active(Instant::now());
+            live.prune(now);
+            // The arrows of the live chip: a click moves to the next activity, resting on one keeps them all going.
+            let nav = window::LIVE_NAV.take();
+            if nav != 0 && live.step(nav, now) {
+                redraw = true;
+            }
+            if window::LIVE_HOLD.replace(false) && live.active(now) {
+                live.hold(now, std::time::Duration::from_millis(2500));
+                window::arm_live_timer(hwnd, 2600);
+            }
+            let showing = live.active(now);
             motion.set_live(showing);
             let sensors = if settings::get().pop_privacy { usage.active() } else { Vec::new() };
             let animating = with_island(|i| {
                 i.sensors = sensors.len();
                 i.player = media.active;
-                i.live = if showing { live.kind().map(|k| k.size(i.closed_size())) } else { None };
+                i.live = if showing { live.size(i.closed_size(), now) } else { None };
+                i.live_count = if showing { live.count(now) } else { 0 };
+                i.live_index = live.index(now);
+                if i.live_count < 2 {
+                    i.arrow_hot = 0;
+                }
                 i.retarget();
                 let was = i.animating();
                 if was {

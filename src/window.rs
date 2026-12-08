@@ -36,6 +36,9 @@ thread_local! {
     pub static AGENTS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static CALENDAR_TICK: Cell<bool> = const { Cell::new(false) };
     pub static NOTES_TICK: Cell<bool> = const { Cell::new(false) };
+    /// The arrow of the live chip that was clicked (-1, 1), and the pointer resting on one.
+    pub static LIVE_NAV: Cell<i32> = const { Cell::new(0) };
+    pub static LIVE_HOLD: Cell<bool> = const { Cell::new(false) };
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static DOWNLOAD_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SHELF_TICK: Cell<bool> = const { Cell::new(false) };
@@ -417,8 +420,12 @@ pub fn create() -> Result<HWND> {
             lpszClassName: class_name,
             ..Default::default()
         };
+        // Already registered (a second window in the same program, as tests make) is fine.
         if RegisterClassExW(&class) == 0 {
-            return Err(Error::from_thread());
+            let error = Error::from_thread();
+            if error.code().0 != 0x8007_0582_u32 as i32 {
+                return Err(error);
+            }
         }
         CreateWindowExW(
             // No GDI surface (DirectComposition draws), no taskbar entry, never takes focus.
@@ -513,7 +520,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if !TRACKING_LEAVE.get() {
                     track_leave(hwnd);
                 }
-                with_island(|i| i.pointer_moved(Instant::now()));
+                let (px, py) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+                // The arrows of the live chip are for clicking: the pointer on one does not open the island.
+                let arrow = with_island(|i| i.live_arrow_at(point(px), py as f32 / SCALE.get()));
+                with_island(|i| {
+                    i.arrow_hot = arrow.unwrap_or(0);
+                    if arrow.is_none() {
+                        i.pointer_moved(Instant::now());
+                    }
+                });
+                if arrow.is_some() {
+                    LIVE_HOLD.set(true);
+                }
                 POINTER.set(Some((lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32)));
                 // Only while the button is still down, so a lost release cannot keep changing the volume.
                 if let Some(drag @ (Hit::Volume | Hit::Source(_))) = DRAG.get()
@@ -527,7 +545,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 TRACKING_LEAVE.set(false);
                 // The pointer may leave the notch while a slider is dragged; it stays open until release.
                 if DRAG.get().is_none() {
-                    with_island(|i| i.pointer_left());
+                    with_island(|i| {
+                        i.pointer_left();
+                        i.arrow_hot = 0;
+                    });
                     POINTER.set(None);
                 }
                 LRESULT(0)
@@ -568,6 +589,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         }
                         // If the drag ended outside the notch, let it close now.
                         track_leave(hwnd);
+                    }
+                    None if with_island(|i| i.live_arrow_at(point(x), y as f32 / SCALE.get())).is_some() => {
+                        let dir = with_island(|i| i.live_arrow_at(point(x), y as f32 / SCALE.get())).unwrap_or(1);
+                        LIVE_NAV.set(i32::from(dir));
+                        LIVE_HOLD.set(true);
                     }
                     None => match live_hit(x, y) {
                         Some(Hit::Button(button)) => media::send(command_for(button)),
@@ -685,7 +711,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let mut p = POINT::default();
                 if GetCursorPos(&mut p).is_ok()
                     && ScreenToClient(hwnd, &mut p).as_bool()
-                    && live_hit(p.x, p.y).is_some()
+                    && (live_hit(p.x, p.y).is_some() || with_island(|i| i.live_arrow_at(point(p.x), p.y as f32 / SCALE.get())).is_some())
                     && let Ok(hand) = LoadCursorW(None, IDC_HAND)
                 {
                     SetCursor(Some(hand));
@@ -714,6 +740,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // Down is forward. A list scrolls while it can; at its end (or on a page with nothing
                 // to scroll) the wheel turns the page, once per flick.
                 let step = if notches < 0 { 1 } else { -1 };
+                // Over the live chip while several things are going on, the wheel moves between them.
+                if notches != 0 && with_island(|i| !i.expanded() && i.live_count > 1) {
+                    LIVE_NAV.set(step);
+                    LIVE_HOLD.set(true);
+                    return LRESULT(0);
+                }
                 let turn = with_island(|i| {
                     if !i.expanded() || notches == 0 || typing() {
                         return false;
@@ -1041,6 +1073,49 @@ mod tests {
             let _ = DestroyWindow(hwnd);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The arrows of the live chip, on the real window: the pointer on one lights it without opening the
+    /// island, and a click on it asks for the previous or next activity.
+    #[test]
+    fn the_live_chips_arrows_answer_the_pointer_and_clicks() {
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.live = Some((286.0, 34.0));
+            i.live_count = 2;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let at = |dx: f32, dy: f32| {
+            let (x, y) = (((CANVAS_W / 2.0 + dx) * SCALE.get()) as i32, (dy * SCALE.get()) as i32);
+            LPARAM((x as isize & 0xffff) | ((y as isize & 0xffff) << 16))
+        };
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(130.0, 16.0)));
+        }
+        assert_eq!(with_island(|i| (i.arrow_hot, i.hovered)), (1, false), "on the right arrow: lit, and the island stays shut");
+        click(hwnd, -130.0, 16.0);
+        assert_eq!(LIVE_NAV.take(), -1, "the left arrow asks for the previous one");
+        click(hwnd, 130.0, 16.0);
+        assert_eq!(LIVE_NAV.take(), 1);
+        assert!(LIVE_HOLD.replace(false));
+        // The middle of the chip is not an arrow: the island opens as ever. One activity has no arrows at all.
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(0.0, 16.0)));
+        }
+        assert_eq!(with_island(|i| (i.arrow_hot, i.hovered)), (0, true));
+        with_island(|i| {
+            i.hovered = false;
+            i.live_count = 1;
+        });
+        click(hwnd, 130.0, 16.0);
+        assert_eq!(LIVE_NAV.take(), 0);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     #[test]

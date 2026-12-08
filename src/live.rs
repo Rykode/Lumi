@@ -70,32 +70,101 @@ impl Kind {
     }
 }
 
-/// The activity being shown, and the last one after it ends so its content can fade out.
+/// How much wider the notch is while several activities are going on and arrows show at its ends.
+pub const MULTI_EXTRA: f32 = 36.0;
+
+struct Slot {
+    kind: Kind,
+    until: Instant,
+}
+
+/// The activities going on, each for its own time, one of them on show. A new one replaces the older
+/// one of its own sort and becomes the one on show; arrows move between them. After the last ends,
+/// its content is kept so it can fade out.
 #[derive(Default)]
 pub struct Live {
-    kind: Option<Kind>,
-    until: Option<Instant>,
+    slots: Vec<Slot>,
+    selected: usize,
+    last: Option<Kind>,
 }
 
 impl Live {
-    /// Shows `kind`, replacing what was there and restarting the time it stays.
+    /// Shows `kind`, replacing what was there of its sort and restarting the time it stays.
     pub fn show(&mut self, kind: Kind, now: Instant) {
-        self.until = Some(now + kind.hold());
-        self.kind = Some(kind);
+        let until = now + kind.hold();
+        match self.slots.iter().position(|s| std::mem::discriminant(&s.kind) == std::mem::discriminant(&kind)) {
+            Some(at) => {
+                self.slots[at] = Slot { kind: kind.clone(), until };
+                self.selected = at;
+            }
+            None => {
+                self.slots.push(Slot { kind: kind.clone(), until });
+                self.selected = self.slots.len() - 1;
+            }
+        }
+        self.last = Some(kind);
+    }
+
+    /// Lets go of what has ended.
+    pub fn prune(&mut self, now: Instant) {
+        if self.slots.iter().all(|s| s.until > now) {
+            return;
+        }
+        if let Some(s) = self.slots.get(self.selected) {
+            self.last = Some(s.kind.clone());
+        }
+        let on_show = self.slots.get(self.selected).map(|s| s.until > now).unwrap_or(false);
+        let before = self.slots.iter().take(self.selected).filter(|s| s.until > now).count();
+        self.slots.retain(|s| s.until > now);
+        self.selected = if on_show { before } else { before.min(self.slots.len().saturating_sub(1)) };
     }
 
     pub fn active(&self, now: Instant) -> bool {
-        self.until.is_some_and(|until| now < until)
+        self.slots.iter().any(|s| s.until > now)
     }
 
-    /// The activity to draw: the current one, or the one that just ended.
+    /// How many are going on.
+    pub fn count(&self, now: Instant) -> usize {
+        self.slots.iter().filter(|s| s.until > now).count()
+    }
+
+    /// Which of them is on show (0 first) among those going on.
+    pub fn index(&self, now: Instant) -> usize {
+        self.slots.iter().take(self.selected).filter(|s| s.until > now).count()
+    }
+
+    /// The activity to draw: the one on show, or the one that just ended.
     pub fn kind(&self) -> Option<&Kind> {
-        self.kind.as_ref()
+        self.slots.get(self.selected).map(|s| &s.kind).or(self.last.as_ref())
     }
 
-    /// How long until it ends, if it is showing.
+    /// Moves to the next (`1`) or previous (`-1`) one, round the ring. Returns whether it moved.
+    pub fn step(&mut self, dir: i32, now: Instant) -> bool {
+        let live: Vec<usize> = (0..self.slots.len()).filter(|&i| self.slots[i].until > now).collect();
+        if live.len() < 2 {
+            return false;
+        }
+        let at = live.iter().position(|&i| i == self.selected).unwrap_or(0) as i32;
+        self.selected = live[(at + dir).rem_euclid(live.len() as i32) as usize];
+        true
+    }
+
+    /// Keeps everything going on for at least `at_least` more, for as long as the pointer is on the arrows.
+    pub fn hold(&mut self, now: Instant, at_least: Duration) {
+        for s in self.slots.iter_mut().filter(|s| s.until > now) {
+            s.until = s.until.max(now + at_least);
+        }
+    }
+
+    /// How long until the next one ends, if any is going on.
     pub fn remaining(&self, now: Instant) -> Option<Duration> {
-        self.until.and_then(|until| until.checked_duration_since(now)).filter(|d| !d.is_zero())
+        self.slots.iter().filter_map(|s| s.until.checked_duration_since(now)).filter(|d| !d.is_zero()).min()
+    }
+
+    /// The size the closed notch takes for what is on show: wider with arrows when several are going on.
+    pub fn size(&self, closed: (f32, f32), now: Instant) -> Option<(f32, f32)> {
+        let (w, h) = self.kind()?.size(closed);
+        Some((if self.count(now) > 1 { w + MULTI_EXTRA } else { w }, h))
     }
 }
 
@@ -263,5 +332,53 @@ mod tests {
             assert!(w > cw + 40.0 && h > ch && h < 50.0);
             assert!(w <= crate::island::CANVAS_W - 40.0);
         }
+    }
+
+    #[test]
+    fn several_activities_can_be_going_on_and_the_arrows_move_between_them() {
+        let t0 = Instant::now();
+        let mut live = Live::default();
+        live.show(Kind::Caps(true), t0);
+        assert_eq!((live.count(t0), live.index(t0)), (1, 0));
+        assert!(!live.step(1, t0), "one thing has nowhere to go");
+        live.show(Kind::Volume { level: 0.5, muted: false }, t0 + Duration::from_millis(100));
+        live.show(Kind::Copied { preview: "x".into() }, t0 + Duration::from_millis(200));
+        assert_eq!(live.count(t0 + Duration::from_millis(300)), 3);
+        let now = t0 + Duration::from_millis(300);
+        assert!(matches!(live.kind(), Some(Kind::Copied { .. })), "the newest is on show");
+        assert!(live.step(1, now) && matches!(live.kind(), Some(Kind::Caps(_))), "and the arrows go round the ring");
+        assert!(live.step(-1, now) && matches!(live.kind(), Some(Kind::Copied { .. })));
+        assert!(live.step(-1, now) && matches!(live.kind(), Some(Kind::Volume { .. })));
+        // A newer one of the same sort replaces the old one rather than adding another.
+        live.show(Kind::Volume { level: 0.9, muted: false }, now);
+        assert_eq!(live.count(now), 3);
+        assert!(matches!(live.kind(), Some(Kind::Volume { level, .. }) if *level == 0.9));
+        // Each ends in its own time: caps 1.4 s, copied 1.7 s, the volume (shown again) 1.9 s.
+        let later = t0 + Duration::from_millis(1_750);
+        live.prune(later);
+        assert_eq!(live.count(later), 1);
+        assert!(matches!(live.kind(), Some(Kind::Volume { .. })));
+        assert_eq!(live.size((180.0, 30.0), later).unwrap().0, Kind::Volume { level: 0.0, muted: false }.size((180.0, 30.0)).0, "one thing needs no arrows");
+        live.prune(t0 + Duration::from_secs(10));
+        assert!(!live.active(t0 + Duration::from_secs(10)));
+        assert!(live.kind().is_some(), "the last one is kept to fade out");
+        assert_eq!(live.remaining(t0 + Duration::from_secs(10)), None);
+    }
+
+    #[test]
+    fn the_notch_is_wider_with_arrows_and_holding_keeps_things_going() {
+        let t0 = Instant::now();
+        let mut live = Live::default();
+        live.show(Kind::Caps(true), t0);
+        let one = live.size((180.0, 30.0), t0).unwrap();
+        live.show(Kind::Insert(true), t0);
+        let two = live.size((180.0, 30.0), t0).unwrap();
+        assert_eq!(two.0, Kind::Insert(true).size((180.0, 30.0)).0 + MULTI_EXTRA);
+        assert!(two.0 > one.0 - 1.0);
+        // Resting a pointer on the arrows keeps both from ending.
+        let near_end = t0 + Duration::from_millis(1_300);
+        live.hold(near_end, Duration::from_secs(2));
+        assert_eq!(live.count(t0 + Duration::from_millis(2_000)), 2);
+        assert!(live.remaining(near_end).unwrap() >= Duration::from_millis(1_900));
     }
 }
