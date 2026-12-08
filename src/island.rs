@@ -8,7 +8,7 @@ use crate::spring::Spring;
 
 /// Fixed size of the window the island is drawn inside.
 pub const CANVAS_W: f32 = 680.0;
-pub const CANVAS_H: f32 = 612.0;
+pub const CANVAS_H: f32 = 628.0;
 
 const EXPANDED: (f32, f32) = (520.0, 302.0 + dashboard::BAR);
 /// What shows of the island while it is hidden: a small wide bar at the top.

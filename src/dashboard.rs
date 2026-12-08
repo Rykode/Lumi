@@ -103,7 +103,7 @@ impl Slider {
 /// The music progress line in the player.
 pub const SEEK: Slider = Slider { x0: MEDIA.x + 72.0, x1: MEDIA.x + 292.0, y: MEDIA.y + 52.0 };
 /// Height of the volume glance's first row; the audio sources open below it.
-pub const GLANCE_HEADER: f32 = 44.0;
+pub const GLANCE_HEADER: f32 = 54.0;
 pub const SOURCE_ROW: f32 = 26.0;
 pub const MAX_SOURCES: usize = 6;
 
@@ -113,7 +113,7 @@ pub fn sources_height(rows: usize) -> f32 {
 }
 
 /// The music app's volume, in the volume glance's first row.
-pub const VOLUME: Slider = Slider { x0: -248.0 + 58.0, x1: -248.0 + 352.0, y: GLANCE_Y + 22.0 };
+pub const VOLUME: Slider = Slider { x0: -248.0 + 58.0, x1: -248.0 + 352.0, y: GLANCE_Y + GLANCE_HEADER / 2.0 };
 
 /// One audio source's volume, in the list that opens under the first row.
 pub fn source_slider(i: usize) -> Slider {
@@ -121,7 +121,7 @@ pub fn source_slider(i: usize) -> Slider {
 }
 
 /// The arrow that opens the audio sources: centre and hit radius.
-pub const ARROW: (f32, f32, f32) = (-248.0 + 458.0, GLANCE_Y + 22.0, 15.0);
+pub const ARROW: (f32, f32, f32) = (-248.0 + 458.0, GLANCE_Y + GLANCE_HEADER / 2.0, 15.0);
 
 /// The city name on the weather card: clicking it changes the city.
 pub const CITY_LINE: Card = Card { x: WEATHER.x + 8.0, y: WEATHER.y + 96.0, w: 136.0, h: 24.0 };
