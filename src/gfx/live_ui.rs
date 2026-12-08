@@ -41,6 +41,12 @@ impl Gfx {
         let (left, right, cy) = (mid - w / 2.0, mid + w / 2.0, top + h / 2.0);
 
         match kind {
+            Kind::Insert(overwrite) => {
+                self.glyph(icons_data::CURSOR_TEXT, (p(left + 28.0), p(cy)), p(18.0), Ink::new(if *overwrite { accent } else { look.suffix }, a));
+                self.text_at(&"Insert key".encode_utf16().collect::<Vec<u16>>(), &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
+                let (word, rgb) = if *overwrite { ("Overwrite", accent) } else { ("Insert", look.suffix) };
+                self.text_at(&word.encode_utf16().collect::<Vec<u16>>(), &fonts.track, rgb, a, (p(right - 22.0), p(cy + 5.0)), Align::Right);
+            }
             Kind::Sensor { sensor, app } => {
                 let (icon, rgb) = sensor_look(*sensor);
                 self.glyph(icon, (p(left + 28.0), p(cy)), p(18.0), Ink::new(rgb, a));

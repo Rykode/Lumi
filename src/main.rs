@@ -203,6 +203,11 @@ fn main() -> Result<()> {
                     usage = now_usage;
                     usage_known = true;
                 }
+                if let Some(overwrite) = window::INSERT_EVENT.take()
+                    && settings::get().pop_insert
+                {
+                    live.show(live::Kind::Insert(overwrite), Instant::now());
+                }
                 if let Some(on) = window::CAPS_EVENT.take()
                     && settings::get().pop_caps
                 {

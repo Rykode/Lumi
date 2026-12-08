@@ -25,6 +25,8 @@ pub enum Kind {
     /// Something was copied; `preview` is its first line.
     Copied { preview: String },
     Caps(bool),
+    /// The Insert key was pressed; true is overwrite mode.
+    Insert(bool),
     /// An app started using the microphone, camera or location.
     Sensor { sensor: Sensor, app: String },
 }
@@ -35,7 +37,7 @@ impl Kind {
         match self {
             Kind::Volume { .. } => Duration::from_millis(1600),
             Kind::Copied { .. } => Duration::from_millis(1500),
-            Kind::Caps(_) => Duration::from_millis(1400),
+            Kind::Caps(_) | Kind::Insert(_) => Duration::from_millis(1400),
             Kind::Sensor { .. } => Duration::from_millis(2600),
         }
     }
@@ -46,6 +48,7 @@ impl Kind {
             Kind::Volume { .. } => 250.0,
             Kind::Copied { .. } => 300.0,
             Kind::Caps(_) => 230.0,
+            Kind::Insert(_) => 250.0,
             Kind::Sensor { .. } => 330.0,
         };
         // Always clearly wider than the closed notch, whatever size the user chose.
@@ -82,16 +85,16 @@ impl Live {
     }
 }
 
-/// Follows Caps Lock from the keyboard's key events. Windows keeps the real state per thread, and
+/// Follows a toggle key (Caps Lock, Insert) from the keyboard's key events. Windows keeps the real state per thread, and
 /// a thread that is not typing into gets a stale one, so the state is counted instead: it starts
 /// from what Windows says and flips on every press.
-pub struct CapsTracker {
+pub struct ToggleTracker {
     on: bool,
     down: bool,
 }
 
-impl CapsTracker {
-    pub fn new(on: bool) -> Self {
+impl ToggleTracker {
+    pub const fn new(on: bool) -> Self {
         Self { on, down: false }
     }
 
@@ -221,13 +224,13 @@ mod tests {
 
     #[test]
     fn caps_lock_toggles_once_per_press_even_while_held() {
-        let mut caps = CapsTracker::new(false);
+        let mut caps = ToggleTracker::new(false);
         assert_eq!(caps.key(true), Some(true));
         assert_eq!(caps.key(true), None, "auto-repeat");
         assert_eq!(caps.key(false), None, "release");
         assert_eq!(caps.key(true), Some(false));
         assert_eq!(caps.key(false), None);
-        let mut from_on = CapsTracker::new(true);
+        let mut from_on = ToggleTracker::new(true);
         assert_eq!(from_on.key(true), Some(false));
     }
 

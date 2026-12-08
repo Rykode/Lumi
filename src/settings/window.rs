@@ -260,6 +260,7 @@ fn activate(hwnd: HWND, control: Control) {
         Control::PopCopy => super::update(|s| s.pop_copy = !s.pop_copy),
         Control::PopCaps => super::update(|s| s.pop_caps = !s.pop_caps),
         Control::PopPrivacy => super::update(|s| s.pop_privacy = !s.pop_privacy),
+        Control::PopInsert => super::update(|s| s.pop_insert = !s.pop_insert),
         Control::ClearHistory => {
             crate::clipboard::clear();
             crate::window::CLIP_TICK.set(true);

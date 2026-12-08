@@ -43,6 +43,7 @@ pub struct Settings {
     pub pop_copy: bool,
     pub pop_caps: bool,
     pub pop_privacy: bool,
+    pub pop_insert: bool,
     /// Hide the notch while a full-screen app is in front (the pointer at the top edge brings it back).
     pub hide_fullscreen: bool,
     /// How the island looks: sizes in DIPs, roundness and bounce in percent, and the colour theme.
@@ -68,6 +69,7 @@ impl Default for Settings {
             pop_copy: true,
             pop_caps: true,
             pop_privacy: true,
+            pop_insert: true,
             hide_fullscreen: true,
             notch_w: 180,
             notch_h: 30,
@@ -105,6 +107,7 @@ impl Settings {
                 "pop_copy" => s.pop_copy = on(value),
                 "pop_caps" => s.pop_caps = on(value),
                 "pop_privacy" => s.pop_privacy = on(value),
+                "pop_insert" => s.pop_insert = on(value),
                 "hide_fullscreen" => s.hide_fullscreen = on(value),
                 "notch_w" => s.notch_w = number(range::NOTCH_W, s.notch_w),
                 "notch_h" => s.notch_h = number(range::NOTCH_H, s.notch_h),
@@ -123,7 +126,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\nhide_fullscreen={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\nhide_fullscreen={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -132,6 +135,7 @@ impl Settings {
             self.pop_copy,
             self.pop_caps,
             self.pop_privacy,
+            self.pop_insert,
             self.hide_fullscreen,
             self.notch_w,
             self.notch_h,
@@ -251,6 +255,7 @@ mod tests {
             pop_copy: false,
             pop_caps: true,
             pop_privacy: false,
+            pop_insert: false,
             hide_fullscreen: false,
             notch_w: 200,
             notch_h: 34,

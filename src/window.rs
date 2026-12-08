@@ -39,7 +39,10 @@ thread_local! {
     pub static MANUAL_HIDDEN: Cell<bool> = const { Cell::new(false) };
     /// A Caps Lock press that changed the state, until the main loop has shown it.
     pub static CAPS_EVENT: Cell<Option<bool>> = const { Cell::new(None) };
-    static CAPS: RefCell<Option<crate::live::CapsTracker>> = const { RefCell::new(None) };
+    static CAPS: RefCell<Option<crate::live::ToggleTracker>> = const { RefCell::new(None) };
+    /// The Insert key flipped between insert and overwrite (true); Windows keeps no global state for it.
+    pub static INSERT_EVENT: Cell<Option<bool>> = const { Cell::new(None) };
+    static INSERT: RefCell<crate::live::ToggleTracker> = const { RefCell::new(crate::live::ToggleTracker::new(false)) };
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
     /// The slider being dragged (seek or volume), with the mouse captured.
@@ -75,14 +78,14 @@ pub fn arm_clock_timer(hwnd: HWND) {
 pub fn watch_keyboard(hwnd: HWND) {
     use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
     let on = unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 != 0;
-    CAPS.with(|c| *c.borrow_mut() = Some(crate::live::CapsTracker::new(on)));
+    CAPS.with(|c| *c.borrow_mut() = Some(crate::live::ToggleTracker::new(on)));
     let device = RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x06, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd };
     unsafe {
         let _ = RegisterRawInputDevices(&[device], size_of::<RAWINPUTDEVICE>() as u32);
     }
 }
 
-/// Reads a raw keyboard event and notes a Caps Lock press.
+/// Reads a raw keyboard event and notes a Caps Lock or Insert press.
 fn raw_key(lparam: LPARAM) {
     use windows::Win32::UI::Input::{GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT};
     const RIM_TYPEKEYBOARD: u32 = 1;
@@ -96,12 +99,16 @@ fn raw_key(lparam: LPARAM) {
         return;
     }
     let key = unsafe { raw.data.keyboard };
-    if key.VKey != VK_CAPITAL.0 {
-        return;
-    }
     let pressed = key.Flags & RI_KEY_BREAK == 0;
-    if let Some(state) = CAPS.with(|c| c.borrow_mut().as_mut().and_then(|t| t.key(pressed))) {
-        CAPS_EVENT.set(Some(state));
+    if key.VKey == VK_CAPITAL.0 {
+        if let Some(state) = CAPS.with(|c| c.borrow_mut().as_mut().and_then(|t| t.key(pressed))) {
+            CAPS_EVENT.set(Some(state));
+            LIVE_TICK.set(true);
+        }
+    } else if key.VKey == VK_INSERT.0
+        && let Some(overwrite) = INSERT.with(|t| t.borrow_mut().key(pressed))
+    {
+        INSERT_EVENT.set(Some(overwrite));
         LIVE_TICK.set(true);
     }
 }

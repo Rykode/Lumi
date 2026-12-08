@@ -49,6 +49,7 @@ pub enum Control {
     PopCopy,
     PopCaps,
     PopPrivacy,
+    PopInsert,
     ClearHistory,
     City,
     /// Accept and cancel the city being typed.
@@ -154,7 +155,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 38] = [
+    pub const ALL: [Control; 39] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -184,6 +185,7 @@ impl Control {
         Control::PopCopy,
         Control::PopCaps,
         Control::PopPrivacy,
+        Control::PopInsert,
         Control::ClearHistory,
         Control::City,
         Control::CitySave,
@@ -211,7 +213,8 @@ impl Control {
             | Control::PopVolume
             | Control::PopCopy
             | Control::PopCaps
-            | Control::PopPrivacy => (0.06, -0.1),
+            | Control::PopPrivacy
+            | Control::PopInsert => (0.06, -0.1),
             Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
             Control::TabGeneral | Control::TabLook | Control::TabPopups => (0.0, -0.03),
             // The thumb of a slider.
@@ -305,6 +308,7 @@ const POPUPS: &[(&str, &[RowSpec])] = &[
         &[
             ("", Widget::Pair(Control::PopVolume, "Volume", Control::PopCopy, "Copied")),
             ("", Widget::Pair(Control::PopCaps, "Caps Lock", Control::PopPrivacy, "Mic & camera")),
+            ("Insert key", Widget::Toggle(Control::PopInsert)),
         ],
     ),
 ];
@@ -543,6 +547,7 @@ impl View {
             Control::PopCopy => s.pop_copy,
             Control::PopCaps => s.pop_caps,
             Control::PopPrivacy => s.pop_privacy,
+            Control::PopInsert => s.pop_insert,
             c if c.tab().is_some() => c.tab() == Some(self.tab),
             c if c.theme_index().is_some() => c.theme_index() == Some(s.theme as usize),
             _ => false,
@@ -553,7 +558,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 9],
+    toggles: [Spring; 10],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on: 0, 1 or 2.
@@ -561,7 +566,8 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 9] = [
+const TOGGLES: [Control; 10] = [
+    Control::PopInsert,
     Control::HideFullscreen,
     Control::Flanks,
     Control::Music,

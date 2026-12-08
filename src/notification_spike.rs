@@ -119,11 +119,11 @@ fn user_notification_listener_spike() {
     while start.elapsed().as_secs() < wait {
         if let Ok(l) = listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|o| o.join()) {
             for n in l {
-                if let Ok(id) = n.Id() {
-                    if seen.insert(id) {
-                        println!("NEW after {:?}:", start.elapsed());
-                        dump(&n);
-                    }
+                if let Ok(id) = n.Id()
+                    && seen.insert(id)
+                {
+                    println!("NEW after {:?}:", start.elapsed());
+                    dump(&n);
                 }
             }
         }
