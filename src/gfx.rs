@@ -353,8 +353,9 @@ impl Gfx {
         }
     }
 
-    /// The collapsed notch while music plays: the cover as a round picture that turns slowly all the
-    /// time, behind the clock in the middle. It is dimmed so the time stays easy to read.
+    /// The collapsed notch while music plays: the cover as a big round picture that turns slowly all the
+    /// time, with its middle on the top edge of the island so only its lower half shows, behind the
+    /// clock. It is dimmed so the time stays easy to read.
     fn now_playing(&self, media: &Media, alpha: f32, (mid, cy): (f32, f32), diameter: f32, scale: f32, pose: Pose) {
         if alpha <= 0.0 {
             return;
@@ -363,6 +364,9 @@ impl Gfx {
         let (centre, radius) = ((px(mid), px(cy)), px(diameter / 2.0));
         self.set_pose_at(centre, pose);
         let ellipse = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius, radiusY: radius };
+        // Nothing above the island's top edge (the pill floats a little below the top of the screen).
+        let clip = D2D_RECT_F { left: centre.0 - radius - 2.0, top: centre.1, right: centre.0 + radius + 2.0, bottom: centre.1 + radius + 2.0 };
+        unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
         // One turn every twelve seconds, from the wall clock so it never restarts or jumps.
         let turn = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 12_000) as f32 / 12_000.0) * std::f32::consts::TAU;
         let brush = media.art.as_deref().and_then(|art| {
@@ -380,6 +384,7 @@ impl Gfx {
                 self.glyph(icons_data::MUSIC_NOTE, centre, radius * 1.1, Ink::new(self.look.suffix, alpha * 0.5));
             }
         }
+        unsafe { self.ctx.PopAxisAlignedClip() };
         self.clear_pose();
     }
 
@@ -666,7 +671,8 @@ impl Gfx {
             // While music plays its cover turns behind the clock.
             let music = motion.music.value.clamp(0.0, 1.0);
             if music > 0.01 {
-                self.now_playing(media, music * idle_alpha, (mid, top + island.collapsed_height() / 2.0), island.collapsed_height() - 5.0, scale, idle_pose);
+                // Its middle is on the top edge, so only the lower half shows, as a big half-disc.
+                self.now_playing(media, music * idle_alpha, (mid, top), 2.0 * (island.collapsed_height() - 2.0), scale, idle_pose);
             }
             self.time(&clock.time, &self.fonts.idle, idle_alpha, (px(mid), px(idle_base)), idle_pose, &hops);
             // Fully bright at rest, fading only if the body is narrower than that.
