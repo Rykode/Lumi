@@ -1,18 +1,42 @@
-//! Island state: what it is, where it wants to be, how it animates.
-//! Pure logic (no Win32), all sizes in device-independent pixels (DIPs).
+//! Island state, sizes and shape. Pure logic, sizes in device-independent pixels (DIPs).
+
+use std::f32::consts::{FRAC_PI_2, PI};
 
 use crate::spring::Spring;
 
-/// Size of the (fixed) window canvas the island is drawn inside.
-pub const CANVAS_W: f32 = 460.0;
+/// Fixed size of the window the island is drawn inside.
+pub const CANVAS_W: f32 = 500.0;
 pub const CANVAS_H: f32 = 140.0;
-/// Gap between the top of the screen and the island.
-pub const TOP_MARGIN: f32 = 8.0;
 
-const COLLAPSED: (f32, f32) = (140.0, 36.0);
 const EXPANDED: (f32, f32) = (400.0, 104.0);
+const ARC_STEPS: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Style {
+    /// Attached to the top edge of the screen, with concave "ears".
+    Notch,
+    /// Floating pill with a gap above it.
+    Pill,
+}
+
+impl Style {
+    pub fn top_margin(self) -> f32 {
+        match self {
+            Style::Notch => 0.0,
+            Style::Pill => 8.0,
+        }
+    }
+
+    fn collapsed(self) -> (f32, f32) {
+        match self {
+            Style::Notch => (180.0, 30.0),
+            Style::Pill => (140.0, 36.0),
+        }
+    }
+}
 
 pub struct Island {
+    pub style: Style,
     pub w: Spring,
     pub h: Spring,
     pub hovered: bool,
@@ -20,11 +44,13 @@ pub struct Island {
 }
 
 impl Island {
-    pub fn new() -> Self {
-        // Slightly under-damped = a little overshoot, the "Dynamic Island" feel.
+    pub fn new(style: Style) -> Self {
+        let (w, h) = style.collapsed();
+        // Slightly under-damped so it overshoots a little.
         Self {
-            w: Spring::new(COLLAPSED.0, 380.0, 24.0),
-            h: Spring::new(COLLAPSED.1, 380.0, 24.0),
+            style,
+            w: Spring::new(w, 380.0, 24.0),
+            h: Spring::new(h, 380.0, 24.0),
             hovered: false,
             pinned: false,
         }
@@ -34,9 +60,8 @@ impl Island {
         self.hovered || self.pinned
     }
 
-    /// Re-aim the springs at the current state's target size.
     pub fn retarget(&mut self) {
-        let (w, h) = if self.expanded() { EXPANDED } else { COLLAPSED };
+        let (w, h) = if self.expanded() { EXPANDED } else { self.style.collapsed() };
         self.w.target = w;
         self.h.target = h;
     }
@@ -50,13 +75,13 @@ impl Island {
         !(self.w.at_rest() && self.h.at_rest())
     }
 
-    /// 0.0 collapsed .. 1.0 expanded, for fading content in and out.
+    /// 0.0 collapsed .. 1.0 expanded.
     pub fn progress(&self) -> f32 {
-        let t = (self.h.value - COLLAPSED.1) / (EXPANDED.1 - COLLAPSED.1);
-        t.clamp(0.0, 1.0)
+        let min_h = self.style.collapsed().1;
+        ((self.h.value - min_h) / (EXPANDED.1 - min_h)).clamp(0.0, 1.0)
     }
 
-    /// Current pill rect in DIPs within the canvas: (left, top, right, bottom).
+    /// Body rect in DIPs inside the canvas: (left, top, right, bottom).
     pub fn rect(&self) -> (f32, f32, f32, f32) {
         let w = self.w.value.max(1.0);
         let h = self.h.value.max(1.0);
@@ -64,8 +89,116 @@ impl Island {
         (left, 0.0, left + w, h)
     }
 
-    /// Corner radius: fully round when short, softer when tall.
-    pub fn radius(&self) -> f32 {
-        (self.h.value / 2.0).min(34.0)
+    /// (bottom corner radius, ear radius) in DIPs.
+    fn corners(&self) -> (f32, f32) {
+        let p = self.progress();
+        match self.style {
+            Style::Notch => (10.0 + 16.0 * p, 8.0 + 6.0 * p),
+            Style::Pill => ((self.h.value / 2.0).min(34.0), 0.0),
+        }
+    }
+
+    /// Outline polygon in pixels. `grow` pads it outwards, used for the hit region.
+    pub fn outline(&self, scale: f32, grow: f32) -> Vec<(f32, f32)> {
+        let (l, _, r, b) = self.rect();
+        let (l, r, b) = (l * scale - grow, r * scale + grow, b * scale + grow);
+        let (radius, ear) = self.corners();
+        let radius = (radius * scale + grow).min((r - l) / 2.0).min(b / 2.0);
+        let ear = ear * scale;
+        let mut pts = Vec::new();
+
+        match self.style {
+            Style::Pill => {
+                let t = -grow;
+                arc(&mut pts, (l + radius, t + radius), radius, PI, PI * 1.5);
+                arc(&mut pts, (r - radius, t + radius), radius, PI * 1.5, PI * 2.0);
+                arc(&mut pts, (r - radius, b - radius), radius, 0.0, FRAC_PI_2);
+                arc(&mut pts, (l + radius, b - radius), radius, FRAC_PI_2, PI);
+            }
+            Style::Notch => {
+                // Padding shrinks the empty disc inside each ear instead of moving it.
+                let (l0, r0) = (l + grow, r - grow);
+                let inner = (ear - grow).max(0.0);
+                pts.push((l0 - ear, -grow));
+                pts.push((r0 + ear, -grow));
+                arc(&mut pts, (r0 + ear, ear), inner, -FRAC_PI_2, -PI);
+                arc(&mut pts, (r - radius, b - radius), radius, 0.0, FRAC_PI_2);
+                arc(&mut pts, (l + radius, b - radius), radius, FRAC_PI_2, PI);
+                arc(&mut pts, (l0 - ear, ear), inner, 0.0, -FRAC_PI_2);
+            }
+        }
+        pts
+    }
+}
+
+/// Appends points along an arc from angle `from` to `to` (radians, y down).
+fn arc(pts: &mut Vec<(f32, f32)>, center: (f32, f32), radius: f32, from: f32, to: f32) {
+    for i in 0..=ARC_STEPS {
+        let a = from + (to - from) * i as f32 / ARC_STEPS as f32;
+        pts.push((center.0 + radius * a.cos(), center.1 + radius * a.sin()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bounds(pts: &[(f32, f32)]) -> (f32, f32, f32, f32) {
+        pts.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, &(x, y)| {
+            (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y))
+        })
+    }
+
+    #[test]
+    fn notch_sits_flush_with_ears_at_rest() {
+        let island = Island::new(Style::Notch);
+        let (min_x, min_y, max_x, max_y) = bounds(&island.outline(1.0, 0.0));
+        let (w, h) = Style::Notch.collapsed();
+        assert!(min_y.abs() < 0.01, "top edge must touch the screen edge");
+        assert!((max_y - h).abs() < 0.01);
+        assert!(((max_x - min_x) - (w + 2.0 * 8.0)).abs() < 0.01, "ears add 8 px each side");
+    }
+
+    #[test]
+    fn notch_ear_is_concave() {
+        let island = Island::new(Style::Notch);
+        let (_, _, r, _) = island.rect();
+        let ear = 8.0;
+        let center = (r + ear, ear);
+        let in_ear: Vec<_> = island
+            .outline(1.0, 0.0)
+            .into_iter()
+            .filter(|p| p.0 > r + 0.01 && p.0 < r + ear - 0.01 && p.1 > 0.01 && p.1 < ear - 0.01)
+            .collect();
+        assert!(!in_ear.is_empty());
+        for p in in_ear {
+            let d = ((p.0 - center.0).powi(2) + (p.1 - center.1).powi(2)).sqrt();
+            assert!((d - ear).abs() < 0.01, "ear point {p:?} is {d} from the ear centre");
+        }
+    }
+
+    #[test]
+    fn pill_has_a_clear_top() {
+        let island = Island::new(Style::Pill);
+        let (_, min_y, _, _) = bounds(&island.outline(1.0, 0.0));
+        assert!(min_y.abs() < 0.01);
+        assert_eq!(Style::Pill.top_margin(), 8.0);
+    }
+
+    #[test]
+    fn stays_inside_canvas_while_animating() {
+        for style in [Style::Notch, Style::Pill] {
+            let mut island = Island::new(style);
+            for open in [true, false, true] {
+                island.hovered = open;
+                island.retarget();
+                for _ in 0..240 {
+                    island.step(1.0 / 120.0);
+                    let (min_x, _, max_x, max_y) = bounds(&island.outline(1.0, 2.0));
+                    assert!(min_x >= 0.0 && max_x <= CANVAS_W, "{style:?} x {min_x}..{max_x}");
+                    assert!(max_y <= CANVAS_H, "{style:?} y {max_y}");
+                }
+            }
+        }
     }
 }

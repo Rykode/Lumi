@@ -1,13 +1,9 @@
-//! A small damped spring used to animate every island dimension.
-
 #[derive(Clone, Copy)]
 pub struct Spring {
     pub value: f32,
     pub velocity: f32,
     pub target: f32,
-    /// Higher = snappier.
     pub stiffness: f32,
-    /// Lower than critical damping (2 * sqrt(stiffness)) = overshoot / bounce.
     pub damping: f32,
 }
 
@@ -16,7 +12,6 @@ impl Spring {
         Self { value, velocity: 0.0, target: value, stiffness, damping }
     }
 
-    /// Advance by `dt` seconds. Sub-stepped so large frame gaps stay stable.
     pub fn step(&mut self, dt: f32) {
         let mut remaining = dt.min(0.1);
         while remaining > 0.0 {

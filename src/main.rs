@@ -17,6 +17,7 @@ use windows::{
 };
 
 use gfx::Gfx;
+use island::Style;
 use window::{RELAYOUT, apply_region, with_island};
 
 fn main() -> Result<()> {
@@ -25,8 +26,12 @@ fn main() -> Result<()> {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
     }
 
+    if std::env::args().any(|a| a == "--pill") {
+        with_island(|i| *i = island::Island::new(Style::Pill));
+    }
+
     let hwnd = window::create()?;
-    let (w, h, mut scale) = window::layout(hwnd)?;
+    let (w, h, mut scale) = window::layout(hwnd, top_margin())?;
     let mut gfx = Gfx::new(hwnd, w, h, scale)?;
 
     let mut first = true;
@@ -34,14 +39,12 @@ fn main() -> Result<()> {
     let mut msg = MSG::default();
 
     unsafe {
-        // Draw once before showing so there's no blank flash.
         update_region(hwnd, scale);
         with_island(|i| gfx.draw(i, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
             if with_island(|i| i.animating()) {
-                // Animating: pump messages without blocking, then draw at vsync.
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT {
                         break 'run;
@@ -50,7 +53,6 @@ fn main() -> Result<()> {
                     DispatchMessageW(&msg);
                 }
             } else {
-                // Idle: sleep until a message arrives. Zero CPU while at rest.
                 if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
                     break 'run;
                 }
@@ -63,7 +65,7 @@ fn main() -> Result<()> {
             first = false;
 
             if RELAYOUT.replace(false)
-                && let Ok((w, h, s)) = window::layout(hwnd)
+                && let Ok((w, h, s)) = window::layout(hwnd, top_margin())
                 && gfx.resize(w, h, s).is_ok()
             {
                 scale = s;
@@ -96,13 +98,12 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Compute the pill shape under the borrow, then call Win32 outside it, because
-/// SetWindowRgn sends messages that re-enter the window procedure.
-fn update_region(hwnd: HWND, scale: f32) {
-    let (rect, radius) = with_island(|i| (scaled(i.rect(), scale), i.radius() * scale));
-    apply_region(hwnd, rect, radius);
+fn top_margin() -> f32 {
+    with_island(|i| i.style.top_margin())
 }
 
-fn scaled(r: (f32, f32, f32, f32), s: f32) -> (f32, f32, f32, f32) {
-    (r.0 * s, r.1 * s, r.2 * s, r.3 * s)
+/// Builds the outline first so SetWindowRgn runs outside the borrow; it re-enters the window procedure.
+fn update_region(hwnd: HWND, scale: f32) {
+    let outline = with_island(|i| i.outline(scale, 2.0));
+    apply_region(hwnd, &outline);
 }

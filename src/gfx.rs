@@ -1,9 +1,7 @@
-//! GPU side: D3D11 device -> composition swap chain (premultiplied alpha) ->
-//! DirectComposition visual on the window, drawn with Direct2D + DirectWrite.
-
 use std::mem::ManuallyDrop;
 
 use windows::{
+    Foundation::Numerics::Vector2,
     Win32::{
         Foundation::*,
         Graphics::{
@@ -24,11 +22,11 @@ const TRANSPARENT: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 
 
 pub struct Gfx {
     swap: IDXGISwapChain1,
+    factory: ID2D1Factory1,
     ctx: ID2D1DeviceContext,
     brush: ID2D1SolidColorBrush,
     dwrite: IDWriteFactory,
     text_format: IDWriteTextFormat,
-    // DirectComposition objects must stay alive as long as the window shows them.
     _dcomp_device: IDCompositionDevice,
     _dcomp_target: IDCompositionTarget,
     _dcomp_visual: IDCompositionVisual,
@@ -52,7 +50,7 @@ impl Gfx {
             let d3d = d3d.ok_or_else(Error::empty)?;
             let dxgi_device: IDXGIDevice = d3d.cast()?;
 
-            let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            let dxgi_factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -65,10 +63,10 @@ impl Gfx {
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
             };
-            let swap = factory.CreateSwapChainForComposition(&dxgi_device, &desc, None)?;
+            let swap = dxgi_factory.CreateSwapChainForComposition(&dxgi_device, &desc, None)?;
 
-            let d2d_factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let d2d_device = d2d_factory.CreateDevice(&dxgi_device)?;
+            let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let d2d_device = factory.CreateDevice(&dxgi_device)?;
             let ctx = d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let brush = ctx.CreateSolidColorBrush(&TRANSPARENT, None)?;
 
@@ -84,6 +82,7 @@ impl Gfx {
 
             let gfx = Self {
                 swap,
+                factory,
                 ctx,
                 brush,
                 dwrite,
@@ -97,7 +96,6 @@ impl Gfx {
         }
     }
 
-    /// Point Direct2D at the swap chain's current back buffer.
     fn bind_target(&self) -> Result<()> {
         unsafe {
             let surface: IDXGISurface = self.swap.GetBuffer(0)?;
@@ -117,10 +115,23 @@ impl Gfx {
         }
     }
 
-    /// Resize after a DPI / monitor change.
+    fn shape(&self, points: &[(f32, f32)]) -> Result<ID2D1PathGeometry1> {
+        unsafe {
+            let geometry = self.factory.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            let at = |p: (f32, f32)| Vector2 { x: p.0, y: p.1 };
+            sink.BeginFigure(at(points[0]), D2D1_FIGURE_BEGIN_FILLED);
+            let rest: Vec<Vector2> = points[1..].iter().map(|&p| at(p)).collect();
+            sink.AddLines(&rest);
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            Ok(geometry)
+        }
+    }
+
     pub fn resize(&mut self, width: u32, height: u32, scale: f32) -> Result<()> {
         unsafe {
-            self.ctx.SetTarget(None::<&ID2D1Image>); // release the old back buffer first
+            self.ctx.SetTarget(None::<&ID2D1Image>); // the old back buffer must be released first
             let resized = self.swap.ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0));
             // Always rebind, even if the resize failed, so drawing keeps a target.
             self.bind_target()?;
@@ -130,23 +141,18 @@ impl Gfx {
         }
     }
 
-    /// Draw one frame. `scale` converts the island's DIPs into pixels.
     pub fn draw(&self, island: &Island, scale: f32) -> Result<()> {
         unsafe {
             let (l, t, r, b) = island.rect();
-            let radius = island.radius() * scale;
             let rect = D2D_RECT_F { left: l * scale, top: t * scale, right: r * scale, bottom: b * scale };
 
             self.ctx.BeginDraw();
             self.ctx.Clear(Some(&TRANSPARENT));
 
             self.brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
-            self.ctx.FillRoundedRectangle(
-                &D2D1_ROUNDED_RECT { rect, radiusX: radius, radiusY: radius },
-                &self.brush,
-            );
+            let shape = self.shape(&island.outline(scale, 0.0))?;
+            self.ctx.FillGeometry(&shape, &self.brush, None);
 
-            // Content fades in as the island opens. Replace this with real widgets.
             let alpha = ((island.progress() - 0.4) / 0.6).clamp(0.0, 1.0);
             if alpha > 0.0 {
                 self.brush.SetColor(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: alpha });

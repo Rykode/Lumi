@@ -5,7 +5,8 @@ A Dynamic Island for Windows, written in Rust. It's a plain Win32 window drawn w
 ## Run
 
 ```
-cargo run
+cargo run              # notch, attached to the top of the screen
+cargo run -- --pill    # floating pill
 ```
 
 Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
@@ -21,7 +22,7 @@ Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 - `main.rs`: DPI setup and the event loop
 - `window.rs`: the window, input, click-through, monitor and DPI changes
 - `gfx.rs`: D3D11, swap chain, DirectComposition, drawing
-- `island.rs`: island state and sizes
+- `island.rs`: island state, sizes and shape
 - `spring.rs`: the spring behind every animation
 
 ## Not done yet
@@ -31,3 +32,4 @@ Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 - Doesn't re-assert topmost when another topmost window covers it
 - No recovery after a GPU reset
 - No widgets, just a placeholder label
+- Style is only picked with `--pill`; no settings yet

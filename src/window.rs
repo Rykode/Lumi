@@ -1,6 +1,3 @@
-//! The Win32 side: a borderless, topmost, no-focus window with no GDI surface
-//! (DirectComposition draws into it), plus the message handler.
-
 use std::cell::{Cell, RefCell};
 
 use windows::{
@@ -13,16 +10,14 @@ use windows::{
     core::*,
 };
 
-use crate::island::{CANVAS_H, CANVAS_W, Island, TOP_MARGIN};
+use crate::island::{CANVAS_H, CANVAS_W, Island, Style};
 
 // Not exported by the windows crate's feature set; value from winuser.h.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-// State shared between the window procedure and the main loop. Both run on the
-// same thread, and each borrow is short, so RefCell/Cell are enough.
+// Shared by the window procedure and the main loop (same thread, short borrows).
 thread_local! {
-    pub static ISLAND: RefCell<Island> = RefCell::new(Island::new());
-    /// Set by the window procedure when the monitor layout or DPI changed.
+    pub static ISLAND: RefCell<Island> = RefCell::new(Island::new(Style::Notch));
     pub static RELAYOUT: Cell<bool> = const { Cell::new(false) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
 }
@@ -47,8 +42,7 @@ pub fn create() -> Result<HWND> {
             return Err(Error::from_thread());
         }
         CreateWindowExW(
-            // NOREDIRECTIONBITMAP: no GDI surface, DirectComposition owns the pixels.
-            // TOOLWINDOW: no taskbar button / Alt-Tab entry. NOACTIVATE: never steals focus.
+            // No GDI surface (DirectComposition draws), no taskbar entry, never takes focus.
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class_name,
             w!("Lumi"),
@@ -65,9 +59,8 @@ pub fn create() -> Result<HWND> {
     }
 }
 
-/// Place the canvas top-centre on the primary monitor and size it for that
-/// monitor's DPI. Returns (width_px, height_px, scale).
-pub fn layout(hwnd: HWND) -> Result<(u32, u32, f32)> {
+/// Puts the canvas top-centre on the primary monitor. Returns (width_px, height_px, scale).
+pub fn layout(hwnd: HWND, top_margin: f32) -> Result<(u32, u32, f32)> {
     unsafe {
         let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -79,31 +72,23 @@ pub fn layout(hwnd: HWND) -> Result<(u32, u32, f32)> {
         let w = (CANVAS_W * scale).round() as i32;
         let h = (CANVAS_H * scale).round() as i32;
         let x = info.rcMonitor.left + ((info.rcMonitor.right - info.rcMonitor.left) - w) / 2;
-        let y = info.rcMonitor.top + (TOP_MARGIN * scale).round() as i32;
+        let y = info.rcMonitor.top + (top_margin * scale).round() as i32;
         SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE)?;
         Ok((w as u32, h as u32, scale))
     }
 }
 
-/// Clip the window to the pill (plus a small margin for anti-aliasing). This is
-/// what makes everything outside the pill click-through to the apps beneath,
-/// including other processes.
-pub fn apply_region(hwnd: HWND, rect: (f32, f32, f32, f32), radius: f32) {
-    const PAD: i32 = 2;
+/// Clips the window to the island outline, so clicks outside it reach the apps below.
+pub fn apply_region(hwnd: HWND, outline: &[(f32, f32)]) {
+    let points: Vec<POINT> =
+        outline.iter().map(|&(x, y)| POINT { x: x.round() as i32, y: y.round() as i32 }).collect();
     unsafe {
-        let rgn = CreateRoundRectRgn(
-            rect.0.floor() as i32 - PAD,
-            rect.1.floor() as i32 - PAD,
-            rect.2.ceil() as i32 + PAD + 1,
-            rect.3.ceil() as i32 + PAD + 1,
-            (radius * 2.0).ceil() as i32 + PAD * 2,
-            (radius * 2.0).ceil() as i32 + PAD * 2,
-        );
-        // A null region would make SetWindowRgn *remove* the clip: keep the old one.
+        let rgn = CreatePolygonRgn(&points, WINDING);
+        // A null region would remove the clip, so keep the old one.
         if rgn.is_invalid() {
             return;
         }
-        // On success the system owns the region; do not delete it.
+        // The system owns the region after a successful call.
         if SetWindowRgn(hwnd, Some(rgn), false) == 0 {
             let _ = DeleteObject(rgn.into());
         }
@@ -113,7 +98,6 @@ pub fn apply_region(hwnd: HWND, rect: (f32, f32, f32, f32), radius: f32) {
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            // Clicking the island must not take focus from the app you're using.
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_MOUSEMOVE => {
                 if !TRACKING_LEAVE.get() {
@@ -135,22 +119,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 with_island(|i| i.hovered = false);
                 LRESULT(0)
             }
-            // Left click pins the island open / closed.
             WM_LBUTTONUP => {
                 with_island(|i| i.pinned = !i.pinned);
                 LRESULT(0)
             }
-            // Right click quits (there is no taskbar button or tray icon yet).
+            // No tray icon yet, so right click is the way out.
             WM_RBUTTONUP => {
                 PostQuitMessage(0);
                 LRESULT(0)
             }
             WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
                 RELAYOUT.set(true);
-                // These are *sent* messages, so GetMessage would not return for them.
-                // Post a no-op to wake the idle loop so the relayout runs now.
+                // Sent messages don't wake GetMessage; post one so the idle loop sees RELAYOUT.
                 let _ = PostMessageW(Some(hwnd), WM_APP, WPARAM(0), LPARAM(0));
-                // DPI messages carry a suggested rect, but we place ourselves.
+                // We position the window ourselves, so ignore the suggested rect.
                 if msg == WM_DPICHANGED { LRESULT(0) } else { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
             WM_APP => LRESULT(0),
