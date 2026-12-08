@@ -992,10 +992,10 @@ mod preview {
         let snap = Snapshot {
             at_ms: now,
             rows: vec![
-                Row { provider: Provider::ClaudeCode, state: State::Ready, usage: usage(5_100_000, 6_900_000, 41_000_000, true, [8_900_000, 5_000_000, 360_000, 17_700_000, 19_300_000, 16_300_000, 6_900_000]) },
-                Row { provider: Provider::OpenCode, state: State::Ready, usage: usage(0, 0, 820_000, false, [0, 300_000, 0, 520_000, 0, 0, 0]) },
-                Row { provider: Provider::Codex, state: State::Missing, usage: Usage::default() },
-                Row { provider: Provider::Antigravity, state: State::Unsupported, usage: Usage::default() },
+                Row { provider: Provider::ClaudeCode, state: State::Ready, limits: Some(Ok(crate::claude_usage::Limits { five_hour: Some(crate::claude_usage::Window { used: 64.0, resets_at_ms: Some(now + 2 * 3_600_000 + 600_000) }), week: Some(crate::claude_usage::Window { used: 27.0, resets_at_ms: None }) })), usage: usage(5_100_000, 6_900_000, 41_000_000, true, [8_900_000, 5_000_000, 360_000, 17_700_000, 19_300_000, 16_300_000, 6_900_000]) },
+                Row { provider: Provider::OpenCode, state: State::Ready, limits: None, usage: usage(0, 0, 820_000, false, [0, 300_000, 0, 520_000, 0, 0, 0]) },
+                Row { provider: Provider::Codex, state: State::Missing, limits: None, usage: Usage::default() },
+                Row { provider: Provider::Antigravity, state: State::Unsupported, limits: None, usage: Usage::default() },
             ],
         };
         let mut island = island(Style::Notch, true);

@@ -52,6 +52,38 @@ impl Gfx {
             self.text_at(&utf16(row.provider.name()), &fonts.date, white, a, o.at(c.x + 40.0, y + 16.0), Align::Left);
             self.text_at(&utf16(&sub), &fonts.label, muted, a, o.at(c.x + 40.0, y + 31.0), Align::Left);
 
+            // The plan's limits, when asked for: percentages on the right and a thin bar along the bottom.
+            let edge = c.x + c.w - 14.0 - 7.0 * 12.0 - 16.0;
+            match &row.limits {
+                Some(Ok(l)) => {
+                    let level = |used: f32| if used >= 90.0 { BAD_DOT } else if used >= 70.0 { (1.0, 0.72, 0.3) } else { accent };
+                    let mut parts = Vec::new();
+                    if let Some(w) = l.five_hour {
+                        parts.push(format!("5 h {:.0}%", w.used));
+                    }
+                    if let Some(w) = l.week {
+                        parts.push(format!("week {:.0}%", w.used));
+                    }
+                    self.text_at(&utf16(&parts.join("   ")), &fonts.side_text, white, a, o.at(edge, y + 16.0), Align::Right);
+                    if let Some(w) = l.five_hour {
+                        if let Some(at) = w.resets_at_ms.filter(|&t| t > now) {
+                            let mins = (at - now) / 60_000;
+                            let text = if mins >= 60 { format!("resets in {}h {}m", mins / 60, mins % 60) } else { format!("resets in {mins}m") };
+                            self.text_at(&utf16(&text), &fonts.label, muted, a, o.at(edge, y + 31.0), Align::Right);
+                        }
+                        let (x, width) = (c.x + 22.0, 448.0);
+                        self.fill_round(o.at(x, y + 35.0), (width * o.scale, 2.5 * o.scale), 1.2 * o.scale, look.track, a);
+                        let fill = (width * (w.used / 100.0).clamp(0.0, 1.0)).max(2.0);
+                        self.fill_round(o.at(x, y + 35.0), (fill * o.scale, 2.5 * o.scale), 1.2 * o.scale, level(w.used), a);
+                    }
+                }
+                Some(Err(e)) => {
+                    let fitted = self.fit_text(e, &fonts.label, 190.0, o.scale);
+                    self.text_at(&fitted, &fonts.label, BAD_DOT, a, o.at(edge, y + 16.0), Align::Right);
+                }
+                None => {}
+            }
+
             // The last seven days, today on the right.
             let top = u.days.iter().copied().max().unwrap_or(0);
             if top > 0 && matches!(row.state, State::Ready) {

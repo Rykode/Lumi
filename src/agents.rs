@@ -476,6 +476,8 @@ pub struct Row {
     pub provider: Provider,
     pub state: State,
     pub usage: Usage,
+    /// The plan's limits, for Claude Code when asked for: the numbers or why there are none.
+    pub limits: Option<Result<crate::claude_usage::Limits, String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -513,6 +515,14 @@ static ENABLED: AtomicU8 = AtomicU8::new(0);
 /// The page is showing, so look more often.
 static WATCHING: AtomicBool = AtomicBool::new(false);
 static NUDGE: AtomicBool = AtomicBool::new(false);
+/// Whether to ask Anthropic for the Claude plan's limits.
+static LIMITS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_limits(on: bool) {
+    if LIMITS.swap(on, Ordering::Relaxed) != on {
+        NUDGE.store(true, Ordering::Relaxed);
+    }
+}
 
 fn bit(p: Provider) -> u8 {
     1 << Provider::ALL.iter().position(|&q| q == p).unwrap_or(0)
@@ -555,7 +565,7 @@ fn local_offset_ms() -> i64 {
     (diff as f64 / 900_000.0).round() as i64 * 900_000
 }
 
-fn build(mask: u8, claude: &mut LogScanner, codex: &mut LogScanner) -> Snapshot {
+fn build(mask: u8, claude: &mut LogScanner, codex: &mut LogScanner, limits: Option<Result<crate::claude_usage::Limits, String>>) -> Snapshot {
     let now = now_ms();
     let since = now - HISTORY_DAYS * DAY_MS;
     let offset = local_offset_ms();
@@ -582,7 +592,8 @@ fn build(mask: u8, claude: &mut LogScanner, codex: &mut LogScanner) -> Snapshot 
             },
             Provider::Antigravity => (State::Unsupported, Vec::new()),
         };
-        rows.push(Row { provider, state, usage: summarize(&events, now, offset) });
+        let limits = if provider == Provider::ClaudeCode { limits.clone() } else { None };
+        rows.push(Row { provider, state, usage: summarize(&events, now, offset), limits });
     }
     Snapshot { rows, at_ms: now }
 }
@@ -593,11 +604,21 @@ pub fn start(hwnd: HWND) {
     std::thread::spawn(move || {
         let (mut claude, mut codex) = (LogScanner::claude(), LogScanner::codex());
         let mut last = std::time::Instant::now() - Duration::from_secs(3600);
+        let mut limits: Option<Result<crate::claude_usage::Limits, String>> = None;
+        let mut limits_at = std::time::Instant::now() - Duration::from_secs(3600);
         loop {
             let every = if WATCHING.load(Ordering::Relaxed) { Duration::from_secs(15) } else { Duration::from_secs(300) };
             let mask = ENABLED.load(Ordering::Relaxed);
             if mask != 0 && (NUDGE.swap(false, Ordering::Relaxed) || last.elapsed() >= every) {
-                let snap = build(mask, &mut claude, &mut codex);
+                // The limits are asked for at most every two minutes while the page shows, ten otherwise.
+                let wait = if WATCHING.load(Ordering::Relaxed) { Duration::from_secs(120) } else { Duration::from_secs(600) };
+                if !LIMITS.load(Ordering::Relaxed) {
+                    limits = None;
+                } else if limits.is_none() || limits_at.elapsed() >= wait {
+                    limits = Some(crate::claude_usage::fetch(now_ms()).map_err(|e| e.to_string()));
+                    limits_at = std::time::Instant::now();
+                }
+                let snap = build(mask, &mut claude, &mut codex, limits.clone());
                 if let Ok(mut shared) = SNAPSHOT.lock() {
                     *shared = Some(snap);
                 }

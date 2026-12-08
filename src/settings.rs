@@ -49,6 +49,8 @@ pub struct Settings {
     pub agent_opencode: bool,
     pub agent_codex: bool,
     pub agent_antigravity: bool,
+    /// Ask Anthropic, with the Claude Code login, how much of the plan's limits are used.
+    pub claude_limits: bool,
     /// Hide the notch while a full-screen app is in front (the pointer at the top edge brings it back).
     pub hide_fullscreen: bool,
     /// How the island looks: sizes in DIPs, roundness and bounce in percent, and the colour theme.
@@ -79,6 +81,7 @@ impl Default for Settings {
             agent_opencode: true,
             agent_codex: true,
             agent_antigravity: false,
+            claude_limits: false,
             hide_fullscreen: true,
             notch_w: 180,
             notch_h: 30,
@@ -121,6 +124,7 @@ impl Settings {
                 "agent_opencode" => s.agent_opencode = on(value),
                 "agent_codex" => s.agent_codex = on(value),
                 "agent_antigravity" => s.agent_antigravity = on(value),
+                "claude_limits" => s.claude_limits = on(value),
                 "hide_fullscreen" => s.hide_fullscreen = on(value),
                 "notch_w" => s.notch_w = number(range::NOTCH_W, s.notch_w),
                 "notch_h" => s.notch_h = number(range::NOTCH_H, s.notch_h),
@@ -139,7 +143,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nhide_fullscreen={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -153,6 +157,7 @@ impl Settings {
             self.agent_opencode,
             self.agent_codex,
             self.agent_antigravity,
+            self.claude_limits,
             self.hide_fullscreen,
             self.notch_w,
             self.notch_h,
@@ -286,6 +291,7 @@ mod tests {
             agent_opencode: true,
             agent_codex: false,
             agent_antigravity: true,
+            claude_limits: true,
             hide_fullscreen: false,
             notch_w: 200,
             notch_h: 34,

@@ -74,6 +74,13 @@ pub fn fetch(url: &str) -> std::result::Result<String, FetchError> {
     Ok(String::from_utf8_lossy(&unfold_bytes(&body)).into_owned())
 }
 
+/// Fetches `url` with extra request headers (`Name: value\r\n` lines) and returns the body as text.
+pub fn fetch_with_headers(url: &str, headers: &str) -> std::result::Result<String, FetchError> {
+    let url = parse_url(url)?;
+    let body = get_with(&url, headers)?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
 /// Joins folded lines before the bytes become text, so a fold inside a multi-byte character cannot break it.
 fn unfold_bytes(body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len());
@@ -107,6 +114,10 @@ impl Drop for Handle {
 }
 
 fn get(url: &Url) -> std::result::Result<Vec<u8>, FetchError> {
+    get_with(url, "")
+}
+
+fn get_with(url: &Url, headers: &str) -> std::result::Result<Vec<u8>, FetchError> {
     let fail = |e: Error| FetchError::Network(e.message());
     let refused = |what: &str| FetchError::Network(what.to_string());
     unsafe {
@@ -136,7 +147,8 @@ fn get(url: &Url) -> std::result::Result<Vec<u8>, FetchError> {
             return Err(refused("request failed"));
         }
 
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(fail)?;
+        let headers: Vec<u16> = headers.encode_utf16().collect();
+        WinHttpSendRequest(request.0, if headers.is_empty() { None } else { Some(&headers) }, None, 0, 0, 0).map_err(fail)?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(fail)?;
 
         let mut status = 0u32;

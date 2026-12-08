@@ -6,6 +6,7 @@ mod notification_spike;
 mod agents;
 mod audio;
 mod calendar_feed;
+mod claude_usage;
 mod clipboard;
 mod clock;
 mod dashboard;
@@ -85,6 +86,7 @@ fn main() -> Result<()> {
     clipboard::start(hwnd);
     live::start(hwnd);
     agents::set_enabled(&settings::get().agents());
+    agents::set_limits(settings::get().claude_limits);
     agents::start(hwnd);
     let mut agents: Option<agents::Snapshot> = None;
     window::watch_keyboard(hwnd);
@@ -141,6 +143,7 @@ fn main() -> Result<()> {
             if SETTINGS_TICK.replace(false) {
                 settings_changed = true;
                 agents::set_enabled(&settings::get().agents());
+                agents::set_limits(settings::get().claude_limits);
                 let now = settings::get();
                 let margin = with_island(|i| i.top_margin());
                 with_island(|i| {

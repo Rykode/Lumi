@@ -68,6 +68,7 @@ pub enum Control {
     AgentOpenCode,
     AgentCodex,
     AgentAntigravity,
+    ClaudeLimits,
     NotchW,
     NotchH,
     PillW,
@@ -163,7 +164,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 44] = [
+    pub const ALL: [Control; 45] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -172,6 +173,7 @@ impl Control {
         Control::AgentOpenCode,
         Control::AgentCodex,
         Control::AgentAntigravity,
+        Control::ClaudeLimits,
         Control::NotchW,
         Control::NotchH,
         Control::PillW,
@@ -231,7 +233,8 @@ impl Control {
             | Control::AgentClaude
             | Control::AgentOpenCode
             | Control::AgentCodex
-            | Control::AgentAntigravity => (0.06, -0.1),
+            | Control::AgentAntigravity
+            | Control::ClaudeLimits => (0.06, -0.1),
             Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
             Control::TabGeneral | Control::TabLook | Control::TabPopups | Control::TabAgents => (0.0, -0.03),
             // The thumb of a slider.
@@ -330,7 +333,9 @@ const POPUPS: &[(&str, &[RowSpec])] = &[
     ),
 ];
 
-const AGENTS: &[(&str, &[RowSpec])] = &[(
+const AGENTS: &[(&str, &[RowSpec])] = &[
+    ("Claude plan limits (asks Anthropic with your Claude login)", &[("Show 5 h and weekly use", Widget::Toggle(Control::ClaudeLimits))]),
+    (
     "Watch these tools",
     &[
         ("Claude Code", Widget::Toggle(Control::AgentClaude)),
@@ -338,7 +343,8 @@ const AGENTS: &[(&str, &[RowSpec])] = &[(
         ("Codex", Widget::Toggle(Control::AgentCodex)),
         ("Antigravity", Widget::Toggle(Control::AgentAntigravity)),
     ],
-)];
+    ),
+];
 
 fn groups_of(tab: Tab) -> &'static [(&'static str, &'static [RowSpec])] {
     match tab {
@@ -580,6 +586,7 @@ impl View {
             Control::AgentOpenCode => s.agent_opencode,
             Control::AgentCodex => s.agent_codex,
             Control::AgentAntigravity => s.agent_antigravity,
+            Control::ClaudeLimits => s.claude_limits,
             c if c.tab().is_some() => c.tab() == Some(self.tab),
             c if c.theme_index().is_some() => c.theme_index() == Some(s.theme as usize),
             _ => false,
@@ -590,7 +597,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 14],
+    toggles: [Spring; 15],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on: 0, 1 or 2.
@@ -598,7 +605,8 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 14] = [
+const TOGGLES: [Control; 15] = [
+    Control::ClaudeLimits,
     Control::AgentClaude,
     Control::AgentOpenCode,
     Control::AgentCodex,

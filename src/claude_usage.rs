@@ -1,0 +1,130 @@
+//! How much of the Claude plan's five-hour and weekly limits are used, asked of Anthropic with
+//! the login Claude Code already keeps on this PC. Off unless switched on in Settings. The token
+//! is only ever sent to api.anthropic.com, and is never printed or stored by Lumi.
+
+use std::path::PathBuf;
+
+use crate::agents::parse_iso;
+use crate::json::{self, Json};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Window {
+    /// Percent of the limit used, 0 to 100 (it can pass 100 when over).
+    pub used: f32,
+    pub resets_at_ms: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Limits {
+    pub five_hour: Option<Window>,
+    pub week: Option<Window>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Error {
+    /// No Claude Code login on this PC.
+    NoLogin,
+    /// The login has expired: opening Claude Code renews it.
+    Expired,
+    Failed(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::NoLogin => f.write_str("Not signed in to Claude Code"),
+            Error::Expired => f.write_str("Claude login expired: open Claude Code"),
+            Error::Failed(e) => f.write_str(e),
+        }
+    }
+}
+
+fn credentials_path() -> Option<PathBuf> {
+    let base = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude")))?;
+    Some(base.join(".credentials.json"))
+}
+
+/// The access token from Claude Code's login file, if there is a live one.
+fn token(now_ms: i64) -> Result<String, Error> {
+    let text = std::fs::read_to_string(credentials_path().ok_or(Error::NoLogin)?).map_err(|_| Error::NoLogin)?;
+    token_from(&text, now_ms)
+}
+
+fn token_from(text: &str, now_ms: i64) -> Result<String, Error> {
+    let j = json::parse(text).ok_or(Error::NoLogin)?;
+    let login = j.get("claudeAiOauth").ok_or(Error::NoLogin)?;
+    let token = login.get("accessToken").and_then(Json::str).filter(|t| !t.is_empty()).ok_or(Error::NoLogin)?;
+    if login.get("expiresAt").and_then(Json::num).is_some_and(|at| (at as i64) <= now_ms) {
+        return Err(Error::Expired);
+    }
+    Ok(token.to_string())
+}
+
+fn window(j: Option<&Json>) -> Option<Window> {
+    let j = j?;
+    let used = j.get("utilization").and_then(Json::num)? as f32;
+    let resets_at_ms = j.get("resets_at").and_then(Json::str).and_then(parse_iso);
+    Some(Window { used, resets_at_ms })
+}
+
+fn parse(body: &str) -> Option<Limits> {
+    let j = json::parse(body)?;
+    let limits = Limits { five_hour: window(j.get("five_hour")), week: window(j.get("seven_day")) };
+    (limits.five_hour.is_some() || limits.week.is_some()).then_some(limits)
+}
+
+/// Asks Anthropic. Blocking: run it off the UI thread.
+pub fn fetch(now_ms: i64) -> Result<Limits, Error> {
+    let token = token(now_ms)?;
+    let headers = format!("Authorization: Bearer {token}\r\nanthropic-beta: oauth-2025-04-20\r\nAccept: application/json\r\nUser-Agent: lumi\r\n");
+    let body = crate::calendar_feed::fetch_with_headers("https://api.anthropic.com/api/oauth/usage", &headers).map_err(|e| match e {
+        crate::calendar_feed::FetchError::Http(401) | crate::calendar_feed::FetchError::Http(403) => Error::Expired,
+        other => Error::Failed(other.to_string()),
+    })?;
+    parse(&body).ok_or_else(|| Error::Failed("Unexpected answer from Anthropic".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_token_comes_from_the_login_file_unless_it_is_missing_or_expired() {
+        let login = |expires: i64| format!(r#"{{"claudeAiOauth":{{"accessToken":"tok-123","refreshToken":"r","expiresAt":{expires}}}}}"#);
+        assert_eq!(token_from(&login(2_000), 1_000).as_deref(), Ok("tok-123"));
+        assert_eq!(token_from(&login(1_000), 1_000), Err(Error::Expired));
+        assert_eq!(token_from("{}", 0), Err(Error::NoLogin));
+        assert_eq!(token_from("not json", 0), Err(Error::NoLogin));
+        assert_eq!(token_from(r#"{"claudeAiOauth":{"accessToken":""}}"#, 0), Err(Error::NoLogin));
+        assert!(token_from(r#"{"claudeAiOauth":{"accessToken":"x"}}"#, 5).is_ok(), "no expiry given");
+    }
+
+    #[test]
+    fn the_answer_gives_both_windows_and_tolerates_missing_ones() {
+        let body = r#"{"five_hour":{"utilization":37.5,"resets_at":"2026-12-09T10:00:00.123456+00:00"},"seven_day":{"utilization":12.0,"resets_at":null},"seven_day_opus":null}"#;
+        let l = parse(body).unwrap();
+        assert_eq!(l.five_hour.unwrap().used, 37.5);
+        assert_eq!(l.five_hour.unwrap().resets_at_ms, parse_iso("2026-12-09T10:00:00Z").map(|t| t + 123));
+        assert_eq!(l.week, Some(Window { used: 12.0, resets_at_ms: None }));
+        assert_eq!(parse(r#"{"five_hour":null,"seven_day":null}"#), None);
+        assert_eq!(parse("nope"), None);
+    }
+
+    #[test]
+    fn errors_read_as_advice_and_never_hold_the_token() {
+        assert!(Error::Expired.to_string().contains("Claude Code"));
+        assert!(!format!("{:?}", Error::Failed("HTTP 500".into())).contains("tok"));
+    }
+
+    /// Asks Anthropic with the real login and prints only percentages:
+    /// `cargo test live_limits -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_limits() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        match fetch(now) {
+            Ok(l) => println!("five_hour {:?}\nweek {:?}", l.five_hour, l.week),
+            Err(e) => println!("error: {e}"),
+        }
+    }
+}
