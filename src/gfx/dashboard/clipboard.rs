@@ -43,7 +43,7 @@ impl Gfx {
         let swell = |page: Page| scene.motion.bubbles.scale(Target::Floating(Floating::Page(page)));
         let about = |card: &Card| o.at(card.x + card.w / 2.0, card.y + card.h / 2.0);
         let size = (first.w * o.scale, first.h * o.scale);
-        let radius = size.1 / 2.0 * self.look.corner.min(1.0);
+        let radius = 14.0 * o.scale * self.look.corner;
 
         for page in Page::ALL {
             let card = layout::tab(page);
@@ -119,7 +119,7 @@ impl Gfx {
         let button = layout::CLIP_CLEAR;
         place(&button, scene.motion.bubbles.scale(Target::ClipClear));
         let size = (button.w * o.scale, button.h * o.scale);
-        self.fill_round(o.at(button.x, button.y), size, button.h / 2.0 * o.scale * self.look.corner.min(1.0), self.look.track, a * 0.8);
+        self.fill_round(o.at(button.x, button.y), size, 10.0 * o.scale * self.look.corner, self.look.track, a * 0.8);
         self.text_at(&utf16("Clear"), &fonts.side_text, white, a, o.at(button.x + button.w / 2.0, button.y + 17.5), Align::Center);
 
         for (i, clip) in clips.iter().take(layout::CLIP_ROWS).enumerate() {
@@ -129,7 +129,7 @@ impl Gfx {
             // Brighter while the pointer is on it.
             let lit = ((bubble - 1.0) / 0.012).clamp(0.0, 1.0);
             let rgb = (ROW.0 + 0.04 * lit, ROW.1 + 0.045 * lit, ROW.2 + 0.055 * lit);
-            self.fill_round(o.at(row.x, row.y), (row.w * o.scale, row.h * o.scale), 8.0 * o.scale * self.look.corner, rgb, a);
+            self.fill_round(o.at(row.x, row.y), (row.w * o.scale, row.h * o.scale), 6.0 * o.scale * self.look.corner, rgb, a);
 
             let age = utf16(&clipboard::ago(clip.at.elapsed().as_secs()));
             self.text_at(&age, &fonts.label, muted, a, o.at(row.x + row.w - 12.0, row.y + 17.5), Align::Right);

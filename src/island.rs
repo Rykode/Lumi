@@ -7,9 +7,9 @@ use crate::spring::Spring;
 
 /// Fixed size of the window the island is drawn inside.
 pub const CANVAS_W: f32 = 680.0;
-pub const CANVAS_H: f32 = 542.0;
+pub const CANVAS_H: f32 = 546.0;
 
-const EXPANDED: (f32, f32) = (520.0, 242.0 + dashboard::BAR);
+const EXPANDED: (f32, f32) = (520.0, 240.0 + dashboard::BAR);
 const ARC_STEPS: usize = 16;
 
 /// The sizes, roundness and springiness the user can change in Settings.

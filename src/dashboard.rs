@@ -8,17 +8,20 @@ pub struct Card {
 }
 
 /// The strip along the top of the open notch that holds the page buttons.
-pub const BAR: f32 = 37.0;
+pub const BAR: f32 = 42.0;
+/// Space from the edge of the open body to everything in it, and between neighbours.
+pub const EDGE: f32 = 12.0;
+pub const GAP: f32 = 8.0;
 
-pub const CLOCK: Card = Card { x: -246.0, y: 14.0 + BAR, w: 196.0, h: 142.0 };
-pub const WEATHER: Card = Card { x: -42.0, y: 14.0 + BAR, w: 150.0, h: 142.0 };
-pub const SYSTEM: Card = Card { x: 116.0, y: 14.0 + BAR, w: 130.0, h: 142.0 };
+pub const CLOCK: Card = Card { x: -248.0, y: 14.0 + BAR, w: 200.0, h: 140.0 };
+pub const WEATHER: Card = Card { x: -40.0, y: 14.0 + BAR, w: 152.0, h: 140.0 };
+pub const SYSTEM: Card = Card { x: 120.0, y: 14.0 + BAR, w: 128.0, h: 140.0 };
 /// The music player, a full-width row under the other cards.
-pub const MEDIA: Card = Card { x: -246.0, y: 164.0 + BAR, w: 492.0, h: 66.0 };
+pub const MEDIA: Card = Card { x: -248.0, y: 162.0 + BAR, w: 496.0, h: 66.0 };
 /// How far the docks (and the bottom of the body) move up when the player row is not shown.
 pub const PLAYER_SHIFT: f32 = MEDIA.h + 8.0;
 /// Where a dock starts: under the player row.
-pub const DOCK_Y: f32 = 238.0 + BAR;
+pub const DOCK_Y: f32 = 236.0 + BAR;
 
 /// More detail for one part of the dashboard, shown under the player when its card is clicked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -40,7 +43,7 @@ impl Dock {
     }
 
     pub fn card(self) -> Card {
-        Card { x: -246.0, y: DOCK_Y, w: 492.0, h: self.height() }
+        Card { x: -248.0, y: DOCK_Y, w: 496.0, h: self.height() }
     }
 
     /// The card that opens this dock, if any.
@@ -68,9 +71,9 @@ impl Button {
     pub fn spot(self) -> (f32, f32, f32) {
         let y = MEDIA.y + 33.0;
         match self {
-            Button::Previous => (MEDIA.x + 372.0, y, 15.0),
-            Button::PlayPause => (MEDIA.x + 418.0, y, 19.0),
-            Button::Next => (MEDIA.x + 464.0, y, 15.0),
+            Button::Previous => (MEDIA.x + 380.0, y, 15.0),
+            Button::PlayPause => (MEDIA.x + 426.0, y, 19.0),
+            Button::Next => (MEDIA.x + 472.0, y, 15.0),
         }
     }
 }
@@ -107,18 +110,18 @@ pub fn sources_height(rows: usize) -> f32 {
 }
 
 /// The music app's volume, in the volume dock's first row.
-pub const VOLUME: Slider = Slider { x0: -246.0 + 58.0, x1: -246.0 + 350.0, y: DOCK_Y + 22.0 };
+pub const VOLUME: Slider = Slider { x0: -248.0 + 58.0, x1: -248.0 + 352.0, y: DOCK_Y + 22.0 };
 
 /// One audio source's volume, in the list that opens under the first row.
 pub fn source_slider(i: usize) -> Slider {
-    Slider { x0: -246.0 + 130.0, x1: -246.0 + 350.0, y: DOCK_Y + DOCK_HEADER + 8.0 + SOURCE_ROW * (i as f32 + 0.5) }
+    Slider { x0: -248.0 + 130.0, x1: -248.0 + 352.0, y: DOCK_Y + DOCK_HEADER + 8.0 + SOURCE_ROW * (i as f32 + 0.5) }
 }
 
 /// The arrow that opens the audio sources: centre and hit radius.
-pub const ARROW: (f32, f32, f32) = (-246.0 + 456.0, DOCK_Y + 22.0, 15.0);
+pub const ARROW: (f32, f32, f32) = (-248.0 + 458.0, DOCK_Y + 22.0, 15.0);
 
 /// The city name on the weather card: clicking it changes the city.
-pub const CITY_LINE: Card = Card { x: WEATHER.x + 8.0, y: WEATHER.y + 96.0, w: 134.0, h: 24.0 };
+pub const CITY_LINE: Card = Card { x: WEATHER.x + 8.0, y: WEATHER.y + 96.0, w: 136.0, h: 24.0 };
 
 /// What a pointer is over.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -268,9 +271,9 @@ pub enum Floating {
 
 /// A page button: the tabs share the width of the top strip.
 pub fn tab(page: Page) -> Card {
-    let (gap, count) = (6.0, Page::ALL.len() as f32);
-    let w = (492.0 - gap * (count - 1.0)) / count;
-    Card { x: -246.0 + page.index() as f32 * (w + gap), y: 7.0, w, h: 36.0 }
+    let count = Page::ALL.len() as f32;
+    let w = (496.0 - GAP * (count - 1.0)) / count;
+    Card { x: -248.0 + page.index() as f32 * (w + GAP), y: EDGE, w, h: 36.0 }
 }
 
 /// How far the pages slide when they change: the width of the body.
@@ -320,12 +323,12 @@ pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f3
 }
 
 /// The clipboard page: one card holding a header and the newest entries.
-pub const CLIP_CARD: Card = Card { x: -246.0, y: 14.0 + BAR, w: 492.0, h: 216.0 };
-pub const CLIP_CLEAR: Card = Card { x: 246.0 - 84.0, y: 14.0 + BAR + 10.0, w: 70.0, h: 26.0 };
+pub const CLIP_CARD: Card = Card { x: -248.0, y: 14.0 + BAR, w: 496.0, h: 214.0 };
+pub const CLIP_CLEAR: Card = Card { x: 248.0 - 82.0, y: 14.0 + BAR + 10.0, w: 70.0, h: 26.0 };
 pub const CLIP_ROWS: usize = 6;
 
 pub fn clip_row(i: usize) -> Card {
-    Card { x: -246.0 + 10.0, y: 14.0 + BAR + 46.0 + 28.0 * i as f32, w: 472.0, h: 26.0 }
+    Card { x: -248.0 + 12.0, y: 14.0 + BAR + 46.0 + 28.0 * i as f32, w: 472.0, h: 26.0 }
 }
 
 /// Which parts of the open notch are drawn, and so can be hit.
@@ -525,13 +528,13 @@ mod tests {
     fn cards_fit_inside_the_open_body_without_overlapping() {
         let cards = [CLOCK, WEATHER, SYSTEM];
         for c in cards.into_iter().chain([MEDIA]) {
-            assert!(c.x >= -260.0 + 14.0 - 0.01 && c.x + c.w <= 260.0 - 14.0 + 0.01);
-            assert!(c.y >= 12.0 && c.y + c.h <= 242.0 + BAR - 12.0);
+            assert!(c.x >= -260.0 + EDGE - 0.01 && c.x + c.w <= 260.0 - EDGE + 0.01);
+            assert!(c.y >= 12.0 && c.y + c.h <= 240.0 + BAR - EDGE + 0.01);
         }
         assert!((DOCK_Y - (MEDIA.y + MEDIA.h) - 8.0).abs() < 0.01);
         for dock in [Dock::Clock, Dock::Weather, Dock::System, Dock::Music] {
             let card = dock.card();
-            assert!(card.x >= -260.0 + 14.0 - 0.01 && card.x + card.w <= 260.0 - 14.0 + 0.01);
+            assert!(card.x >= -260.0 + EDGE - 0.01 && card.x + card.w <= 260.0 - EDGE + 0.01);
         }
         for pair in cards.windows(2) {
             let gap = pair[1].x - (pair[0].x + pair[0].w);
@@ -637,7 +640,7 @@ mod tests {
                 Floating::Settings => assert!(cx.abs() - r > 260.0),
                 Floating::Page(page) => {
                     let t = tab(page);
-                    assert!(t.y + t.h < CLOCK.y && t.x >= -246.0 && t.x + t.w <= 246.0, "{cx} {cy} {r}");
+                    assert!(t.y + t.h < CLOCK.y && t.x >= -248.0 && t.x + t.w <= 248.0, "{cx} {cy} {r}");
                 }
             }
         }
