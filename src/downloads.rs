@@ -26,6 +26,8 @@ const GRACE: Duration = Duration::from_secs(20);
 const PAUSE_AFTER: Duration = Duration::from_secs(6);
 /// A paused download is kept in view this long before it is let go.
 const PAUSE_KEEP: Duration = Duration::from_secs(600);
+/// A download whose file has gone missing (and is not finished) is kept in view this long, in case it comes back.
+const MISS_KEEP: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -119,7 +121,12 @@ struct Track {
     /// When it last really moved: more arrived, or its progress went on.
     moved_at: Instant,
     shown: u64,
+    /// The last thing shown for it, and since when its file has not been found.
+    last: Option<Item>,
+    missing: Option<Instant>,
 }
+
+type Exists = Box<dyn Fn(&str) -> bool + Send>;
 
 /// Remembers what was seen, to work out speeds and progress and to notice what has finished.
 #[derive(Default)]
@@ -127,6 +134,8 @@ pub struct Tracker {
     known: HashMap<String, Track>,
     /// What each manager had written in all at the last scan, to tell when one is busy.
     managers: HashMap<String, u64>,
+    /// Says whether a finished file of that name is there; without it, a file that is gone is finished.
+    pub exists: Option<Exists>,
 }
 
 impl Tracker {
@@ -168,7 +177,7 @@ impl Tracker {
         }
         for seen in &fresh {
             let io = seen.manager.and_then(written);
-            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: now, shown: 0 });
+            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: now, shown: 0, last: None, missing: None });
             let dt = now.duration_since(t.at).as_secs_f64().max(0.05);
             if seen.bytes != t.first_bytes {
                 t.grew = true;
@@ -208,16 +217,36 @@ impl Tracker {
             }
             t.last_bytes = seen.bytes;
             t.at = now;
-            active.push(Item { name: seen.name.clone(), bytes, total, speed: t.speed, paused });
+            let item = Item { name: seen.name.clone(), bytes, total, speed: t.speed, paused };
+            t.last = Some(item.clone());
+            t.missing = None;
+            active.push(item);
         }
         let mut gone: Vec<String> = Vec::new();
-        self.known.retain(|name, _| {
-            let still = active.iter().any(|i| &i.name == name);
-            if !still {
-                gone.push(name.clone());
+        let exists = &self.exists;
+        let mut ghosts: Vec<Item> = Vec::new();
+        self.known.retain(|name, t| {
+            if active.iter().any(|i| &i.name == name) {
+                return true;
             }
-            still
+            // A file that is not finished may only be out of sight for a moment (a pause can do that): keep
+            // showing it, paused, for a little while before letting it go.
+            let finished = exists.as_ref().is_none_or(|f| f(name));
+            if !finished {
+                let since = *t.missing.get_or_insert(now);
+                if now.duration_since(since) < MISS_KEEP
+                    && let Some(mut item) = t.last.clone()
+                {
+                    item.paused = true;
+                    item.speed = 0.0;
+                    ghosts.push(item);
+                    return true;
+                }
+            }
+            gone.push(name.clone());
+            false
         });
+        active.extend(ghosts);
         (active, gone)
     }
 }
@@ -467,16 +496,20 @@ fn scan(dir: &std::path::Path, now: SystemTime) -> Vec<Seen> {
         .collect()
 }
 
+fn new_tracker() -> Tracker {
+    Tracker { exists: Some(Box::new(|name| watched().iter().any(|d| d.join(name).is_file()))), ..Tracker::default() }
+}
+
 /// Starts the watcher; it posts `WM_DOWNLOAD` to `hwnd` while something is downloading and when it ends.
 pub fn start(hwnd: HWND) {
     let target = hwnd.0 as isize;
     std::thread::spawn(move || {
-        let mut tracker = Tracker::default();
+        let mut tracker = new_tracker();
         let mut was_active = false;
         loop {
             std::thread::sleep(Duration::from_millis(1000));
             if !ENABLED.load(Ordering::Relaxed) {
-                tracker = Tracker::default();
+                tracker = new_tracker();
                 was_active = false;
                 continue;
             }
@@ -604,6 +637,29 @@ mod tests {
         idle.update(t0, &stale, &written, &filled);
         let (a, _) = idle.update(t0 + std::time::Duration::from_secs(1), &stale, &written, &filled);
         assert!(a.is_empty());
+    }
+
+    #[test]
+    fn a_file_that_goes_out_of_sight_is_kept_paused_for_a_moment() {
+        let mut t = Tracker { exists: Some(Box::new(|_| false)), ..Tracker::default() };
+        let t0 = Instant::now();
+        let none = |_: &str| None;
+        let (a, _) = t.update(t0, &[seen("a.zip", 1_000, true, None)], &none, &no_look);
+        assert_eq!(a.len(), 1);
+        let (a, gone) = t.update(t0 + Duration::from_secs(1), &[], &none, &no_look);
+        assert!(a.len() == 1 && a[0].paused && gone.is_empty(), "missing for a second: still there, paused");
+        let (a, _) = t.update(t0 + Duration::from_secs(2), &[seen("a.zip", 2_000, true, None)], &none, &no_look);
+        assert!(a.len() == 1 && !a[0].paused, "and it carries on when it is back");
+        let (a, gone) = t.update(t0 + Duration::from_secs(3), &[], &none, &no_look);
+        assert_eq!(a.len(), 1);
+        assert!(gone.is_empty());
+        let (a, gone) = t.update(t0 + Duration::from_secs(30), &[], &none, &no_look);
+        assert!(a.is_empty() && gone == ["a.zip"], "after a while it is let go");
+        // With the finished file there, it is over at once.
+        let mut t = Tracker { exists: Some(Box::new(|_| true)), ..Tracker::default() };
+        t.update(t0, &[seen("a.zip", 1_000, true, None)], &none, &no_look);
+        let (a, gone) = t.update(t0 + Duration::from_secs(1), &[], &none, &no_look);
+        assert!(a.is_empty() && gone == ["a.zip"]);
     }
 
     fn seen(name: &str, bytes: u64, fresh: bool, manager: Option<&'static str>) -> Seen {
