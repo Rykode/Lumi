@@ -46,6 +46,8 @@ pub struct Settings {
     pub pop_insert: bool,
     pub pop_notify: bool,
     pub pop_download: bool,
+    /// The download chip's progress bar wiggles like the music one.
+    pub wavy_download: bool,
     /// Which AI tools the Agents page reads.
     pub agent_claude: bool,
     pub agent_opencode: bool,
@@ -85,6 +87,7 @@ impl Default for Settings {
             pop_insert: true,
             pop_notify: true,
             pop_download: true,
+            wavy_download: true,
             agent_claude: true,
             agent_opencode: true,
             agent_codex: true,
@@ -132,6 +135,7 @@ impl Settings {
                 "pop_insert" => s.pop_insert = on(value),
                 "pop_notify" => s.pop_notify = on(value),
                 "pop_download" => s.pop_download = on(value),
+                "wavy_download" => s.wavy_download = on(value),
                 "agent_claude" => s.agent_claude = on(value),
                 "agent_opencode" => s.agent_opencode = on(value),
                 "agent_codex" => s.agent_codex = on(value),
@@ -157,7 +161,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -169,6 +173,7 @@ impl Settings {
             self.pop_insert,
             self.pop_notify,
             self.pop_download,
+            self.wavy_download,
             self.agent_claude,
             self.agent_opencode,
             self.agent_codex,
@@ -314,6 +319,7 @@ mod tests {
             pop_insert: false,
             pop_notify: false,
             pop_download: false,
+            wavy_download: false,
             agent_claude: false,
             agent_opencode: true,
             agent_codex: false,

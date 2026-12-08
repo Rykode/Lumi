@@ -74,13 +74,22 @@ impl Gfx {
                 self.text_at(&utf16(&detail), &fonts.side_text, look.suffix, a, (p(right - 22.0), p(cy - 7.0)), Align::Right);
                 let shown = self.fit_text(&crate::downloads::display_name(name), &fonts.date, room, scale);
                 self.text_at(&shown, &fonts.date, white, a, (p(left + 50.0), p(cy + 10.0)), Align::Left);
-                let (x0, x1, y) = (left + 50.0, right - 22.0, cy + 17.5);
-                self.fill_round((p(x0), p(y)), (p(x1 - x0), p(2.5)), p(1.25), TRACK_COLOUR, a);
+                let (x0, x1, y) = (left + 50.0, right - 22.0, cy + 18.5);
+                let wavy = crate::settings::get().wavy_download;
+                let phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
+                // The path of a stretch of the bar from `from` to `to`: straight, or a wave that travels along it.
+                let line = |from: f32, to: f32| -> Vec<(f32, f32)> {
+                    let points = if wavy { crate::dashboard::wave(from, to, y, 1.6, 18.0, phase, 1.5) } else { vec![(from, y), (to, y)] };
+                    points.into_iter().map(|(x, y)| (p(x), p(y))).collect()
+                };
+                let width = p(if wavy { 2.6 } else { 2.5 });
+                self.stroke_path(&[(p(x0), p(y)), (p(x1), p(y))], p(2.5), TRACK_COLOUR, a);
                 match (*total).filter(|t| *t > 0) {
                     // A known size gives a bar that fills.
                     Some(t) => {
                         let done = (*bytes as f64 / t as f64).clamp(0.0, 1.0) as f32;
-                        self.fill_round((p(x0), p(y)), (p((x1 - x0) * done).max(p(2.5)), p(2.5)), p(1.25), accent, a);
+                        let end = (x0 + (x1 - x0) * done).max(x0 + 3.0);
+                        self.stroke_path(&line(x0, end), width, accent, a);
                     }
                     // Otherwise a bar that keeps sweeping says it is working: it runs in from the left, across,
                     // and out at the right, once every couple of seconds.
@@ -89,8 +98,8 @@ impl Gfx {
                         let travel = (time / crate::dashboard::WAVE_PERIOD).fract();
                         let start = x0 - seg + (x1 - x0 + seg) * travel;
                         let (from, to) = (start.max(x0), (start + seg).min(x1));
-                        if to > from {
-                            self.fill_round((p(from), p(y)), (p(to - from), p(2.5)), p(1.25), accent, a);
+                        if to - from > 1.0 {
+                            self.stroke_path(&line(from, to), width, accent, a);
                         }
                     }
                 }

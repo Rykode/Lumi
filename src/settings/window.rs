@@ -273,6 +273,7 @@ fn activate(hwnd: HWND, control: Control) {
         Control::PopInsert => super::update(|s| s.pop_insert = !s.pop_insert),
         Control::PopNotify => super::update(|s| s.pop_notify = !s.pop_notify),
         Control::PopDownload => super::update(|s| s.pop_download = !s.pop_download),
+        Control::WavyBar => super::update(|s| s.wavy_download = !s.wavy_download),
         Control::CalendarPaste => {
             // The private address is copied from Google Calendar's settings; it is taken from the clipboard.
             crate::calendar::connect_from(crate::clipboard::text(hwnd));
