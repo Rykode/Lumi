@@ -19,7 +19,7 @@ use windows::{
 mod icons;
 
 use crate::clock::Clock;
-use crate::island::Island;
+use crate::island::{Island, Style};
 use crate::weather::{self, Report};
 use crate::motion::Motion;
 
@@ -260,6 +260,18 @@ impl Gfx {
         self.clear_pose();
     }
 
+    /// Width of the time as `time` draws it, each part in its own font.
+    fn time_width(&self, text: &[u16], fonts: &TimeFonts) -> f32 {
+        if text.iter().any(|&u| u >= 0x300 && !matches!(u, 0x2009 | 0x200A | 0x202F)) {
+            return self.measure(text, &fonts.hour);
+        }
+        parts(text)
+            .into_iter()
+            .zip(text)
+            .map(|(part, ch)| self.measure(std::slice::from_ref(ch), fonts.of(part)))
+            .sum()
+    }
+
     /// The time, one character at a time so hours, colon, minutes and AM/PM get their own
     /// weight and colour and each changed digit can hop (`hops`, in ems) and swell.
     fn time(&self, text: &[u16], fonts: &TimeFonts, alpha: f32, at: (f32, f32), pose: Pose, hops: &[f32]) {
@@ -267,18 +279,13 @@ impl Gfx {
             return;
         }
         // Per-character drawing loses shaping, so anything beyond plain Latin goes out whole.
-        if text.iter().any(|&u| u >= 0x300) {
+        if text.iter().any(|&u| u >= 0x300 && !matches!(u, 0x2009 | 0x200A | 0x202F)) {
             return self.text_line(text, &fonts.hour, self.look.hour, alpha, at, pose);
         }
         let look = &self.look;
         let mut cells = Vec::with_capacity(text.len());
         for (i, (part, ch)) in parts(text).into_iter().zip(text).enumerate() {
-            let font = match part {
-                Part::Hour => &fonts.hour,
-                Part::Colon => &fonts.colon,
-                Part::Minute => &fonts.minute,
-                Part::Suffix => &fonts.suffix,
-            };
+            let font = fonts.of(part);
             let hop = hops.get(i).copied().unwrap_or(0.0);
             let swell = (hop.abs() / 0.22).min(1.0) * look.swell;
             let weight = (swell > 0.0).then_some(font.weight + swell);
@@ -362,11 +369,13 @@ impl Gfx {
             let idle_alpha = 1.0 - p * 3.0;
             self.time(&clock.time, &self.fonts.idle, idle_alpha, (px(mid), px(idle_base)), idle_pose, &hops);
             // Only the notch is wide enough; the pill keeps just the time.
-            if let (true, true, Report::Ready(w)) = (self.look.flanks, half > 80.0, report) {
+            if let (true, Style::Notch, Report::Ready(w)) = (self.look.flanks, island.style, report) {
+                // Tighter margins than `fade_h`, so the flanks are fully bright at rest.
+                let fade_side = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
                 let (base, offset) = (idle_base - 0.3, 58.0);
                 let dim = idle_alpha * 0.9;
                 let day_w = wide(&clock.day, &self.fonts.side_text);
-                let a = dim.min(fade_h(-offset, day_w));
+                let a = dim.min(fade_side(-offset, day_w));
                 self.text_line(&clock.day, &self.fonts.side_text, self.look.suffix, a, (px(mid - offset), px(base)), idle_pose);
 
                 // A small icon and the temperature, centred as a pair.
@@ -375,7 +384,7 @@ impl Gfx {
                 let group = 17.0 + 4.0 + temp_w;
                 let icon_x = offset - group / 2.0 + 8.5;
                 let temp_x = offset + group / 2.0 - temp_w / 2.0;
-                let a = dim.min(fade_h(offset, group));
+                let a = dim.min(fade_side(offset, group));
                 let icon_at = (px(mid + icon_x), px(top + island.collapsed_height() / 2.0 + 1.4));
                 self.weather_icon(weather::kind(w.code), w.is_day, icon_at, px(17.0), a * 0.9, idle_pose);
                 self.text_line(&temp, &self.fonts.side_num, self.look.suffix, a, (px(mid + temp_x), px(base)), idle_pose);
@@ -389,7 +398,7 @@ impl Gfx {
                 let top_row = reveal(52.0, 68.0);
                 let low_row = reveal(78.0, 94.0);
 
-                let time_w = wide(&clock.time, &self.fonts.big.hour);
+                let time_w = self.time_width(&clock.time, &self.fonts.big) / scale;
                 let fit = (176.0 / time_w.max(1.0)).min(1.0);
                 let big = pose((0.7 + 0.3 * motion.open_time.value) * fit, (1.0 - motion.open_time.value) * -10.0);
                 let a = top_row.min(fade_h(clock_x, time_w * fit));
@@ -474,9 +483,9 @@ impl Default for Look {
             colon: (0.34, 0.47, 0.72),
             suffix: (0.50, 0.58, 0.72),
             accent,
-            idle: (600.0, 500.0, 600.0),
+            idle: (520.0, 420.0, 520.0),
             big: (600.0, 300.0, 300.0),
-            swell: 250.0,
+            swell: 180.0,
             flanks: true,
         }
     }
@@ -503,6 +512,17 @@ struct Fonts {
     temp: Font,
     side_text: Font,
     side_num: Font,
+}
+
+impl TimeFonts {
+    fn of(&self, part: Part) -> &Font {
+        match part {
+            Part::Hour => &self.hour,
+            Part::Colon => &self.colon,
+            Part::Minute => &self.minute,
+            Part::Suffix => &self.suffix,
+        }
+    }
 }
 
 impl Fonts {
