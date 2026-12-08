@@ -47,6 +47,8 @@ pub struct Gfx {
     look: Look,
     /// Round caps and joins, for the wavy progress line.
     round: ID2D1StrokeStyle,
+    /// Square-ended lines that join end to end without brighter spots where translucent pieces meet.
+    flat: ID2D1StrokeStyle,
     /// Texts cut to fit (city, track title, artist), each for one string and scale.
     fit_cache: std::cell::RefCell<[Option<Fitted>; 3 + crate::dashboard::CLIP_ROWS]>,
     /// The cover art as a Direct2D bitmap, by picture id.
@@ -113,6 +115,21 @@ impl Gfx {
                     None,
                 )?
                 .cast::<ID2D1StrokeStyle>()?;
+            let flat = factory
+                .CreateStrokeStyle(
+                    &D2D1_STROKE_STYLE_PROPERTIES1 {
+                        startCap: D2D1_CAP_STYLE_FLAT,
+                        endCap: D2D1_CAP_STYLE_FLAT,
+                        dashCap: D2D1_CAP_STYLE_FLAT,
+                        lineJoin: D2D1_LINE_JOIN_ROUND,
+                        miterLimit: 10.0,
+                        dashStyle: D2D1_DASH_STYLE_SOLID,
+                        dashOffset: 0.0,
+                        transformType: D2D1_STROKE_TRANSFORM_TYPE_NORMAL,
+                    },
+                    None,
+                )?
+                .cast::<ID2D1StrokeStyle>()?;
 
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let look = Look::default();
@@ -140,6 +157,7 @@ impl Gfx {
                 fonts,
                 look,
                 round,
+                flat,
                 fit_cache: Default::default(),
                 art: Default::default(),
                 thumbs: Default::default(),
@@ -389,6 +407,10 @@ impl Gfx {
 
     /// A rounded line through `points`, `width` pixels thick.
     fn stroke_path(&self, points: &[(f32, f32)], width: f32, rgb: (f32, f32, f32), alpha: f32) {
+        self.stroke_with(points, width, rgb, alpha, &self.round);
+    }
+
+    fn stroke_with(&self, points: &[(f32, f32)], width: f32, rgb: (f32, f32, f32), alpha: f32, style: &ID2D1StrokeStyle) {
         let Some((first, rest)) = points.split_first() else {
             return;
         };
@@ -407,7 +429,7 @@ impl Gfx {
         };
         if let Ok(geometry) = path() {
             self.color(rgb, alpha);
-            unsafe { self.ctx.DrawGeometry(&geometry, &self.brush, width, Some(&self.round)) };
+            unsafe { self.ctx.DrawGeometry(&geometry, &self.brush, width, Some(style)) };
         }
     }
 
@@ -437,21 +459,38 @@ impl Gfx {
         cache.as_ref().and_then(|(_, c)| *c).unwrap_or(self.look.accent)
     }
 
-    /// A line round the island's edge in the cover's colour, rippling along the bottom, with a brighter stretch that runs along it.
+    /// A glow in the cover's colour just inside the island's edge, bright at the edge and fading into
+    /// the black, strongest along the bottom and gone towards the top. It rides the wave crests.
     fn wave_line(&self, island: &Island, media: &Media, ripple: f32, wave: crate::island::Wave, scale: f32) {
-        let line = island.edge_line_swell(scale, Some(wave));
-        let points: Vec<(f32, f32)> = line.iter().map(|(p, _)| *p).collect();
         let tint = self.cover_accent(media);
-        // The light rides the waves: it is brightest on their crests and so travels with them; a beat lights the whole line.
         let beat = wave.sound.pulse;
-        for (i, pair) in points.windows(2).enumerate() {
-            // The sides carry no wave of their own: they glow a little, and more on a beat.
-            let swell = (line[i].1 + line[i + 1].1) / 2.0;
-            let crest = (swell * 0.5 + 0.5).powi(2);
-            let glow = if line[i].1 == 0.0 && line[i + 1].1 == 0.0 { 0.25 } else { crest };
-            let lit = (tint.0 + (1.0 - tint.0) * glow * 0.45, tint.1 + (1.0 - tint.1) * glow * 0.45, tint.2 + (1.0 - tint.2) * glow * 0.45);
-            let lit = (lit.0 + (1.0 - lit.0) * beat * 0.35, lit.1 + (1.0 - lit.1) * beat * 0.35, lit.2 + (1.0 - lit.2) * beat * 0.35);
-            self.stroke_path(&[pair[0], pair[1]], (1.6 + 1.0 * glow + 0.8 * beat) * scale, lit, ripple * (0.75 + 0.25 * glow.max(beat)));
+        let (_, _, _, bottom) = island.rect();
+        let bottom = bottom * scale;
+        // Layers moving inwards, each fainter, so the line melts into the black.
+        for (depth, strength) in [(0.7, 1.0), (1.7, 0.5), (2.8, 0.25), (4.0, 0.1)] {
+            let line = island.edge_line_swell(scale, Some(wave), -depth * scale);
+            for c in 0..line.len().div_ceil(6) {
+                // A chunk shares its neighbour's last point so the line stays whole.
+                let start = c * 6;
+                let end = (start + 7).min(line.len());
+                let piece = &line[start..end];
+                if piece.len() < 2 {
+                    continue;
+                }
+                let mean_y = piece.iter().map(|p| p.0.1).sum::<f32>() / piece.len() as f32;
+                // Fades out up the sides: lit along the bottom, gone by the upper half.
+                let low = ((mean_y - bottom * 0.3) / (bottom * 0.5)).clamp(0.0, 1.0);
+                if low <= 0.0 {
+                    continue;
+                }
+                let swell = piece.iter().map(|p| p.1).sum::<f32>() / piece.len() as f32;
+                let waving = piece.iter().any(|p| p.1 != 0.0);
+                let glow = if waving { (swell * 0.5 + 0.5).powi(2) } else { 0.25 };
+                let lit = (tint.0 + (1.0 - tint.0) * glow * 0.45, tint.1 + (1.0 - tint.1) * glow * 0.45, tint.2 + (1.0 - tint.2) * glow * 0.45);
+                let lit = (lit.0 + (1.0 - lit.0) * beat * 0.35, lit.1 + (1.0 - lit.1) * beat * 0.35, lit.2 + (1.0 - lit.2) * beat * 0.35);
+                let points: Vec<(f32, f32)> = piece.iter().map(|p| p.0).collect();
+                self.stroke_with(&points, (1.5 + 0.9 * glow + 0.6 * beat) * scale, lit, ripple * strength * low * (0.7 + 0.3 * glow.max(beat)), &self.flat);
+            }
         }
     }
 

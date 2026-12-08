@@ -349,18 +349,19 @@ impl Island {
     /// It is the outline itself (ripples included), without the notch's top edge along the screen.
     #[cfg(test)]
     pub fn edge_line(&self, scale: f32, wave: Option<Wave>) -> Vec<(f32, f32)> {
-        self.edge_line_swell(scale, wave).into_iter().map(|(p, _)| p).collect()
+        self.edge_line_swell(scale, wave, 0.0).into_iter().map(|(p, _)| p).collect()
     }
 
     /// `edge_line` with how far each point is swollen by the ripples, from -1 (a trough) to 1 (a crest);
     /// 0 along the sides, which do not ripple. The light on the line can ride the waves with this.
-    pub fn edge_line_swell(&self, scale: f32, wave: Option<Wave>) -> Vec<((f32, f32), f32)> {
+    /// `grow` pads the line outwards in pixels; negative moves it inside the body.
+    pub fn edge_line_swell(&self, scale: f32, wave: Option<Wave>, grow: f32) -> Vec<((f32, f32), f32)> {
         let (l, _, r, b) = self.rect();
         let (l, r, b) = (l * scale, r * scale, b * scale);
         let radius = (self.corners().0 * scale).min((r - l) / 2.0).min(b / 2.0);
         let (x0, x1) = (l + radius, r - radius);
         let reach = wave.map_or(0.0, |w| w.height * scale).max(0.001);
-        let mut pts = self.outline_waved(scale, 0.0, wave);
+        let mut pts = self.outline_waved(scale, grow, wave);
         match self.style {
             // The outline starts with the two corners of the top edge.
             Style::Notch => {
@@ -755,7 +756,7 @@ mod tests {
         island.h.snap();
         let (_, _, _, bottom) = island.rect();
         let wave = Wave::calm(2.6, 0.9);
-        let line = island.edge_line_swell(1.0, Some(wave));
+        let line = island.edge_line_swell(1.0, Some(wave), 0.0);
         assert_eq!(line.len(), island.edge_line(1.0, Some(wave)).len());
         let mut crests = 0;
         for &((_, y), swell) in &line {
@@ -769,7 +770,7 @@ mod tests {
         // The sides carry none.
         assert!(line.iter().filter(|((_, y), _)| *y < bottom / 2.0).all(|(_, s)| *s == 0.0));
         // And the crests move: a later phase puts them somewhere else.
-        let later = island.edge_line_swell(1.0, Some(Wave::calm(2.6, 2.4)));
+        let later = island.edge_line_swell(1.0, Some(Wave::calm(2.6, 2.4)), 0.0);
         let at = |l: &[((f32, f32), f32)]| l.iter().enumerate().max_by(|a, b| a.1.1.total_cmp(&b.1.1)).map(|(i, _)| i).unwrap();
         assert_ne!(at(&line), at(&later));
     }
