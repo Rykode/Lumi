@@ -20,7 +20,7 @@ ICONS = {
     "caret-down": "CARET_DOWN", "caret-up": "CARET_UP", "music-note": "MUSIC_NOTE", "sun": "SUN",
     "moon": "MOON", "cloud-sun": "CLOUD_SUN", "cloud-moon": "CLOUD_MOON", "cloud": "CLOUD",
     "cloud-fog": "CLOUD_FOG", "cloud-rain": "CLOUD_RAIN", "cloud-snow": "CLOUD_SNOW",
-    "cloud-lightning": "CLOUD_LIGHTNING", "check-circle": "CHECK_CIRCLE", "arrow-fat-line-up": "CAPS", "microphone": "MICROPHONE", "video-camera": "CAMERA", "map-pin": "LOCATION", "cursor-text": "CURSOR_TEXT", "robot": "ROBOT",
+    "cloud-lightning": "CLOUD_LIGHTNING", "check-circle": "CHECK_CIRCLE", "arrow-fat-line-up": "CAPS", "microphone": "MICROPHONE", "video-camera": "CAMERA", "map-pin": "LOCATION", "cursor-text": "CURSOR_TEXT", "robot": "ROBOT", "calendar-blank": "CALENDAR",
 }
 
 

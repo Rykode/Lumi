@@ -261,6 +261,13 @@ fn activate(hwnd: HWND, control: Control) {
         Control::PopCaps => super::update(|s| s.pop_caps = !s.pop_caps),
         Control::PopPrivacy => super::update(|s| s.pop_privacy = !s.pop_privacy),
         Control::PopInsert => super::update(|s| s.pop_insert = !s.pop_insert),
+        Control::CalendarPaste => {
+            // The private address is copied from Google Calendar's settings; it is taken from the clipboard.
+            if let Some(text) = crate::clipboard::text(hwnd).filter(|t| crate::calendar::looks_like_link(t)) {
+                crate::calendar::set_link(&text);
+            }
+        }
+        Control::CalendarClear => crate::calendar::set_link(""),
         Control::ClaudeLimits => super::update(|s| s.claude_limits = !s.claude_limits),
         Control::AgentClaude => super::update(|s| s.agent_claude = !s.agent_claude),
         Control::AgentOpenCode => super::update(|s| s.agent_opencode = !s.agent_opencode),

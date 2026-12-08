@@ -223,6 +223,17 @@ impl Gfx {
                             let fitted = self.fit_text(value, &fonts.label, 118.0, scale);
                             self.text_at(&fitted, &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
                         }
+                        if control == Control::CalendarPaste {
+                            use crate::calendar::Status;
+                            let snap = crate::calendar::snapshot();
+                            let (text, rgb) = match &snap.status {
+                                Status::NoLink => ("Not connected".to_string(), muted),
+                                Status::Loading => ("Reading\u{2026}".to_string(), muted),
+                                Status::Ready => (format!("{} events soon", snap.events.len()), accent),
+                                Status::Failed(_) => ("Could not read it".to_string(), (1.0, 0.5, 0.55)),
+                            };
+                            self.text_at(&utf16(&text), &fonts.label, rgb, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
+                        }
                         pose(&wr, control);
                         self.fill_round(at(wr.x, wr.y), size(&wr), p(wr.h / 2.0), CHIP, 1.0);
                         self.text_at(&utf16(text), &fonts.side_text, white, 1.0, at(wr.x + wr.w / 2.0, wr.y + wr.h / 2.0 + 4.0), Align::Center);

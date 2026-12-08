@@ -162,7 +162,7 @@ pub enum Target {
 }
 
 impl Target {
-    pub const COUNT: usize = 22 + CLIP_ROWS;
+    pub const COUNT: usize = 23 + CLIP_ROWS;
 
     pub fn index(self) -> usize {
         match self {
@@ -182,6 +182,7 @@ impl Target {
             Target::Floating(Floating::Settings) => 18,
             Target::ClipClear => 19,
             Target::AgentCard => 21 + CLIP_ROWS,
+            Target::Floating(Floating::Page(Page::Calendar)) => 22 + CLIP_ROWS,
             Target::ClipRow(i) => 20 + i.min(CLIP_ROWS - 1),
             Target::Floating(Floating::Page(Page::Agents)) => 20 + CLIP_ROWS,
         }
@@ -250,10 +251,11 @@ pub enum Page {
     Dashboard,
     Clipboard,
     Agents,
+    Calendar,
 }
 
 impl Page {
-    pub const ALL: [Page; 3] = [Page::Dashboard, Page::Clipboard, Page::Agents];
+    pub const ALL: [Page; 4] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar];
 
     /// The position of the page in the row of tabs, which is also where it sits while sliding.
     pub fn index(self) -> usize {
@@ -265,6 +267,7 @@ impl Page {
             Page::Dashboard => "Home",
             Page::Clipboard => "Clipboard",
             Page::Agents => "Agents",
+            Page::Calendar => "Calendar",
         }
     }
 }
@@ -287,7 +290,7 @@ pub fn tab(page: Page) -> Card {
 pub const SLIDE: f32 = 520.0;
 
 impl Floating {
-    pub const ALL: [Floating; 4] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Settings];
+    pub const ALL: [Floating; 5] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Settings];
 
     /// Centre and radius, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
@@ -366,6 +369,9 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
                 return Some(Hit::Floating(f));
             }
         }
+    }
+    if shown.page == Page::Calendar {
+        return None;
     }
     if shown.page == Page::Agents {
         return CLIP_CARD.contains(dx, dy).then_some(Hit::AgentNext);
@@ -632,7 +638,7 @@ mod tests {
                 }
             }
         }
-        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Agents));
+        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Calendar));
         assert!(a.x + a.w < b.x && b.x + b.w < c.x, "the tabs do not overlap");
         assert!((c.x + c.w) - a.x >= 480.0, "and together they span the width");
         // A click anywhere along a tab, not only its middle, switches page.

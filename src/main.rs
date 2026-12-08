@@ -5,6 +5,7 @@
 mod notification_spike;
 mod agents;
 mod audio;
+mod calendar;
 mod calendar_feed;
 mod claude_usage;
 mod clipboard;
@@ -50,7 +51,7 @@ use clock::Clock;
 use island::Style;
 use motion::Motion;
 use window::{
-    AGENTS_TICK, CLIP_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
+    AGENTS_TICK, CALENDAR_TICK, CLIP_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
     with_island,
 };
 
@@ -88,6 +89,8 @@ fn main() -> Result<()> {
     agents::set_enabled(&settings::get().agents());
     agents::set_limits(settings::get().claude_limits);
     agents::start(hwnd);
+    calendar::start(hwnd);
+    let mut calendar = calendar::snapshot();
     let mut agents: Option<agents::Snapshot> = None;
     window::watch_keyboard(hwnd);
     tray::add(hwnd);
@@ -109,7 +112,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &[], agents: None, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &[], agents: None, calendar: None, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -188,6 +191,11 @@ fn main() -> Result<()> {
                 shown_now = want;
                 window::set_visible(hwnd, want);
                 redraw |= want;
+            }
+
+            if CALENDAR_TICK.replace(false) {
+                calendar = calendar::snapshot();
+                redraw |= stats_on;
             }
 
             if AGENTS_TICK.replace(false) {
@@ -356,7 +364,7 @@ fn main() -> Result<()> {
                 if animating || reshape {
                     update_region(hwnd, scale);
                 }
-                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
             }
         }
     }

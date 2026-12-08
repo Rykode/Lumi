@@ -69,6 +69,8 @@ pub enum Control {
     AgentCodex,
     AgentAntigravity,
     ClaudeLimits,
+    CalendarPaste,
+    CalendarClear,
     NotchW,
     NotchH,
     PillW,
@@ -118,7 +120,7 @@ impl Tab {
         match self {
             Tab::General => "General",
             Tab::Look => "Look",
-            Tab::Popups => "Pop-ups",
+            Tab::Popups => "More",
             Tab::Agents => "Agents",
         }
     }
@@ -164,7 +166,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 45] = [
+    pub const ALL: [Control; 47] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -174,6 +176,8 @@ impl Control {
         Control::AgentCodex,
         Control::AgentAntigravity,
         Control::ClaudeLimits,
+        Control::CalendarPaste,
+        Control::CalendarClear,
         Control::NotchW,
         Control::NotchH,
         Control::PillW,
@@ -319,6 +323,10 @@ const LOOK: &[(&str, &[RowSpec])] = &[
 ];
 
 const POPUPS: &[(&str, &[RowSpec])] = &[
+    (
+        "Google Calendar",
+        &[("Calendar link", Widget::Button(Control::CalendarPaste, "Paste link")), ("Forget the link", Widget::Button(Control::CalendarClear, "Remove"))],
+    ),
     (
         "Clipboard",
         &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear"))],

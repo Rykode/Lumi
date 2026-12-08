@@ -33,6 +33,7 @@ thread_local! {
     pub static SETTINGS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static LIVE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static AGENTS_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static CALENDAR_TICK: Cell<bool> = const { Cell::new(false) };
     pub static FULLSCREEN_TICK: Cell<bool> = const { Cell::new(false) };
     pub static PEEK_TICK: Cell<bool> = const { Cell::new(false) };
     pub static VIS_TICK: Cell<bool> = const { Cell::new(false) };
@@ -548,6 +549,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_INPUT => {
                 raw_key(lparam);
                 DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            crate::calendar::WM_CALENDAR => {
+                CALENDAR_TICK.set(true);
+                LRESULT(0)
             }
             crate::agents::WM_AGENTS => {
                 AGENTS_TICK.set(true);
