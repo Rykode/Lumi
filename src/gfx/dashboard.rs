@@ -27,6 +27,17 @@ impl Origin {
 }
 
 impl Gfx {
+    /// The corner of a card, one step inside the open body's own (26 x roundness) by the edge gap, so the
+    /// two curves run parallel at any roundness.
+    pub(super) fn r_card(&self) -> f32 {
+        (26.0 * self.look.corner - layout::EDGE).max(0.0)
+    }
+
+    /// The corner of a row or chip inside a card.
+    pub(super) fn r_row(&self) -> f32 {
+        (self.r_card() - 8.0).max(0.0)
+    }
+
     pub(super) fn floating(&self, scene: &Scene, (mid, top): (f32, f32), scale: f32) {
         self.floating_buttons(scene, Origin { mid, top, scale });
     }
@@ -96,7 +107,7 @@ impl Gfx {
         let size = (c.w * o.scale, c.h * o.scale);
         let m = pose_matrix((x + size.0 / 2.0, y + size.1 / 2.0), pose);
         self.set_matrix(m);
-        self.fill_round((x, y), size, 14.0 * o.scale * self.look.corner, fill, alpha);
+        self.fill_round((x, y), size, self.r_card() * o.scale, fill, alpha);
         m
     }
 
@@ -170,7 +181,7 @@ impl Gfx {
         let left = c.x + 72.0;
 
         // Cover art, or a placeholder when nothing is playing or the app sends none.
-        self.draw_art(media.art.as_deref(), o.at(c.x + 10.0, c.y + 8.0), 50.0 * s, 8.0 * s * self.look.corner, a);
+        self.draw_art(media.art.as_deref(), o.at(c.x + 10.0, c.y + 8.0), 50.0 * s, self.r_row().max(4.0 * self.look.corner) * s, a);
 
         let (title, artist) = match (media.active, media.title.as_str(), media.artist.as_str()) {
             (false, _, _) => ("Nothing playing", "Start music in any app"),

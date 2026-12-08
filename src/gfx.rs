@@ -1272,6 +1272,8 @@ mod preview {
         shots.push(("settings_agents", render_settings_tab(2.0, None, crate::settings::ui::Tab::Agents, 0)));
         {
             let look = crate::island::Appearance { notch: (250.0, 34.0), corner: 0.3, ..Default::default() };
+            let round = crate::island::Appearance { corner: 1.5, ..Default::default() };
+            shots.push(("look_round", render_look(true, 2.0, round)));
             shots.push(("look_closed", render_look(false, 3.0, look)));
             shots.push(("look_open", render_look(true, 2.0, look)));
         }
