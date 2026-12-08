@@ -48,7 +48,9 @@ impl Gfx {
         self.system_card(scene, o, visible(&layout::SYSTEM), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::System))));
         self.media_panel(scene, o, visible(&layout::MEDIA), pop(motion.open_date.value, bubble(layout::Target::Player)));
         let dock = scene.island.dock.unwrap_or(scene.island.last_dock);
-        self.dock_panel(scene, o, visible(&scene.island.dock_card(dock)), pop(motion.open_date.value, 1.0));
+        // The first row shows as soon as it is inside the body; the list under it as the body grows.
+        let (first, full) = (visible(&dock.card()), visible(&scene.island.dock_card(dock)));
+        self.dock_panel(scene, o, first, full, pop(motion.open_date.value, 1.0));
     }
 
     pub(super) fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {

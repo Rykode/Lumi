@@ -3,9 +3,11 @@ use crate::dashboard::Dock;
 
 impl Gfx {
     /// The dock under the player: what is open, or what was open while it fades out.
-    pub(super) fn dock_panel(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
+    /// `a` is how visible the dock's first row is; `full` is the same for the whole card, which
+    /// differs only when the volume dock's list is opening or closing.
+    pub(super) fn dock_panel(&self, scene: &Scene, o: Origin, a: f32, full: f32, pose: Pose) {
         match scene.island.dock.unwrap_or(scene.island.last_dock) {
-            Dock::Music => self.volume_dock(scene, o, a, pose),
+            Dock::Music => self.volume_dock(scene, o, a, full, pose),
             Dock::Clock => self.clock_dock(scene, o, a, pose),
             Dock::Weather => self.weather_dock(scene, o, a, pose),
             Dock::System => self.system_dock(scene, o, a, pose),
@@ -13,13 +15,15 @@ impl Gfx {
     }
 
     /// The music app's volume with an arrow that opens every audio source's volume under it.
-    fn volume_dock(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
+    fn volume_dock(&self, scene: &Scene, o: Origin, a: f32, full: f32, pose: Pose) {
         if a <= 0.0 {
             return;
         }
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
         let c = scene.island.dock_card(Dock::Music);
-        let m = self.begin_card(&c, o, a, pose);
+        // The first row's own background, then the taller one (which fades in as the body grows).
+        self.begin_card(&Dock::Music.card(), o, a, pose);
+        let m = self.begin_card(&c, o, full.min(a), pose);
         let (white, accent) = (look.hour, look.accent);
         let s = o.scale;
         let app = media.app_source.and_then(|i| media.sources.get(i));
@@ -31,11 +35,12 @@ impl Gfx {
         self.speaker(o, (c.x + 30.0, v.y), level, silent, a * usable);
         self.volume_line(o, v, level, silent, a * usable, scene.motion.bubbles.scale(layout::Target::Volume));
         let percent = match app {
-            None => "No app audio".to_string(),
+            None => "No audio".to_string(),
             Some(_) if silent => "Muted".to_string(),
             Some(_) => format!("{}%", (level * 100.0).round() as u32),
         };
-        self.text_at(&utf16(&percent), &fonts.side_num, white, a * usable.max(0.6), o.at(c.x + 400.0, v.y + 4.4), Align::Right);
+        let font = if app.is_some() { &fonts.side_num } else { &fonts.label };
+        self.text_at(&utf16(&percent), font, white, a * usable.max(0.6), o.at(c.x + 400.0, v.y + 4.4), Align::Right);
 
         // The arrow points down while the list is closed and up while it is open.
         let (ax, ay, r) = layout::ARROW;
@@ -52,6 +57,7 @@ impl Gfx {
             self.clear_pose();
             return;
         }
+        let a = full;
         for (i, source) in media.sources.iter().take(layout::MAX_SOURCES).enumerate() {
             let slider = layout::source_slider(i);
             let name = self.fit_text(&source.name, &fonts.label, 100.0, s);

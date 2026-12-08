@@ -29,6 +29,7 @@ pub struct Source {
 }
 
 pub const SYSTEM_NAME: &str = "System";
+pub const SYSTEM_SOUNDS: &str = "System sounds";
 
 fn device() -> Option<windows::Win32::Media::Audio::IMMDevice> {
     unsafe {
@@ -79,7 +80,7 @@ fn each_session(mut f: impl FnMut(String, &ISimpleAudioVolume, bool)) {
             }
             // S_OK means yes; S_FALSE (1) means no, and `is_ok` would count that as success too.
             let name = if details.IsSystemSoundsSession().0 == 0 {
-                "System sounds".to_string()
+                SYSTEM_SOUNDS.to_string()
             } else {
                 match details.GetProcessId().ok().and_then(exe_name) {
                     Some(name) => name,
@@ -139,9 +140,26 @@ pub fn set_volume(name: &str, master_volume: bool, level: f32) {
     });
 }
 
+/// A stable id for a source, so a drag keeps its app even if the list changes order.
+pub fn key(source: &Source) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in source.name.to_ascii_lowercase().bytes().chain([u8::from(source.master)]) {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Puts the system first, then the music app, then the other apps by name with the system
+/// sounds last, so the rows that matter survive the cap. `app` follows its source.
+pub fn arrange(sources: &mut [Source], app: &mut Option<usize>) {
+    let music = app.and_then(|i| sources.get(i)).map(key);
+    sources.sort_by_key(|s| (!s.master, music != Some(key(s)), s.name == SYSTEM_SOUNDS, s.name.to_ascii_lowercase()));
+    *app = music.and_then(|k| sources.iter().position(|s| key(s) == k));
+}
+
 /// Which source is the music app, given the media session's app id ("BitChord.exe",
 /// "Chrome", "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"). Falls back to the only app making sound.
-pub fn app_index(sources: &[Source], app_id: &str) -> Option<usize> {
+pub fn app_index(sources: &[Source], app_id: &str, playing: bool) -> Option<usize> {
     let id = app_id.to_ascii_lowercase();
     let id = id.split('!').next().unwrap_or("");
     let id = id.strip_suffix(".exe").unwrap_or(id);
@@ -152,8 +170,13 @@ pub fn app_index(sources: &[Source], app_id: &str) -> Option<usize> {
             && exe.len() >= 3
             && (id == exe || pieces.iter().any(|p| *p == exe || (exe.len() >= 4 && (p.contains(&exe) || exe.contains(p)))))
     });
+    // The fallback only makes sense while the media session itself is playing, and never picks
+    // the system sounds.
     by_name.or_else(|| {
-        let mut loud = sources.iter().enumerate().filter(|(_, s)| !s.master && s.active);
+        if !playing {
+            return None;
+        }
+        let mut loud = sources.iter().enumerate().filter(|(_, s)| !s.master && s.active && s.name != SYSTEM_SOUNDS);
         match (loud.next(), loud.next()) {
             (Some((i, _)), None) => Some(i),
             _ => None,
@@ -172,27 +195,52 @@ mod tests {
     #[test]
     fn the_music_app_is_found_by_its_app_id() {
         let list = [source(SYSTEM_NAME, true), source("chrome", true), source("BitChord", true), source("Discord", false)];
-        assert_eq!(app_index(&list, "BitChord.exe"), Some(2));
-        assert_eq!(app_index(&list, "Chrome"), Some(1));
-        assert_eq!(app_index(&list, "bitchord"), Some(2));
+        assert_eq!(app_index(&list, "BitChord.exe", true), Some(2));
+        assert_eq!(app_index(&list, "Chrome", false), Some(1));
+        assert_eq!(app_index(&list, "bitchord", true), Some(2));
         let apple = [source(SYSTEM_NAME, true), source("AppleMusic", true), source("chrome", false)];
-        assert_eq!(app_index(&apple, "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"), Some(1));
+        assert_eq!(app_index(&apple, "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", true), Some(1));
     }
 
     #[test]
     fn an_unknown_app_falls_back_to_the_only_one_making_sound() {
         let list = [source(SYSTEM_NAME, true), source("quiet", false), source("loud", true)];
-        assert_eq!(app_index(&list, "Something.Else_abc!App"), Some(2));
+        assert_eq!(app_index(&list, "Something.Else_abc!App", true), Some(2));
+        // A paused media session must not be given to whatever else is making sound.
+        assert_eq!(app_index(&list, "Something.Else_abc!App", false), None);
         let two = [source(SYSTEM_NAME, true), source("a", true), source("b", true)];
-        assert_eq!(app_index(&two, "Something.Else_abc!App"), None);
-        assert_eq!(app_index(&[source(SYSTEM_NAME, true)], ""), None);
+        assert_eq!(app_index(&two, "Something.Else_abc!App", true), None);
+        assert_eq!(app_index(&[source(SYSTEM_NAME, true)], "", true), None);
+        // The system sounds are never the music app.
+        assert_eq!(app_index(&[source(SYSTEM_NAME, true), source(SYSTEM_SOUNDS, true)], "X.Y_abc", true), None);
     }
 
     #[test]
     fn short_names_do_not_match_by_accident() {
         // "io" must not match an app id just because the letters appear in it.
         let list = [source(SYSTEM_NAME, true), source("io", false)];
-        assert_eq!(app_index(&list, "Audio.Studio_1234!App"), None);
+        assert_eq!(app_index(&list, "Audio.Studio_1234!App", false), None);
+    }
+
+    #[test]
+    fn arranging_puts_the_music_app_second_and_keeps_track_of_it() {
+        let mut list = vec![source("zeta", true), source(SYSTEM_SOUNDS, true), source("BitChord", true), source(SYSTEM_NAME, true), source("alpha", true)];
+        let mut app = Some(2);
+        arrange(&mut list, &mut app);
+        let names: Vec<&str> = list.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, [SYSTEM_NAME, "BitChord", "alpha", "zeta", SYSTEM_SOUNDS]);
+        assert_eq!(app, Some(1));
+        let mut none = None;
+        arrange(&mut list, &mut none);
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn keys_follow_the_source_not_its_position() {
+        let (a, b) = (source("Chrome", true), source("chrome", false));
+        assert_eq!(key(&a), key(&b));
+        assert_ne!(key(&a), key(&source("firefox", true)));
+        assert_ne!(key(&source(SYSTEM_NAME, true)), key(&source("system", true)));
     }
 
     /// Lists the audio sources on this PC (read only): `cargo test list_sources -- --ignored --nocapture`.

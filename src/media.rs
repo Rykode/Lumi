@@ -1,5 +1,5 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -84,8 +84,8 @@ pub enum Command {
     SeekMs(u64),
     /// The music app's volume, 0.0 to 1.0.
     Volume(f32),
-    /// The volume of the audio source at this index of `Media::sources`.
-    SourceVolume(usize, f32),
+    /// The volume of the audio source with this key (`audio::key`).
+    SourceVolume(u64, f32),
 }
 
 /// "3:07", or "1:02:03" for long tracks.
@@ -100,6 +100,18 @@ static TX: OnceLock<Sender<Msg>> = OnceLock::new();
 
 pub fn current() -> Media {
     LATEST.lock().ok().and_then(|m| m.clone()).unwrap_or_default()
+}
+
+/// How many audio sources were read last, so a click cannot hit a row that is not there.
+static SOURCE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn source_count() -> usize {
+    SOURCE_COUNT.load(Ordering::Relaxed)
+}
+
+/// The key of the audio source at `index` of the last reading.
+pub fn source_key(index: usize) -> Option<u64> {
+    current().sources.get(index).map(audio::key)
 }
 
 /// Which controls the playing app accepts: previous, play/pause, next, seek.
@@ -230,11 +242,13 @@ pub fn start(hwnd: HWND) {
             };
             if WATCH_AUDIO.load(Ordering::Relaxed) {
                 media.sources = audio::read_sources();
-                media.app_source = audio::app_index(&media.sources, &media.app);
+                media.app_source = audio::app_index(&media.sources, &media.app, media.playing);
+                audio::arrange(&mut media.sources, &mut media.app_source);
             }
             // A cover that has not arrived yet is looked for again for a few seconds.
             misses = if media.active && media.art.is_none() { misses + 1 } else { 0 };
             publish_controls(&media);
+            SOURCE_COUNT.store(media.sources.len(), Ordering::Relaxed);
             if let Ok(mut latest) = LATEST.lock() {
                 *latest = Some(media);
             }
@@ -300,8 +314,8 @@ fn perform(attached: Option<&Attached>, command: Command) {
                 audio::set_volume(&source.name, source.master, level);
             }
         }
-        Command::SourceVolume(index, level) => {
-            if let Some(source) = current().sources.get(index) {
+        Command::SourceVolume(key, level) => {
+            if let Some(source) = current().sources.iter().find(|s| audio::key(s) == key) {
                 audio::set_volume(&source.name, source.master, level);
             }
         }

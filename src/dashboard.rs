@@ -91,7 +91,6 @@ impl Slider {
 
 /// The music progress line in the player.
 pub const SEEK: Slider = Slider { x0: MEDIA.x + 72.0, x1: MEDIA.x + 292.0, y: MEDIA.y + 52.0 };
-/// The system volume line in the dock.
 /// Height of the volume dock's first row; the audio sources open below it.
 pub const DOCK_HEADER: f32 = 44.0;
 pub const SOURCE_ROW: f32 = 26.0;

@@ -33,6 +33,8 @@ thread_local! {
     /// The slider being dragged (seek or volume), with the mouse captured.
     static DRAG: Cell<Option<Hit>> = const { Cell::new(None) };
     static LAST_VOLUME: Cell<f32> = const { Cell::new(-1.0) };
+    /// The audio source being dragged, by key, so a change in the list cannot move the drag to another app.
+    static DRAG_SOURCE: Cell<Option<u64>> = const { Cell::new(None) };
     /// Where the pointer is in the window, while it is over it.
     static POINTER: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
     /// The part being pressed.
@@ -77,8 +79,10 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
     let shown = with_island(|i| {
         let height = i.rect().3 - i.rect().1;
         let past = |c: &dashboard::Card| height >= c.y + c.h + 8.0;
-        let dock = i.dock.filter(|d| past(&i.dock_card(*d)));
-        let rows = if dock == Some(Dock::Music) && i.sources_open { i.source_rows.min(dashboard::MAX_SOURCES) } else { 0 };
+        // The dock itself counts as soon as its first row is inside the body; its list only once it has grown.
+        let dock = i.dock.filter(|d| past(&d.card()));
+        let list = dock == Some(Dock::Music) && i.sources_open && past(&i.dock_card(Dock::Music));
+        let rows = if list { i.source_rows.min(dashboard::MAX_SOURCES).min(media::source_count()) } else { 0 };
         Shown { player: past(&dashboard::MEDIA), cards: past(&dashboard::CLOCK), dock, sources: rows }
     });
     let hit = dashboard::hit(dx, dy, shown)?;
@@ -120,10 +124,11 @@ fn set_volume_from(hit: Hit, x: i32) {
     // The ends always count, but only once, so dragging past one does not flood the worker.
     if (level - last).abs() >= 0.01 || ((level == 0.0 || level == 1.0) && level != last) {
         LAST_VOLUME.set(level);
-        media::send(match hit {
-            Hit::Source(i) => Command::SourceVolume(i, level),
-            _ => Command::Volume(level),
-        });
+        match (hit, DRAG_SOURCE.get()) {
+            (Hit::Source(_), Some(key)) => media::send(Command::SourceVolume(key, level)),
+            (Hit::Source(_), None) => {}
+            _ => media::send(Command::Volume(level)),
+        }
     }
 }
 
@@ -263,6 +268,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if let Some(hit @ (Hit::Seek | Hit::Volume | Hit::Source(_))) = live_hit(x, y) {
                     DRAG.set(Some(hit));
                     SetCapture(hwnd);
+                    DRAG_SOURCE.set(if let Hit::Source(i) = hit { media::source_key(i) } else { None });
                     if hit != Hit::Seek {
                         // Forget the last level, so a click at the same spot still counts.
                         LAST_VOLUME.set(-1.0);
