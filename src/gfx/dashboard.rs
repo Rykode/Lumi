@@ -6,10 +6,6 @@ pub mod settings_ui;
 use crate::dashboard::{self as layout, Card};
 use crate::media::Art;
 
-const CARD: (f32, f32, f32) = (0.075, 0.085, 0.105);
-const TRACK: (f32, f32, f32) = (0.16, 0.18, 0.23);
-/// The card whose dock is open.
-const CARD_ACTIVE: (f32, f32, f32) = (0.105, 0.13, 0.18);
 
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
@@ -84,7 +80,7 @@ impl Gfx {
 
     /// Sets the card's pop transform, draws its background and returns the transform.
     fn begin_card(&self, c: &Card, o: Origin, alpha: f32, pose: Pose) -> Matrix3x2 {
-        self.begin_card_with(c, o, alpha, pose, CARD)
+        self.begin_card_with(c, o, alpha, pose, self.look.card)
     }
 
     fn begin_card_with(&self, c: &Card, o: Origin, alpha: f32, pose: Pose, fill: (f32, f32, f32)) -> Matrix3x2 {
@@ -115,7 +111,7 @@ impl Gfx {
             } else {
                 vec![(x0, cy), (x1, cy)]
             };
-            let (rgb, alpha) = if media.active { (accent, a) } else { (TRACK, a) };
+            let (rgb, alpha) = if media.active { (accent, a) } else { (self.look.track, a) };
             self.stroke_path(&to_px(points), width, rgb, alpha);
             return;
         };
@@ -126,7 +122,7 @@ impl Gfx {
             self.stroke_path(&to_px(layout::wave(x0, at - gap, cy, amplitude, 40.0, phase, 1.0)), width, accent, a);
         }
         if at + gap < x1 {
-            self.stroke_path(&to_px(vec![(at + gap, cy), (x1, cy)]), width, TRACK, a);
+            self.stroke_path(&to_px(vec![(at + gap, cy), (x1, cy)]), width, self.look.track, a);
         }
         // The thumb swells when the pointer is on the line and more while it is dragged.
         let g = scene.motion.bubbles.scale(layout::Target::Seek);
@@ -148,7 +144,7 @@ impl Gfx {
         match brush {
             Some(brush) => unsafe { self.ctx.FillRoundedRectangle(&corners, &brush) },
             None => {
-                self.fill_round((x, y), (size, size), radius, TRACK, alpha);
+                self.fill_round((x, y), (size, size), radius, self.look.track, alpha);
                 self.glyph(icons_data::MUSIC_NOTE, (x + size / 2.0, y + size / 2.0), size * 0.5, Ink::new(self.look.suffix, alpha));
             }
         }
@@ -221,7 +217,7 @@ impl Gfx {
         }
         let c = layout::CLOCK;
         let lit = scene.island.dock == Some(layout::Dock::Clock);
-        let m = self.begin_card_with(&c, o, a, pose, if lit { CARD_ACTIVE } else { CARD });
+        let m = self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
         let (clock, look, fonts) = (scene.clock, &self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let left = c.x + 14.0;
@@ -262,7 +258,7 @@ impl Gfx {
         }
         let c = layout::WEATHER;
         let lit = scene.island.dock == Some(layout::Dock::Weather);
-        self.begin_card_with(&c, o, a, pose, if lit { CARD_ACTIVE } else { CARD });
+        self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let left = c.x + 14.0;
@@ -299,7 +295,7 @@ impl Gfx {
         }
         let c = layout::SYSTEM;
         let lit = scene.island.dock == Some(layout::Dock::System);
-        self.begin_card_with(&c, o, a, pose, if lit { CARD_ACTIVE } else { CARD });
+        self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
         let (look, fonts, stats) = (&self.look, &self.fonts, scene.stats);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let (left, right, inner) = (c.x + 14.0, c.x + c.w - 14.0, c.w - 28.0);
@@ -314,7 +310,7 @@ impl Gfx {
 
             let height = 6.0 * o.scale;
             let track = o.at(left, base + 8.0);
-            self.fill_round(track, (inner * o.scale, height), height / 2.0, TRACK, a);
+            self.fill_round(track, (inner * o.scale, height), height / 2.0, self.look.track, a);
             if value > 0.0 {
                 let filled = (inner * value * o.scale).max(height);
                 self.fill_round(track, (filled, height), height / 2.0, accent, a);

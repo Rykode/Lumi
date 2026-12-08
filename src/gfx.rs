@@ -458,6 +458,11 @@ impl Gfx {
         }
     }
 
+    /// Changes the colours (a theme). Sizes of text stay as they are.
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+    }
+
     pub fn resize(&mut self, width: u32, height: u32, scale: f32) -> Result<()> {
         unsafe {
             self.ctx.SetTarget(None::<&ID2D1Image>); // the old back buffer must be released first
@@ -508,7 +513,7 @@ impl Gfx {
             let fade_side = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
             let music = motion.music.value.clamp(0.0, 1.0);
             if music > 0.01 {
-                self.now_playing(media, island.style, time, music * idle_alpha, (mid, top + island.collapsed_height() / 2.0), half - island.wing(), scale, idle_pose);
+                self.now_playing(media, island.style, time, music * idle_alpha, (mid, top + island.collapsed_height() / 2.0), (half - island.wing()).max(half.min(island.collapsed_size().0 / 2.0)), scale, idle_pose);
             }
             // Only the notch is wide enough; the pill keeps just the time.
             if let (true, true, Style::Notch, Report::Ready(w)) = (self.look.flanks && crate::settings::get().flanks, music < 0.99, island.style, report) {
@@ -532,7 +537,7 @@ impl Gfx {
 
             if !scene.sensors.is_empty() {
                 let wing = island.wing();
-                let base = island.style.collapsed_size().0;
+                let base = island.collapsed_size().0;
                 // The icons appear as the wings grow out.
                 let grown = ((2.0 * half - base) / (2.0 * wing.max(1.0))).clamp(0.0, 1.0);
                 self.sensor_icons(scene.sensors, idle_alpha * grown * grown, (mid + half - wing, top + island.collapsed_height() / 2.0), scale);
@@ -541,10 +546,10 @@ impl Gfx {
             if let Some(kind) = scene.live
                 && live_a > 0.01
             {
-                let size = kind.size(island.style);
+                let size = kind.size(island.closed_size());
                 // The content waits until the body is nearly as wide as it needs.
                 let room = ((2.0 * half - size.0 + 30.0) / 30.0).clamp(0.0, 1.0);
-                self.live_activity(kind, live_a * room * (1.0 - p * 3.0).clamp(0.0, 1.0), (mid, top), size, scale);
+                self.live_activity(kind, live_a * room * (1.0 - (p - 0.05).max(0.0) * 3.0).clamp(0.0, 1.0), (mid, top), size, scale);
             }
 
             if height > 40.0 {
@@ -634,6 +639,10 @@ pub struct Look {
     pub swell: f32,
     /// Short date and temperature either side of the time when collapsed.
     pub flanks: bool,
+    /// The fill of the cards, of a lit card, and of empty tracks and chips.
+    pub card: (f32, f32, f32),
+    pub card_active: (f32, f32, f32),
+    pub track: (f32, f32, f32),
 }
 
 impl Default for Look {
@@ -649,6 +658,9 @@ impl Default for Look {
             big: (600.0, 300.0, 300.0),
             swell: 180.0,
             flanks: true,
+            card: (0.075, 0.085, 0.105),
+            card_active: (0.105, 0.13, 0.18),
+            track: (0.16, 0.18, 0.23),
         }
     }
 }
@@ -984,10 +996,15 @@ mod preview {
 
     /// The settings window with `hover` under the pointer, as BGRA at `scale`.
     pub fn render_settings(scale: f32, hover: Option<crate::settings::ui::Control>) -> (u32, u32, Vec<u8>) {
+        render_settings_tab(scale, hover, crate::settings::ui::Tab::General, 0)
+    }
+
+    /// A tab of the settings window, in colour theme `theme`.
+    pub fn render_settings_tab(scale: f32, hover: Option<crate::settings::ui::Control>, tab: crate::settings::ui::Tab, theme: u16) -> (u32, u32, Vec<u8>) {
         use crate::settings::ui::{Layout, Motion, View};
-        let layout = Layout::new();
-        let settings = crate::settings::Settings { music: false, fahrenheit: true, ..Default::default() };
-        let mut view = View { settings, startup: true, city: Some("Paris".into()), hover, pressed: None, edit: None, caret_on: true };
+        let layout = Layout::for_tab(tab);
+        let settings = crate::settings::Settings { music: false, fahrenheit: true, theme, ..Default::default() };
+        let mut view = View { tab, settings, startup: true, city: Some("Paris".into()), hover, pressed: None, edit: None, caret_on: true };
         let mut motion = Motion::new(&view);
         motion.aim(&view);
         for _ in 0..240 {
@@ -995,7 +1012,8 @@ mod preview {
         }
         view.hover = hover;
         let (w, h) = ((crate::settings::ui::W * scale) as u32, (layout.height * scale) as u32);
-        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        let mut gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.set_look(crate::theme::look(theme));
         gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion }, scale).expect("render");
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
@@ -1007,7 +1025,7 @@ mod preview {
         let mut edit = crate::settings::TextEdit::new("Islamabad");
         edit.insert('L');
         edit.insert('i');
-        let view = View { settings: crate::settings::Settings::default(), startup: false, city: Some("Paris".into()), hover: Some(crate::settings::ui::Control::CitySave), pressed: None, edit: Some(edit), caret_on: true };
+        let view = View { tab: crate::settings::ui::Tab::General, settings: crate::settings::Settings::default(), startup: false, city: Some("Paris".into()), hover: Some(crate::settings::ui::Control::CitySave), pressed: None, edit: Some(edit), caret_on: true };
         let mut motion = Motion::new(&view);
         motion.aim(&view);
         for _ in 0..240 {
@@ -1038,7 +1056,7 @@ mod preview {
     /// The closed notch showing a live activity.
     pub fn render_live(style: Style, scale: f32, kind: &crate::live::Kind) -> (u32, u32, Vec<u8>) {
         let mut island = island(style, false);
-        island.live = Some(kind.size(style));
+        island.live = Some(kind.size(island.closed_size()));
         island.retarget();
         island.w.snap();
         island.h.snap();
@@ -1167,6 +1185,9 @@ mod preview {
             shots.push(("press_player", render_pointer(2.0, Some(Target::Player), Some(Target::Player), 240)));
         }
         shots.push(("settings", render_settings(2.0, None)));
+        for (name, tab, theme) in [("settings_look", crate::settings::ui::Tab::Look, 0), ("settings_look_sunset", crate::settings::ui::Tab::Look, 3), ("settings_popups", crate::settings::ui::Tab::Popups, 5)] {
+            shots.push((name, render_settings_tab(2.0, None, tab, theme)));
+        }
         shots.push(("settings_city", render_settings_city(2.0)));
         shots.push(("settings_hover", render_settings(2.0, Some(crate::settings::ui::Control::Quit))));
         {

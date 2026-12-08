@@ -14,7 +14,6 @@ use windows::{
 };
 
 use crate::audio;
-use crate::island::Style;
 use crate::privacy::{self, Sensor, Usage};
 
 pub const WM_LIVE: u32 = WM_APP + 3;
@@ -41,15 +40,16 @@ impl Kind {
         }
     }
 
-    /// The size of the notch while it is shown, in DIPs.
-    pub fn size(&self, style: Style) -> (f32, f32) {
-        let height = style.collapsed_size().1 + 4.0;
-        match self {
-            Kind::Volume { .. } => (250.0, height),
-            Kind::Copied { .. } => (300.0, height),
-            Kind::Caps(_) => (230.0, height),
-            Kind::Sensor { .. } => (330.0, height),
-        }
+    /// The size of the notch while it is shown, in DIPs, given the size of the closed notch.
+    pub fn size(&self, closed: (f32, f32)) -> (f32, f32) {
+        let width: f32 = match self {
+            Kind::Volume { .. } => 250.0,
+            Kind::Copied { .. } => 300.0,
+            Kind::Caps(_) => 230.0,
+            Kind::Sensor { .. } => 330.0,
+        };
+        // Always clearly wider than the closed notch, whatever size the user chose.
+        (width.max(closed.0 + 60.0), closed.1 + 4.0)
     }
 }
 
@@ -145,16 +145,20 @@ pub fn start(hwnd: HWND) {
         };
         let mut last: Option<(f32, bool)> = None;
         let mut last_usage = Usage::default();
+        let mut first_usage = true;
         let mut master = None;
         let mut tick = 0u32;
+        // The reading after the output device was looked up again is a new baseline, not a change.
+        let mut rebase = false;
         loop {
             // The default output can change (headphones plugged in), so look it up again now and then.
             if master.is_none() || tick.is_multiple_of(30) {
                 master = audio::master();
+                rebase = true;
             }
             tick = tick.wrapping_add(1);
             if let Some(reading) = master.as_ref().and_then(audio::master_state) {
-                if last.is_some_and(|l| changed(l, reading)) {
+                if !rebase && last.is_some_and(|l| changed(l, reading)) {
                     LEVEL.store((reading.0 * 10_000.0).round() as u32, Ordering::Relaxed);
                     MUTED.store(reading.1, Ordering::Relaxed);
                     VOLUME_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -163,11 +167,14 @@ pub fn start(hwnd: HWND) {
                 if last.is_none_or(|l| changed(l, reading)) {
                     last = Some(reading);
                 }
+                rebase = false;
             }
             // The registry is read once a second.
             if tick.is_multiple_of(10) {
                 let usage = privacy::read();
-                if usage != last_usage {
+                // The first reading is always published, so the notch knows the starting state.
+                if usage != last_usage || first_usage {
+                    first_usage = false;
                     if let Ok(mut shared) = USAGE.lock() {
                         shared.clone_from(&usage);
                     }
@@ -233,9 +240,9 @@ mod tests {
 
     #[test]
     fn the_live_notch_is_wider_and_a_little_taller() {
-        for style in [Style::Notch, Style::Pill] {
-            let (w, h) = Kind::Volume { level: 0.5, muted: false }.size(style);
-            let (cw, ch) = style.collapsed_size();
+        for closed in [(180.0, 30.0), (140.0, 36.0), (260.0, 44.0)] {
+            let (w, h) = Kind::Volume { level: 0.5, muted: false }.size(closed);
+            let (cw, ch) = closed;
             assert!(w > cw + 40.0 && h > ch && h < 50.0);
             assert!(w <= crate::island::CANVAS_W - 40.0);
         }
