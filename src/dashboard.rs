@@ -341,7 +341,7 @@ impl Floating {
                 let t = tab(page);
                 (t.x + t.w / 2.0, t.y + t.h / 2.0, t.h / 2.0)
             }
-            Floating::Settings => (287.0, 26.0, 21.0),
+            Floating::Settings => (287.0, 25.0, 21.0),
         }
     }
 }
@@ -364,7 +364,7 @@ pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f3
             let circle: Vec<(f32, f32)> = (0..24)
                 .map(|i| {
                     let a = i as f32 / 24.0 * std::f32::consts::TAU;
-                    ((mid + cx + wide * a.cos()) * scale, (cy + wide * a.sin()) * scale)
+                    ((mid + cx + wide * a.cos()) * scale, ((cy + wide * a.sin()) * scale).max(0.0))
                 })
                 .collect();
             let (from, to) = (mid + cx.signum() * 240.0, mid + cx);
