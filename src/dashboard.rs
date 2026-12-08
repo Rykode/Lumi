@@ -147,6 +147,9 @@ pub enum Hit {
     NoteField,
     NoteRow(usize),
     NoteDelete(usize),
+    /// A parked file or folder, and the cross that takes it off the shelf.
+    ShelfItem(usize),
+    ShelfDelete(usize),
 }
 
 /// A part of the open notch that answers the pointer with a bubbly swell and squash.
@@ -166,7 +169,7 @@ pub enum Target {
 }
 
 impl Target {
-    pub const COUNT: usize = 24 + CLIP_ROWS;
+    pub const COUNT: usize = 25 + CLIP_ROWS;
 
     pub fn index(self) -> usize {
         match self {
@@ -188,6 +191,7 @@ impl Target {
             Target::AgentCard => 21 + CLIP_ROWS,
             Target::Floating(Floating::Page(Page::Calendar)) => 22 + CLIP_ROWS,
             Target::Floating(Floating::Page(Page::Notes)) => 23 + CLIP_ROWS,
+            Target::Floating(Floating::Page(Page::Files)) => 24 + CLIP_ROWS,
             Target::ClipRow(i) => 20 + i.min(CLIP_ROWS - 1),
             Target::Floating(Floating::Page(Page::Agents)) => 20 + CLIP_ROWS,
         }
@@ -246,7 +250,8 @@ impl Target {
             Hit::ClipClear => Target::ClipClear,
             Hit::AgentNext | Hit::NoteField => Target::AgentCard,
             Hit::NoteRow(i) => Target::ClipRow(i.min(CLIP_ROWS - 1)),
-            Hit::NoteDelete(_) => Target::ClipClear,
+            Hit::NoteDelete(_) | Hit::ShelfDelete(_) => Target::ClipClear,
+            Hit::ShelfItem(i) => Target::ClipRow(i.min(CLIP_ROWS - 1)),
         }
     }
 }
@@ -260,10 +265,11 @@ pub enum Page {
     Agents,
     Calendar,
     Notes,
+    Files,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Notes];
+    pub const ALL: [Page; 6] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Notes, Page::Files];
 
     /// The position of the page in the row of tabs, which is also where it sits while sliding.
     pub fn index(self) -> usize {
@@ -277,6 +283,7 @@ impl Page {
             Page::Agents => "Agents",
             Page::Calendar => "Calendar",
             Page::Notes => "Notes",
+            Page::Files => "Files",
         }
     }
 }
@@ -299,7 +306,7 @@ pub fn tab(page: Page) -> Card {
 pub const SLIDE: f32 = 520.0;
 
 impl Floating {
-    pub const ALL: [Floating; 6] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Notes), Floating::Settings];
+    pub const ALL: [Floating; 7] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Notes), Floating::Page(Page::Files), Floating::Settings];
 
     /// Centre and radius, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
@@ -350,6 +357,13 @@ pub const CLIP_ROWS: usize = 6;
 pub const NOTE_FIELD: Card = Card { x: -236.0, y: 14.0 + BAR + 38.0, w: 472.0, h: 30.0 };
 pub const NOTE_ROWS: usize = 5;
 
+/// The Files page: the parked items in rows.
+pub const SHELF_ROWS: usize = 5;
+
+pub fn shelf_row(i: usize) -> Card {
+    Card { x: -236.0, y: 14.0 + BAR + 44.0 + 32.0 * i as f32, w: 472.0, h: 28.0 }
+}
+
 pub fn note_row(i: usize) -> Card {
     Card { x: -236.0, y: 14.0 + BAR + 78.0 + 26.0 * i as f32, w: 472.0, h: 24.0 }
 }
@@ -374,6 +388,8 @@ pub struct Shown {
     pub clip_rows: usize,
     /// How many notes are drawn.
     pub note_rows: usize,
+    /// How many parked items are drawn.
+    pub shelf_rows: usize,
 }
 
 pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
@@ -391,6 +407,18 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
     }
     if shown.page == Page::Calendar {
         return None;
+    }
+    if shown.page == Page::Files {
+        return (0..shown.shelf_rows.min(SHELF_ROWS)).find_map(|i| {
+            let row = shelf_row(i);
+            if !row.contains(dx, dy) {
+                None
+            } else if dx >= row.x + row.w - 30.0 {
+                Some(Hit::ShelfDelete(i))
+            } else {
+                Some(Hit::ShelfItem(i))
+            }
+        });
     }
     if shown.page == Page::Notes {
         if NOTE_FIELD.contains(dx, dy) {
@@ -582,6 +610,7 @@ mod tests {
         page: Page::Dashboard,
         clip_rows: 0,
         note_rows: 0,
+        shelf_rows: 0,
     };
 
     #[test]
@@ -673,7 +702,7 @@ mod tests {
                 }
             }
         }
-        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Notes));
+        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Files));
         assert!(a.x + a.w < b.x && b.x + b.w < c.x, "the tabs do not overlap");
         assert!((c.x + c.w) - a.x >= 480.0, "and together they span the width");
         // A click anywhere along a tab, not only its middle, switches page.

@@ -61,7 +61,7 @@ impl Gfx {
             let (m, c) = (look.suffix, look.accent);
             (m.0 + (c.0 - m.0) * w, m.1 + (c.1 - m.1) * w, m.2 + (c.2 - m.2) * w)
         };
-        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::CALENDAR, icons_data::NOTE];
+        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::CALENDAR, icons_data::NOTE, icons_data::FOLDER];
         for page in Page::ALL {
             let (label, glyph) = (page.label(), glyphs[page.index()]);
             let weight = (1.0 - (t - page.index() as f32).abs()).clamp(0.0, 1.0);
@@ -70,11 +70,14 @@ impl Gfx {
             self.set_matrix(pose_matrix(centre, Pose { scale: (grow * swell(page)).max(0.2), dy: 0.0 }));
             let (icon, gap) = (16.0 * o.scale, 7.0 * o.scale);
             let text = utf16(label);
-            let width = icon + gap + self.measure(&text, &fonts.side_text);
+            // With many tabs only the one you are on has room for its name.
+            let crowded = Page::ALL.len() > 5;
+            let show = if crowded { weight } else { 1.0 };
+            let width = icon + (gap + self.measure(&text, &fonts.side_text)) * show;
             let left = centre.0 - width / 2.0;
             let rgb = mix(weight);
             self.glyph(glyph, (left + icon / 2.0, centre.1), icon, Ink::new(rgb, a));
-            self.text_at(&text, &fonts.side_text, rgb, a, (left + icon + gap, centre.1 + 4.0 * o.scale), Align::Left);
+            self.text_at(&text, &fonts.side_text, rgb, a * show, (left + icon + gap, centre.1 + 4.0 * o.scale), Align::Left);
         }
         self.clear_pose();
     }

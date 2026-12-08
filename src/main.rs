@@ -11,6 +11,7 @@ mod claude_usage;
 mod clipboard;
 mod clock;
 mod dashboard;
+mod dragdrop;
 mod gfx;
 mod ics;
 mod island;
@@ -21,6 +22,7 @@ mod media;
 mod motion;
 mod notes;
 mod settings;
+mod shelf;
 mod sqlite;
 mod spring;
 mod system;
@@ -52,7 +54,7 @@ use clock::Clock;
 use island::Style;
 use motion::Motion;
 use window::{
-    AGENTS_TICK, CALENDAR_TICK, CLIP_TICK, NOTES_TICK, TYPING_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
+    AGENTS_TICK, CALENDAR_TICK, CLIP_TICK, NOTES_TICK, SHELF_TICK, TYPING_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
     with_island,
 };
 
@@ -92,6 +94,9 @@ fn main() -> Result<()> {
     agents::start(hwnd);
     calendar::start(hwnd);
     let mut notes = notes::all();
+    let mut shelf = shelf::all();
+    dragdrop::accept(hwnd);
+    let mut was_over = false;
     let mut calendar = calendar::snapshot();
     let mut agents: Option<agents::Snapshot> = None;
     window::watch_keyboard(hwnd);
@@ -114,7 +119,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &[], agents: None, calendar: None, notes: &[], typing: None, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -194,6 +199,22 @@ fn main() -> Result<()> {
                 window::set_visible(hwnd, want);
                 redraw |= want;
             }
+
+            if SHELF_TICK.replace(false) || dragdrop::PARKED.replace(false) {
+                shelf = shelf::all();
+                redraw = true;
+            }
+            // A file dragged over the island opens it on the Files page, and it closes again after.
+            let over = dragdrop::OVER.get();
+            if over {
+                with_island(|i| {
+                    i.hovered = true;
+                    i.page = dashboard::Page::Files;
+                });
+            } else if was_over {
+                with_island(|i| i.hovered = false);
+            }
+            was_over = over;
 
             if NOTES_TICK.replace(false) {
                 notes = notes::all();
@@ -375,7 +396,7 @@ fn main() -> Result<()> {
                 if animating || reshape {
                     update_region(hwnd, scale);
                 }
-                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, typing: typing.as_ref(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: dragdrop::OVER.get(), typing: typing.as_ref(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
             }
         }
     }

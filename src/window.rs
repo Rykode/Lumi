@@ -35,6 +35,9 @@ thread_local! {
     pub static AGENTS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static CALENDAR_TICK: Cell<bool> = const { Cell::new(false) };
     pub static NOTES_TICK: Cell<bool> = const { Cell::new(false) };
+    pub static SHELF_TICK: Cell<bool> = const { Cell::new(false) };
+    /// A parked item the button went down on, and where: dragging it out starts after a few pixels.
+    static SHELF_PRESS: Cell<Option<(usize, i32, i32)>> = const { Cell::new(None) };
     /// The caret blinks: the main loop draws again.
     pub static TYPING_TICK: Cell<bool> = const { Cell::new(false) };
     /// The text being typed into one of the island's fields, while one has the keyboard.
@@ -270,6 +273,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             page: i.page,
             clip_rows: crate::clipboard::count().min(dashboard::CLIP_ROWS),
             note_rows: crate::notes::all().len().min(dashboard::NOTE_ROWS),
+            shelf_rows: crate::shelf::all().len().min(dashboard::SHELF_ROWS),
         };
         (shown, shift)
     });
@@ -443,6 +447,24 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_MOUSEMOVE => {
+                // A parked item pulled a few pixels leaves the island, with the item.
+                if let Some((i, x0, y0)) = SHELF_PRESS.get()
+                    && wparam.0 & 1 != 0
+                {
+                    let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+                    if (x - x0).abs() + (y - y0).abs() > 8 {
+                        SHELF_PRESS.set(None);
+                        PRESSED.set(None);
+                        if let Some(path) = crate::shelf::all().get(i).cloned()
+                            && crate::dragdrop::drag_out(&path)
+                        {
+                            // Taken somewhere else: it is no longer parked.
+                            crate::shelf::remove(i);
+                            SHELF_TICK.set(true);
+                        }
+                        return LRESULT(0);
+                    }
+                }
                 if !TRACKING_LEAVE.get() {
                     track_leave(hwnd);
                 }
@@ -467,6 +489,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             WM_LBUTTONDOWN => {
                 let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+                SHELF_PRESS.set(match live_hit(x, y) {
+                    Some(Hit::ShelfItem(i)) => Some((i, x, y)),
+                    _ => None,
+                });
                 PRESSED.set(live_hit(x, y).map(Target::from_hit));
                 if let Some(hit @ (Hit::Seek | Hit::Volume | Hit::Source(_))) = live_hit(x, y) {
                     DRAG.set(Some(hit));
@@ -525,6 +551,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         Some(Hit::ClipRow(i)) => {
                             crate::clipboard::copy_back(hwnd, i);
                             CLIP_TICK.set(true);
+                        }
+                        Some(Hit::ShelfItem(i)) => {
+                            // A press that did not turn into a drag opens the item.
+                            if SHELF_PRESS.take().is_some()
+                                && let Some(path) = crate::shelf::all().get(i)
+                            {
+                                let file = HSTRING::from(path.as_os_str());
+                                windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+                            }
+                        }
+                        Some(Hit::ShelfDelete(i)) => {
+                            crate::shelf::remove(i);
+                            SHELF_TICK.set(true);
                         }
                         Some(Hit::NoteField) => begin_typing(hwnd),
                         Some(Hit::NoteRow(i)) => {

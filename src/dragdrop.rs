@@ -1,0 +1,153 @@
+//! Drag and drop for the files shelf: files and folders dropped on the island are parked, and a
+//! parked item can be dragged out to any other app.
+
+use std::cell::Cell;
+use std::path::PathBuf;
+
+use windows::{
+    Win32::{
+        Foundation::*,
+        System::{
+            Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL},
+            Ole::*,
+            SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
+        },
+        UI::Shell::{BHID_DataObject, DragQueryFileW, HDROP, IShellItem, SHCreateItemFromParsingName},
+    },
+    core::*,
+};
+
+thread_local! {
+    /// Something is being dragged over the island, so it stays open on the Files page.
+    pub static OVER: Cell<bool> = const { Cell::new(false) };
+    /// New items were parked: the main loop reads the shelf again.
+    pub static PARKED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The paths in a drag's data, if it carries files.
+fn files_in(data: &IDataObject) -> Vec<PathBuf> {
+    let format = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(mut medium) = data.GetData(&format) else {
+            return out;
+        };
+        let drop = HDROP(medium.u.hGlobal.0);
+        let count = DragQueryFileW(drop, u32::MAX, None);
+        for i in 0..count {
+            let len = DragQueryFileW(drop, i, None) as usize;
+            let mut buf = vec![0u16; len + 1];
+            let n = DragQueryFileW(drop, i, Some(&mut buf)) as usize;
+            out.push(PathBuf::from(String::from_utf16_lossy(&buf[..n])));
+        }
+        ReleaseStgMedium(&mut medium);
+    }
+    out
+}
+
+fn carries_files(data: &IDataObject) -> bool {
+    let format = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+    unsafe { data.QueryGetData(&format) == S_OK }
+}
+
+#[implement(IDropTarget)]
+struct Target;
+
+impl IDropTarget_Impl for Target_Impl {
+    fn DragEnter(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let files = data.as_ref().is_some_and(carries_files);
+        unsafe { *effect = if files { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
+        OVER.set(files);
+        Ok(())
+    }
+
+    fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        unsafe { *effect = if OVER.get() { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
+        Ok(())
+    }
+
+    fn DragLeave(&self) -> Result<()> {
+        OVER.set(false);
+        Ok(())
+    }
+
+    fn Drop(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        OVER.set(false);
+        let paths = data.as_ref().map(files_in).unwrap_or_default();
+        let added = crate::shelf::add(&paths);
+        PARKED.set(true);
+        unsafe { *effect = if added > 0 || !paths.is_empty() { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
+        Ok(())
+    }
+}
+
+/// Makes the island accept dropped files. Call once the window exists, on the thread that runs its messages.
+pub fn accept(hwnd: HWND) {
+    unsafe {
+        let _ = OleInitialize(None);
+        let target: IDropTarget = Target.into();
+        let _ = RegisterDragDrop(hwnd, &target);
+    }
+}
+
+#[implement(IDropSource)]
+struct Source;
+
+impl IDropSource_Impl for Source_Impl {
+    fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+        if escape.as_bool() {
+            DRAGDROP_S_CANCEL
+        } else if keys.0 & MK_LBUTTON.0 == 0 {
+            DRAGDROP_S_DROP
+        } else {
+            S_OK
+        }
+    }
+
+    fn GiveFeedback(&self, _effect: DROPEFFECT) -> HRESULT {
+        DRAGDROP_S_USEDEFAULTCURSORS
+    }
+}
+
+/// Drags `path` out of the island to wherever the pointer is released. Blocks until the drop is
+/// done. Returns whether something received it.
+pub fn drag_out(path: &std::path::Path) -> bool {
+    unsafe {
+        let wide = HSTRING::from(path.as_os_str());
+        let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&wide, None) else {
+            return false;
+        };
+        let Ok(data) = item.BindToHandler::<_, IDataObject>(None, &BHID_DataObject) else {
+            return false;
+        };
+        let source: IDropSource = Source.into();
+        let mut effect = DROPEFFECT_NONE;
+        let result = DoDragDrop(&data, &source, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &mut effect);
+        result == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The data a drag out carries is what a drop reads back: a file and a folder survive the round trip.
+    #[test]
+    fn the_data_of_a_drag_out_reads_back_as_its_path() {
+        unsafe {
+            let _ = OleInitialize(None);
+        }
+        let dir = std::env::temp_dir().join(format!("lumi-dragdrop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("report.txt");
+        std::fs::write(&file, "x").unwrap();
+        for path in [&file, &dir] {
+            let wide = HSTRING::from(path.as_os_str());
+            let item: IShellItem = unsafe { SHCreateItemFromParsingName(&wide, None) }.unwrap();
+            let data: IDataObject = unsafe { item.BindToHandler(None, &BHID_DataObject) }.unwrap();
+            assert!(carries_files(&data));
+            assert_eq!(files_in(&data), vec![path.clone()]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
