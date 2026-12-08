@@ -56,6 +56,10 @@ impl Island {
         }
     }
 
+    pub fn collapsed_height(&self) -> f32 {
+        self.style.collapsed().1
+    }
+
     pub fn expanded(&self) -> bool {
         self.hovered || self.pinned
     }

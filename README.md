@@ -23,6 +23,7 @@ Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 - `window.rs`: the window, input, click-through, monitor and DPI changes
 - `gfx.rs`: D3D11, swap chain, DirectComposition, drawing
 - `island.rs`: island state, sizes and shape
+- `clock.rs`: formatted time and date, minute timer maths
 - `spring.rs`: the spring behind every animation
 
 ## Not done yet
@@ -31,5 +32,5 @@ Needs Rust (MSVC toolchain) and the Visual Studio C++ build tools.
 - Doesn't draw over exclusive-fullscreen apps
 - Doesn't re-assert topmost when another topmost window covers it
 - No recovery after a GPU reset
-- No widgets, just a placeholder label
+- Only widget is the clock
 - Style is only picked with `--pill`; no settings yet

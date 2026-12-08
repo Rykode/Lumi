@@ -4,12 +4,13 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        System::LibraryLoader::GetModuleHandleW,
+        System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime},
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
 };
 
+use crate::clock::ms_until_next_minute;
 use crate::island::{CANVAS_H, CANVAS_W, Island, Style};
 
 // Not exported by the windows crate's feature set; value from winuser.h.
@@ -19,7 +20,28 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 thread_local! {
     pub static ISLAND: RefCell<Island> = RefCell::new(Island::new(Style::Notch));
     pub static RELAYOUT: Cell<bool> = const { Cell::new(false) };
+    pub static CLOCK_TICK: Cell<bool> = const { Cell::new(false) };
     static TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
+}
+
+const CLOCK_TIMER: usize = 1;
+const PBT_APMRESUMESUSPEND: usize = 7;
+const PBT_APMRESUMEAUTOMATIC: usize = 18;
+
+/// One-shot timer for the next minute change; the idle loop wakes on it.
+pub fn arm_clock_timer(hwnd: HWND) {
+    unsafe {
+        let now = GetLocalTime();
+        let wait = ms_until_next_minute(now.wSecond, now.wMilliseconds) + 30;
+        SetTimer(Some(hwnd), CLOCK_TIMER, wait, None);
+    }
+}
+
+/// Sent messages don't wake GetMessage, so post one.
+fn wake(hwnd: HWND) {
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_APP, WPARAM(0), LPARAM(0));
+    }
 }
 
 pub fn with_island<R>(f: impl FnOnce(&mut Island) -> R) -> R {
@@ -128,10 +150,27 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 PostQuitMessage(0);
                 LRESULT(0)
             }
+            WM_TIMER if wparam.0 == CLOCK_TIMER => {
+                CLOCK_TICK.set(true);
+                arm_clock_timer(hwnd);
+                LRESULT(0)
+            }
+            WM_TIMECHANGE => {
+                CLOCK_TICK.set(true);
+                arm_clock_timer(hwnd);
+                wake(hwnd);
+                LRESULT(0)
+            }
+            WM_POWERBROADCAST if wparam.0 == PBT_APMRESUMEAUTOMATIC || wparam.0 == PBT_APMRESUMESUSPEND => {
+                CLOCK_TICK.set(true);
+                arm_clock_timer(hwnd);
+                wake(hwnd);
+                LRESULT(1)
+            }
             WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
                 RELAYOUT.set(true);
-                // Sent messages don't wake GetMessage; post one so the idle loop sees RELAYOUT.
-                let _ = PostMessageW(Some(hwnd), WM_APP, WPARAM(0), LPARAM(0));
+                CLOCK_TICK.set(true);
+                wake(hwnd);
                 // We position the window ourselves, so ignore the suggested rect.
                 if msg == WM_DPICHANGED { LRESULT(0) } else { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }

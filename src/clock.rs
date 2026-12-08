@@ -1,0 +1,54 @@
+use windows::{
+    Win32::{Globalization::*, System::SystemInformation::GetLocalTime},
+    core::*,
+};
+
+/// Local time and date as UTF-16. The time follows the user's regional format; the date is a fixed pattern.
+pub struct Clock {
+    pub time: Vec<u16>,
+    pub date: Vec<u16>,
+}
+
+impl Clock {
+    pub fn now() -> Self {
+        unsafe {
+            let st = GetLocalTime();
+            let mut time = [0u16; 64];
+            let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&st), PCWSTR::null(), Some(&mut time));
+            let mut date = [0u16; 64];
+            let m = GetDateFormatEx(
+                PCWSTR::null(),
+                ENUM_DATE_FORMATS_FLAGS(0),
+                Some(&st),
+                w!("ddd, d MMM"),
+                Some(&mut date),
+                PCWSTR::null(),
+            );
+            // The returned count includes the trailing null.
+            Self { time: time[..(n.max(1) - 1) as usize].to_vec(), date: date[..(m.max(1) - 1) as usize].to_vec() }
+        }
+    }
+}
+
+pub fn ms_until_next_minute(second: u16, millis: u16) -> u32 {
+    60_000 - (second as u32 * 1000 + millis as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wait_until_the_minute_rolls_over() {
+        assert_eq!(ms_until_next_minute(0, 0), 60_000);
+        assert_eq!(ms_until_next_minute(30, 250), 29_750);
+        assert_eq!(ms_until_next_minute(59, 999), 1);
+    }
+
+    #[test]
+    fn formats_something() {
+        let c = Clock::now();
+        assert!(!c.time.is_empty());
+        assert!(!c.date.is_empty());
+    }
+}

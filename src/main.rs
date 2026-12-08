@@ -1,6 +1,7 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clock;
 mod gfx;
 mod island;
 mod spring;
@@ -17,8 +18,9 @@ use windows::{
 };
 
 use gfx::Gfx;
+use clock::Clock;
 use island::Style;
-use window::{RELAYOUT, apply_region, with_island};
+use window::{CLOCK_TICK, RELAYOUT, apply_region, with_island};
 
 fn main() -> Result<()> {
     unsafe {
@@ -33,6 +35,8 @@ fn main() -> Result<()> {
     let hwnd = window::create()?;
     let (w, h, mut scale) = window::layout(hwnd, top_margin())?;
     let mut gfx = Gfx::new(hwnd, w, h, scale)?;
+    window::arm_clock_timer(hwnd);
+    let mut clock = Clock::now();
 
     let mut first = true;
     let mut last = Instant::now();
@@ -40,7 +44,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(i, scale))?;
+        with_island(|i| gfx.draw(i, &clock, scale))?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -63,6 +67,11 @@ fn main() -> Result<()> {
 
             let mut redraw = first;
             first = false;
+
+            if CLOCK_TICK.replace(false) {
+                clock = Clock::now();
+                redraw = true;
+            }
 
             if RELAYOUT.replace(false)
                 && let Ok((w, h, s)) = window::layout(hwnd, top_margin())
@@ -91,7 +100,7 @@ fn main() -> Result<()> {
 
             if animating || redraw {
                 update_region(hwnd, scale);
-                with_island(|i| gfx.draw(i, scale))?;
+                with_island(|i| gfx.draw(i, &clock, scale))?;
             }
         }
     }
