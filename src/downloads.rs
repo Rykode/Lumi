@@ -306,8 +306,8 @@ impl Tracker {
 /// Nothing is kept or sent anywhere; the bytes are only checked for being zero.
 pub fn written_fraction(path: &std::path::Path, size: u64) -> Option<f32> {
     use std::io::{Read, Seek, SeekFrom};
-    const PLACES: u64 = 200;
-    const LOOK: usize = 8192;
+    const PLACES: u64 = 1000;
+    const LOOK: usize = 4096;
     if size == 0 {
         return None;
     }
@@ -428,7 +428,7 @@ pub fn toggle_folder(dir: &std::path::Path) {
     let Ok(mut e) = EXTRA.lock() else {
         return;
     };
-    match e.iter().position(|p| p.as_os_str().eq_ignore_ascii_case(dir.as_os_str())) {
+    match e.iter().position(|p| same_dir(p, dir)) {
         Some(at) => {
             e.remove(at);
         }
@@ -443,6 +443,12 @@ pub fn toggle_folder(dir: &std::path::Path) {
             let _ = std::fs::rename(scratch, path);
         }
     }
+}
+
+/// Whether two paths are the same folder, whatever the slashes, case or trailing separator.
+fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let norm = |p: &std::path::Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    norm(a) == norm(b)
 }
 
 static AUTO: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -519,7 +525,7 @@ fn find_auto_folders() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for c in candidates {
         let path = PathBuf::from(c);
-        if path.is_dir() && !out.iter().any(|p| p.as_os_str().eq_ignore_ascii_case(path.as_os_str())) {
+        if path.is_dir() && !out.iter().any(|p| same_dir(p, &path)) {
             out.push(path);
         }
     }
@@ -537,7 +543,7 @@ fn refresh_auto_folders() {
 fn watched() -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = downloads_folder().into_iter().collect();
     for dir in auto_folders().into_iter().chain(extra_folders()) {
-        if !all.iter().any(|p| p.as_os_str().eq_ignore_ascii_case(dir.as_os_str())) {
+        if !all.iter().any(|p| same_dir(p, &dir)) {
             all.push(dir);
         }
     }
@@ -1054,6 +1060,21 @@ user_pref("x", 1);"#;
             println!("{} io={:?} filled={:?}", s.name, s.manager.and_then(written_by), written_fraction(&s.path, s.bytes));
         }
         assert!(dir.is_dir());
+    }
+
+    /// Runs the real tracker over the real folders for a few seconds: `cargo test real_tracker -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_tracker() {
+        refresh_auto_folders();
+        println!("watched {:?}", watched());
+        let mut t = new_tracker();
+        for round in 0..6 {
+            let seen: Vec<Seen> = watched().iter().flat_map(|d| scan(d, SystemTime::now())).collect();
+            let (items, gone) = t.update(Instant::now(), &seen, &written_by, &|s: &Seen| written_fraction(&s.path, s.bytes));
+            println!("round {round}: {} seen, items {:?}, gone {gone:?}", seen.len(), items.iter().map(|i| (i.name.clone(), i.paused, i.bytes)).collect::<Vec<_>>());
+            std::thread::sleep(Duration::from_millis(1000));
+        }
     }
 
     #[test]

@@ -120,6 +120,7 @@ fn main() -> Result<()> {
     let mut dl_pick: Option<String> = None;
     let mut dl_started = false;
     let mut dl_first: Option<Instant> = None;
+    let mut dl_auto_parked = false;
     let mut volume_seen = live::volume().2;
     let mut usage = privacy::Usage::default();
     let mut usage_seen = 0;
@@ -270,9 +271,19 @@ fn main() -> Result<()> {
                         let first = !std::mem::replace(&mut dl_started, true);
                         if first && downloads::active().iter().all(|d| d.paused) {
                             live.park_download(Instant::now());
+                            dl_auto_parked = true;
                         } else {
                             live.show(kind, Instant::now());
                         }
+                        redraw = true;
+                    }
+                }
+                // Parked for the start only because everything looked paused: once one moves, show it.
+                if dl_auto_parked && live.parked() && downloads::active().iter().any(|d| !d.paused) {
+                    dl_auto_parked = false;
+                    live.unpark();
+                    if let Some(kind) = pick_download(&mut dl_pick, 0) {
+                        live.show(kind, Instant::now());
                         redraw = true;
                     }
                 }
@@ -378,11 +389,13 @@ fn main() -> Result<()> {
                 0 => {}
                 // Put the download away, back to the time notch.
                 2 => {
+                    dl_auto_parked = false;
                     live.park_download(now);
                     redraw = true;
                 }
                 // Bring it back, as it was last seen.
                 3 => {
+                    dl_auto_parked = false;
                     live.unpark();
                     if let Some(kind) = pick_download(&mut dl_pick, 0) {
                         live.show(kind, now);
