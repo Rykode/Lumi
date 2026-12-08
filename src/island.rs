@@ -7,7 +7,7 @@ use crate::spring::Spring;
 
 /// Fixed size of the window the island is drawn inside.
 pub const CANVAS_W: f32 = 600.0;
-pub const CANVAS_H: f32 = 385.0;
+pub const CANVAS_H: f32 = 470.0;
 
 const EXPANDED: (f32, f32) = (520.0, 242.0);
 /// Body height with a dock: the player row ends at 230 and a dock follows after a gap.
@@ -219,6 +219,7 @@ mod tests {
                 (true, None),
                 (true, Some(Dock::Weather)),
                 (true, Some(Dock::Music)),
+                (true, Some(Dock::Clock)),
                 (true, None),
                 (false, Some(Dock::System)),
                 (true, Some(Dock::Weather)),

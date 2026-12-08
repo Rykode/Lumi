@@ -54,7 +54,7 @@ impl Gfx {
         self.clear_pose();
     }
 
-    /// The month as one ribbon of days, with today in a circle.
+    /// The month as a calendar: its name and counts on the left, the Monday-first grid on the right.
     fn clock_dock(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
         if a <= 0.0 {
             return;
@@ -65,27 +65,45 @@ impl Gfx {
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let s = o.scale;
 
-        self.text_at(&clock.month_label, &fonts.greeting, muted, a, o.at(c.x + 16.0, c.y + 20.0), Align::Left);
+        // Left: the month in large type, the year, and where today sits in the year.
+        let left = c.x + 22.0;
+        self.text_at(&clock.month_name, &fonts.temp, white, a, o.at(left, c.y + 52.0), Align::Left);
+        self.text_at(&utf16(&clock.year.to_string()), &fonts.date, accent, a, o.at(left, c.y + 76.0), Align::Left);
         let in_year = if crate::clock::days_in_month(clock.year, 2) == 29 { 366 } else { 365 };
         let day_of_year = (1..clock.month).map(|m| crate::clock::days_in_month(clock.year, m)).sum::<u32>() + clock.day_of_month;
-        let counted = utf16(&format!("Day {day_of_year} of {in_year}"));
-        self.text_at(&counted, &fonts.label, muted, a, o.at(c.x + c.w - 16.0, c.y + 20.0), Align::Right);
+        let days_left = crate::clock::days_in_month(clock.year, clock.month) - clock.day_of_month;
+        let facts = [format!("Day {day_of_year} of {in_year}"), format!("Week {}", clock.week), format!("{days_left} days left this month")];
+        for (text, base) in facts.iter().zip([c.y + 112.0, c.y + 130.0, c.y + 148.0]) {
+            self.text_at(&utf16(text), &fonts.label, muted, a, o.at(left, base), Align::Left);
+        }
 
-        let days = crate::clock::days_in_month(clock.year, clock.month);
-        let cell = (c.w - 32.0) / 31.0;
-        for day in 1..=days {
-            let x = c.x + 16.0 + cell * (day as f32 - 0.5);
-            let weekday = crate::clock::weekday_monday0(clock.year, clock.month, day);
-            let today = day == clock.day_of_month;
-            if today {
-                self.fill_round(o.at(x - cell / 2.0, c.y + 27.0), (cell * s, 29.0 * s), cell / 2.0 * s, accent, a * 0.22);
+        // Right: weekday letters, then six weeks with their ISO week number.
+        let (cell, row, grid_x) = (32.0, 22.0, c.x + 222.0);
+        let first_day = grid_x + 26.0;
+        for (i, initial) in clock.initials.iter().enumerate().take(7) {
+            let x = first_day + cell * (i as f32 + 0.5);
+            self.text_at(&utf16(initial), &fonts.side_text, muted, a * 0.8, o.at(x, c.y + 26.0), Align::Center);
+        }
+        let grid = crate::clock::month_grid(clock.year, clock.month);
+        for (r, week) in grid.chunks(7).enumerate() {
+            let base = c.y + 50.0 + row * r as f32;
+            let number = crate::clock::week_of_row(clock.year, clock.month, r);
+            self.text_at(&utf16(&number.to_string()), &fonts.side_text, muted, a * 0.45, o.at(grid_x + 11.0, base), Align::Center);
+            for (i, day) in week.iter().enumerate() {
+                let x = first_day + cell * (i as f32 + 0.5);
+                let today = day.in_month && day.day == clock.day_of_month;
+                if today {
+                    let size = 22.0 * s;
+                    self.fill_round(o.at(x - 11.0, base - 15.5), (size, size), size / 2.0, accent, a * 0.28);
+                }
+                let (rgb, strength) = match (today, day.in_month, day.weekend) {
+                    (true, _, _) => (white, 1.0),
+                    (_, false, _) => (muted, 0.35),
+                    (_, true, true) => (muted, 0.85),
+                    _ => (white, 0.9),
+                };
+                self.text_at(&utf16(&day.day.to_string()), &fonts.side_text, rgb, a * strength, o.at(x, base), Align::Center);
             }
-            // Earlier days and weekends recede a little.
-            let strength = if today { 1.0 } else if day < clock.day_of_month { 0.55 } else if weekday >= 5 { 0.75 } else { 0.95 };
-            let rgb = if today { white } else { muted };
-            let initial = clock.initials.get(weekday).map(String::as_str).unwrap_or("");
-            self.text_at(&utf16(initial), &fonts.side_text, rgb, a * strength * 0.8, o.at(x, c.y + 38.0), Align::Center);
-            self.text_at(&utf16(&day.to_string()), &fonts.side_text, rgb, a * strength, o.at(x, c.y + 53.0), Align::Center);
         }
         self.clear_pose();
     }

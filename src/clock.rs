@@ -21,8 +21,8 @@ pub struct Clock {
     pub year: i32,
     pub month: u32,
     pub day_of_month: u32,
-    /// "December 2026", in the user's language.
-    pub month_label: Vec<u16>,
+    /// "December" in the user's language.
+    pub month_name: Vec<u16>,
     /// First letter of each weekday name, Monday first.
     pub initials: Vec<String>,
 }
@@ -62,7 +62,7 @@ impl Clock {
                 year: i32::from(st.wYear),
                 month: u32::from(st.wMonth),
                 day_of_month: u32::from(st.wDay),
-                month_label: format_date(w!("MMMM yyyy"), &st, 64),
+                month_name: format_date(w!("MMMM"), &st, 64),
                 initials,
             }
         }
@@ -82,7 +82,7 @@ impl Clock {
             year: 2026,
             month: 12,
             day_of_month: 8,
-            month_label: utf16("December 2026"),
+            month_name: utf16("December"),
             initials: "MTWTFSS".chars().map(String::from).collect(),
         }
     }
@@ -107,6 +107,48 @@ pub fn days_in_month(year: i32, month: u32) -> u32 {
         4 | 6 | 9 | 11 => 30,
         _ => 31,
     }
+}
+
+/// One square of the month grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CalendarCell {
+    pub day: u32,
+    /// False for the tail of the previous month and the start of the next.
+    pub in_month: bool,
+    pub weekend: bool,
+}
+
+/// Six weeks starting on a Monday: the month, padded with days of its neighbours.
+pub fn month_grid(year: i32, month: u32) -> Vec<CalendarCell> {
+    let offset = weekday_monday0(year, month, 1) as i32;
+    let (this, before) = (days_in_month(year, month) as i32, days_in_month(if month == 1 { year - 1 } else { year }, if month == 1 { 12 } else { month - 1 }) as i32);
+    (0..42)
+        .map(|i| {
+            let n = i - offset + 1;
+            let (day, in_month) = if n < 1 {
+                ((before + n) as u32, false)
+            } else if n > this {
+                ((n - this) as u32, false)
+            } else {
+                (n as u32, true)
+            };
+            CalendarCell { day, in_month, weekend: i % 7 >= 5 }
+        })
+        .collect()
+}
+
+/// The ISO week number of grid row `row`, from the row's Thursday.
+pub fn week_of_row(year: i32, month: u32, row: usize) -> u32 {
+    let n = row as i32 * 7 + 3 - weekday_monday0(year, month, 1) as i32 + 1;
+    let (mut y, mut m, mut d) = (year, month, n);
+    if d < 1 {
+        (y, m) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
+        d += days_in_month(y, m) as i32;
+    } else if d > days_in_month(y, m) as i32 {
+        d -= days_in_month(y, m) as i32;
+        (y, m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    }
+    iso_week(y, m, d as u32)
 }
 
 /// Monday is 0.
@@ -190,6 +232,31 @@ mod tests {
         assert_eq!(days_in_month(2026, 11), 30);
         assert_eq!(weekday_monday0(2026, 12, 8), 1); // Tuesday
         assert_eq!(weekday_monday0(2026, 12, 6), 6); // Sunday
+    }
+
+    #[test]
+    fn the_month_grid_pads_with_neighbouring_days() {
+        // December 2026 starts on a Tuesday.
+        let grid = month_grid(2026, 12);
+        assert_eq!(grid.len(), 42);
+        assert_eq!((grid[0].day, grid[0].in_month), (30, false));
+        assert_eq!((grid[1].day, grid[1].in_month), (1, true));
+        assert_eq!((grid[31].day, grid[31].in_month), (31, true));
+        assert_eq!((grid[32].day, grid[32].in_month), (1, false));
+        assert!(grid[5].weekend && grid[6].weekend && !grid[4].weekend);
+        // January steps back into December of the year before.
+        assert_eq!(month_grid(2026, 1)[0].day, 29);
+        assert_eq!(grid.iter().filter(|c| c.in_month).count(), 31);
+    }
+
+    #[test]
+    fn rows_carry_their_iso_week() {
+        assert_eq!(week_of_row(2026, 12, 0), 49);
+        assert_eq!(week_of_row(2026, 12, 1), 50);
+        assert_eq!(week_of_row(2026, 12, 4), 53);
+        // The first row of January 2027 still belongs to week 53 of 2026.
+        assert_eq!(week_of_row(2027, 1, 0), 53);
+        assert_eq!(week_of_row(2024, 3, 0), 9);
     }
 
     #[test]
