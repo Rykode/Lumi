@@ -12,46 +12,84 @@ impl Gfx {
         }
     }
 
+    /// The music app's volume with an arrow that opens every audio source's volume under it.
     fn volume_dock(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
         if a <= 0.0 {
             return;
         }
-        let c = Dock::Music.card();
-        self.begin_card(&c, o, a, pose);
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
+        let c = scene.island.dock_card(Dock::Music);
+        self.begin_card(&c, o, a, pose);
         let (white, accent) = (look.hour, look.accent);
         let s = o.scale;
-        let v = layout::VOLUME;
-        let level = media.volume.clamp(0.0, 1.0);
-        let quiet = if media.muted { 0.4 } else { 1.0 };
+        let app = media.app_source.and_then(|i| media.sources.get(i));
+        let usable = if app.is_some() { 1.0 } else { 0.35 };
 
-        // A speaker that shows how loud it is (nothing to click: the slider does the work).
-        let (cx, cy) = (c.x + 30.0, v.y);
+        // The music app: a speaker that shows how loud it is, the slider, and the number.
+        let v = layout::VOLUME;
+        let (level, silent) = app.map_or((0.0, false), |s| (s.volume.clamp(0.0, 1.0), s.muted));
+        self.speaker(o, (c.x + 30.0, v.y), level, silent, a * usable);
+        self.volume_line(o, v, level, silent, a * usable);
+        let percent = match app {
+            None => "No app audio".to_string(),
+            Some(_) if silent => "Muted".to_string(),
+            Some(_) => format!("{}%", (level * 100.0).round() as u32),
+        };
+        self.text_at(&utf16(&percent), &fonts.side_num, white, a * usable.max(0.6), o.at(c.x + 400.0, v.y + 4.4), Align::Right);
+
+        // The arrow points down while the list is closed and up while it is open.
+        let (ax, ay, r) = layout::ARROW;
+        self.fill_round(o.at(ax - r + 1.0, ay - r + 1.0), (2.0 * (r - 1.0) * s, 2.0 * (r - 1.0) * s), (r - 1.0) * s, TRACK, a * 0.55);
+        let tip = if scene.island.sources_open { -2.5 } else { 2.5 };
+        let chevron = [o.at(ax - 5.0, ay - tip * 0.8), o.at(ax, ay + tip * 0.8), o.at(ax + 5.0, ay - tip * 0.8)];
+        self.stroke_path(&chevron, 1.8 * s, (0.85, 0.89, 0.97), a);
+
+        // Every source of sound: the system, then each app, with the music app highlighted.
+        if !scene.island.sources_open {
+            self.clear_pose();
+            return;
+        }
+        for (i, source) in media.sources.iter().take(layout::MAX_SOURCES).enumerate() {
+            let slider = layout::source_slider(i);
+            let name = self.fit_text(&source.name, &fonts.label, 100.0, s);
+            let rgb = if media.app_source == Some(i) { accent } else { white };
+            let strength = if source.active || source.master { 1.0 } else { 0.7 };
+            self.text_at(&name, &fonts.label, rgb, a * strength, o.at(c.x + 22.0, slider.y + 4.2), Align::Left);
+            self.volume_line(o, slider, source.volume.clamp(0.0, 1.0), source.muted, a * strength);
+            let text = if source.muted { "Muted".to_string() } else { format!("{}%", (source.volume * 100.0).round() as u32) };
+            self.text_at(&utf16(&text), &fonts.side_num, white, a * strength, o.at(c.x + 400.0, slider.y + 4.4), Align::Right);
+        }
+        self.clear_pose();
+    }
+
+    /// A straight slider: the track, the filled part and a thumb.
+    fn volume_line(&self, o: Origin, slider: layout::Slider, level: f32, silent: bool, alpha: f32) {
+        let s = o.scale;
+        let quiet = if silent { 0.4 } else { 1.0 };
+        let at = slider.x0 + (slider.x1 - slider.x0) * level;
+        let width = 3.4 * s;
+        self.stroke_path(&[o.at(slider.x0, slider.y), o.at(slider.x1, slider.y)], width, TRACK, alpha);
+        if level > 0.0 {
+            self.stroke_path(&[o.at(slider.x0, slider.y), o.at(at, slider.y)], width, self.look.accent, alpha * quiet);
+        }
+        self.fill_round(o.at(at - 2.0, slider.y - 8.0), (4.0 * s, 16.0 * s), 2.0 * s, self.look.accent, alpha * quiet);
+    }
+
+    /// A speaker icon: waves for how loud, a cross when silent.
+    fn speaker(&self, o: Origin, (cx, cy): (f32, f32), level: f32, silent: bool, alpha: f32) {
         let rgb = (0.85, 0.89, 0.97);
-        let line = 1.8 * s;
+        let line = 1.8 * o.scale;
         let pt = |dx: f32, dy: f32| o.at(cx + dx, cy + dy);
-        self.fill_poly(&[pt(-8.0, -3.0), pt(-4.0, -3.0), pt(1.0, -7.0), pt(1.0, 7.0), pt(-4.0, 3.0), pt(-8.0, 3.0)], rgb, a * quiet);
-        if media.muted || level == 0.0 {
-            self.stroke_path(&[pt(4.0, -3.0), pt(9.0, 3.0)], line, rgb, a);
-            self.stroke_path(&[pt(9.0, -3.0), pt(4.0, 3.0)], line, rgb, a);
+        self.fill_poly(&[pt(-8.0, -3.0), pt(-4.0, -3.0), pt(1.0, -7.0), pt(1.0, 7.0), pt(-4.0, 3.0), pt(-8.0, 3.0)], rgb, alpha * if silent { 0.4 } else { 1.0 });
+        if silent || level == 0.0 {
+            self.stroke_path(&[pt(4.0, -3.0), pt(9.0, 3.0)], line, rgb, alpha);
+            self.stroke_path(&[pt(9.0, -3.0), pt(4.0, 3.0)], line, rgb, alpha);
         } else {
-            self.stroke_path(&self.arc_points(o, (cx + 1.0, cy), 4.5, -50.0, 50.0), line, rgb, a);
+            self.stroke_path(&self.arc_points(o, (cx + 1.0, cy), 4.5, -50.0, 50.0), line, rgb, alpha);
             if level > 0.5 {
-                self.stroke_path(&self.arc_points(o, (cx + 1.0, cy), 8.0, -50.0, 50.0), line, rgb, a);
+                self.stroke_path(&self.arc_points(o, (cx + 1.0, cy), 8.0, -50.0, 50.0), line, rgb, alpha);
             }
         }
-
-        let at = v.x0 + (v.x1 - v.x0) * level;
-        let width = 3.4 * s;
-        self.stroke_path(&[o.at(v.x0, v.y), o.at(v.x1, v.y)], width, TRACK, a);
-        if level > 0.0 {
-            self.stroke_path(&[o.at(v.x0, v.y), o.at(at, v.y)], width, accent, a * quiet);
-        }
-        self.fill_round(o.at(at - 2.0, v.y - 8.0), (4.0 * s, 16.0 * s), 2.0 * s, accent, a * quiet);
-
-        let percent = if media.muted { "Muted".to_string() } else { format!("{}%", (level * 100.0).round() as u32) };
-        self.text_at(&utf16(&percent), &fonts.side_num, white, a, o.at(c.x + c.w - 24.0, v.y + 4.4), Align::Right);
-        self.clear_pose();
     }
 
     /// The month as a calendar: its name and counts on the left, the Monday-first grid on the right.

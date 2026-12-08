@@ -344,6 +344,9 @@ impl Gfx {
     /// The collapsed notch while music plays: the cover on the left, moving bars on the right.
     #[allow(clippy::too_many_arguments)]
     fn now_playing(&self, media: &Media, style: Style, time: f32, alpha: f32, (mid, cy): (f32, f32), half: f32, scale: f32, pose: Pose) {
+        if alpha <= 0.0 {
+            return;
+        }
         let px = |v: f32| v * scale;
         let offset = if style == Style::Notch { 58.0 } else { 46.0 };
         let fit = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
@@ -772,6 +775,10 @@ mod preview {
         })
     }
 
+    fn source(name: &str, volume: f32, muted: bool, active: bool) -> crate::audio::Source {
+        crate::audio::Source { name: name.into(), volume, muted, active, master: name == "System" }
+    }
+
     pub fn media(active: bool) -> Media {
         if !active {
             return Media::default();
@@ -797,8 +804,15 @@ mod preview {
             can_toggle: true,
             art: Some(std::sync::Arc::new(Art { id: 1, size, bgra })),
             can_seek: true,
-            volume: 0.62,
-            muted: false,
+            app: "BitChord.exe".into(),
+            sources: vec![
+                source("System", 0.62, false, true),
+                source("System sounds", 1.0, false, true),
+                source("BitChord", 0.45, false, true),
+                source("chrome", 0.8, false, true),
+                source("Discord", 0.3, true, false),
+            ],
+            app_source: Some(2),
             read_at: None,
         }
     }
@@ -824,6 +838,7 @@ mod preview {
         let mut island = Island::new(style);
         island.hovered = open;
         island.dock = dock;
+        island.source_rows = 5;
         island.retarget();
         island.w.snap();
         island.h.snap();
@@ -864,6 +879,17 @@ mod preview {
     pub fn render_dock(style: Style, open: bool, dock: Option<crate::dashboard::Dock>, scale: f32, time: &str, report: &Report, media: &Media) -> (u32, u32, Vec<u8>) {
         let (island, clock, motion) = (island_with(style, open, dock), Clock::fixed(time), settled(open, time));
         shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, time: 0.4 })
+    }
+
+    /// The volume dock with the audio sources opened.
+    pub fn render_sources(scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
+        let mut island = island_with(Style::Notch, true, Some(crate::dashboard::Dock::Music));
+        island.sources_open = true;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let (clock, motion) = (Clock::fixed("12:44"), settled(true, "12:44"));
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, time: 0.3 })
     }
 
     /// The collapsed notch while music plays.
@@ -961,6 +987,7 @@ mod preview {
             ("open_1x", render_state(Style::Notch, true, 1.0, "12:44", &ready)),
             ("open_wide", render_state(Style::Notch, true, 2.0, "12:44 PM", &ready)),
             ("dock_music", render_dock(Style::Notch, true, Some(Dock::Music), 2.0, "12:44", &ready, &media(true))),
+            ("dock_sources", render_sources(2.0, &ready)),
             ("dock_clock", render_dock(Style::Notch, true, Some(Dock::Clock), 2.0, "12:44", &ready, &media(true))),
             ("dock_weather", render_dock(Style::Notch, true, Some(Dock::Weather), 2.0, "12:44", &ready, &media(true))),
             ("dock_system", render_dock(Style::Notch, true, Some(Dock::System), 2.0, "12:44", &ready, &media(true))),

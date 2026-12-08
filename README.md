@@ -19,7 +19,7 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 
 - Music playing: the collapsed notch shows the cover and moving bars beside the time
 - Hover: expand into the dashboard (clock and week, weather, CPU and memory, music)
-- Music: previous, play/pause, next, click or drag the wave to seek; click the player row for a volume slider (another dock)
+- Music: previous, play/pause, next, click or drag the wave to seek; click the player row for the music app's own volume, with an arrow that opens a volume slider for every app making sound
 - Left click: pin open or closed
 - Click the clock, weather or system card: a dock opens under the music player (a month calendar, the next hours, network and drives). Click again to close it. On the weather card, click the city name to change the city
 - Right click: quit
@@ -33,6 +33,7 @@ Put your city on the first line of `%APPDATA%\Lumi\city.txt`. It shows in the op
 - `clock.rs`: formatted time and date, week number, minute timer maths
 - `dashboard.rs`: where the three cards sit, greeting, uptime text
 - `system.rs`: CPU, memory, uptime, network speed and drive space
+- `audio.rs`: per-app volume (audio sessions)
 - `media.rs`: what's playing (Windows media session), cover art, button presses
 - `motion.rs`: the bouncy clock animation
 - `weather.rs`: Open-Meteo weather on a background thread (WinHTTP)

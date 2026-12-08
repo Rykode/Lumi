@@ -46,7 +46,7 @@ impl Gfx {
         self.system_card(scene, o, visible(&layout::SYSTEM), pop(motion.open_date.value));
         self.media_panel(scene, o, visible(&layout::MEDIA), pop(motion.open_date.value));
         let dock = scene.island.dock.unwrap_or(scene.island.last_dock);
-        self.dock_panel(scene, o, visible(&dock.card()), pop(motion.open_date.value));
+        self.dock_panel(scene, o, visible(&scene.island.dock_card(dock)), pop(motion.open_date.value));
     }
 
     pub(super) fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
@@ -130,7 +130,7 @@ impl Gfx {
             Some(brush) => unsafe { self.ctx.FillRoundedRectangle(&corners, &brush) },
             None => {
                 self.fill_round((x, y), (size, size), radius, TRACK, alpha);
-                self.text_at(&utf16("\u{266a}"), note, self.look.suffix, alpha, (x + size / 2.0, y + size * 0.78), Align::Center);
+                self.text_at(&utf16("\u{266a}"), note, self.look.suffix, alpha, (x + size / 2.0, y + size * 0.64), Align::Center);
             }
         }
     }

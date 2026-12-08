@@ -73,11 +73,9 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
     let shown = with_island(|i| {
         let height = i.rect().3 - i.rect().1;
         let past = |c: &dashboard::Card| height >= c.y + c.h + 8.0;
-        Shown {
-            player: past(&dashboard::MEDIA),
-            cards: past(&dashboard::CLOCK),
-            dock: i.dock.filter(|d| past(&d.card())),
-        }
+        let dock = i.dock.filter(|d| past(&i.dock_card(*d)));
+        let rows = if dock == Some(Dock::Music) && i.sources_open { i.source_rows.min(dashboard::MAX_SOURCES) } else { 0 };
+        Shown { player: past(&dashboard::MEDIA), cards: past(&dashboard::CLOCK), dock, sources: rows }
     });
     let hit = dashboard::hit(dx, dy, shown)?;
     let live = match hit {
@@ -101,14 +99,21 @@ fn command_for(button: Button) -> Command {
     }
 }
 
-/// Sends the volume for a pointer at window pixel `x`, if it moved enough to matter.
-fn set_volume_from(x: i32) {
-    let level = dashboard::VOLUME.value_at(point(x));
+/// Sends the volume of the slider `hit` for a pointer at window pixel `x`, if it moved enough to matter.
+fn set_volume_from(hit: Hit, x: i32) {
+    let slider = match hit {
+        Hit::Source(i) => dashboard::source_slider(i),
+        _ => dashboard::VOLUME,
+    };
+    let level = slider.value_at(point(x));
     let last = LAST_VOLUME.get();
     // The ends always count, but only once, so dragging past one does not flood the worker.
     if (level - last).abs() >= 0.01 || ((level == 0.0 || level == 1.0) && level != last) {
         LAST_VOLUME.set(level);
-        media::send(Command::Volume(level));
+        media::send(match hit {
+            Hit::Source(i) => Command::SourceVolume(i, level),
+            _ => Command::Volume(level),
+        });
     }
 }
 
@@ -225,8 +230,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 with_island(|i| i.hovered = true);
                 // Only while the button is still down, so a lost release cannot keep changing the volume.
-                if DRAG.get() == Some(Hit::Volume) && wparam.0 & 1 != 0 /* MK_LBUTTON */ {
-                    set_volume_from(lparam.0 as i16 as i32);
+                if let Some(drag @ (Hit::Volume | Hit::Source(_))) = DRAG.get()
+                    && wparam.0 & 1 != 0 /* MK_LBUTTON */
+                {
+                    set_volume_from(drag, lparam.0 as i16 as i32);
                 }
                 LRESULT(0)
             }
@@ -240,13 +247,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             WM_LBUTTONDOWN => {
                 let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
-                if let Some(hit @ (Hit::Seek | Hit::Volume)) = live_hit(x, y) {
+                if let Some(hit @ (Hit::Seek | Hit::Volume | Hit::Source(_))) = live_hit(x, y) {
                     DRAG.set(Some(hit));
                     SetCapture(hwnd);
-                    if hit == Hit::Volume {
+                    if hit != Hit::Seek {
                         // Forget the last level, so a click at the same spot still counts.
                         LAST_VOLUME.set(-1.0);
-                        set_volume_from(x);
+                        set_volume_from(hit, x);
                     }
                 }
                 LRESULT(0)
@@ -263,13 +270,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                                     media::send(Command::SeekMs((dashboard::SEEK.value_at(point(x)) * length as f32) as u64));
                                 }
                             }
-                            _ => set_volume_from(x),
+                            other => set_volume_from(other, x),
                         }
                         // If the drag ended outside the notch, let it close now.
                         track_leave(hwnd);
                     }
                     None => match live_hit(x, y) {
                         Some(Hit::Button(button)) => media::send(command_for(button)),
+                        Some(Hit::Arrow) => {
+                            with_island(|i| i.sources_open = !i.sources_open);
+                            media::poll();
+                        }
                         Some(Hit::Player) => {
                             toggle_dock(Dock::Music);
                             // The volume may have changed since the last read.

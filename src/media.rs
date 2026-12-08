@@ -1,8 +1,10 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::audio::{self, Source};
 
 use windows::{
     Foundation::TypedEventHandler,
@@ -11,9 +13,8 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
         Graphics::Imaging::*,
-        Media::Audio::{Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eMultimedia, eRender},
         System::{
-            Com::{CLSCTX_ALL, CLSCTX_INPROC_SERVER, CoCreateInstance},
+            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
             WinRT::{RO_INIT_MULTITHREADED, RoInitialize},
         },
         UI::WindowsAndMessaging::{PostMessageW, WM_APP},
@@ -48,9 +49,12 @@ pub struct Media {
     pub can_next: bool,
     pub can_toggle: bool,
     pub can_seek: bool,
-    /// The system volume (0.0 to 1.0) and whether it is muted; read even when nothing is playing.
-    pub volume: f32,
-    pub muted: bool,
+    /// The app id of the playing session, as Windows reports it.
+    pub app: String,
+    /// Audio sources with their volumes (system first), read only while the volume dock is open.
+    pub sources: Vec<Source>,
+    /// Which of them is the music app, when it can be told.
+    pub app_source: Option<usize>,
     pub art: Option<Arc<Art>>,
     pub read_at: Option<Instant>,
 }
@@ -78,8 +82,10 @@ pub enum Command {
     PlayPause,
     Next,
     SeekMs(u64),
-    /// The system volume, 0.0 to 1.0.
+    /// The music app's volume, 0.0 to 1.0.
     Volume(f32),
+    /// The volume of the audio source at this index of `Media::sources`.
+    SourceVolume(usize, f32),
 }
 
 /// "3:07", or "1:02:03" for long tracks.
@@ -115,9 +121,18 @@ pub fn enabled(command: Command) -> bool {
         Command::Next => 2,
         Command::SeekMs(_) => 3,
         // The system volume does not need a player.
-        Command::Volume(_) => return true,
+        Command::Volume(_) | Command::SourceVolume(..) => return true,
     };
     ENABLED.load(Ordering::Relaxed) >> bit & 1 == 1
+}
+
+/// Whether the worker should read the audio sources (only while the volume dock is open).
+static WATCH_AUDIO: AtomicBool = AtomicBool::new(false);
+
+pub fn watch_audio(on: bool) {
+    if WATCH_AUDIO.swap(on, Ordering::Relaxed) != on && on {
+        poll();
+    }
 }
 
 /// Asks the worker to read again, for things that change without an event (the volume).
@@ -213,7 +228,10 @@ pub fn start(hwnd: HWND) {
                 Some(a) => read(&a.session, &mut art_cache, &mut art_id).unwrap_or_default(),
                 None => Media::default(),
             };
-            (media.volume, media.muted) = read_volume();
+            if WATCH_AUDIO.load(Ordering::Relaxed) {
+                media.sources = audio::read_sources();
+                media.app_source = audio::app_index(&media.sources, &media.app);
+            }
             // A cover that has not arrived yet is looked for again for a few seconds.
             misses = if media.active && media.art.is_none() { misses + 1 } else { 0 };
             publish_controls(&media);
@@ -276,7 +294,17 @@ fn attach(session: GlobalSystemMediaTransportControlsSession, tx: &Sender<Msg>) 
 
 fn perform(attached: Option<&Attached>, command: Command) {
     match command {
-        Command::Volume(level) => set_volume(level),
+        Command::Volume(level) => {
+            let now = current();
+            if let Some(source) = now.app_source.and_then(|i| now.sources.get(i)) {
+                audio::set_volume(&source.name, source.master, level);
+            }
+        }
+        Command::SourceVolume(index, level) => {
+            if let Some(source) = current().sources.get(index) {
+                audio::set_volume(&source.name, source.master, level);
+            }
+        }
         other => {
             if let Some(a) = attached {
                 let _ = run(&a.session, other);
@@ -291,39 +319,13 @@ fn run(session: &GlobalSystemMediaTransportControlsSession, command: Command) ->
         Command::PlayPause => session.TryTogglePlayPauseAsync()?.join(),
         Command::Next => session.TrySkipNextAsync()?.join(),
         Command::SeekMs(ms) => seek(session, ms),
-        Command::Volume(_) => Ok(false),
+        Command::Volume(_) | Command::SourceVolume(..) => Ok(false),
     }
 }
 
 fn seek(session: &GlobalSystemMediaTransportControlsSession, ms: u64) -> Result<bool> {
     let start = session.GetTimelineProperties()?.StartTime()?.duration;
     session.TryChangePlaybackPositionAsync(start + ms as i64 * 10_000)?.join()
-}
-
-fn endpoint() -> Option<IAudioEndpointVolume> {
-    unsafe {
-        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
-        devices.GetDefaultAudioEndpoint(eRender, eMultimedia).ok()?.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()
-    }
-}
-
-fn read_volume() -> (f32, bool) {
-    let Some(volume) = endpoint() else {
-        return (0.0, false);
-    };
-    unsafe { (volume.GetMasterVolumeLevelScalar().unwrap_or(0.0), volume.GetMute().is_ok_and(|m| m.as_bool())) }
-}
-
-fn set_volume(level: f32) {
-    if let Some(volume) = endpoint() {
-        unsafe {
-            let _ = volume.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null());
-            // Dragging the slider up from a muted state means the user wants to hear it.
-            if level > 0.0 {
-                let _ = volume.SetMute(false, std::ptr::null());
-            }
-        }
-    }
 }
 
 /// 100 ns ticks between 1601 and 1970, which is where Windows media timestamps start.
@@ -386,8 +388,9 @@ fn read(
         can_previous: enabled(|c| c.IsPreviousEnabled()),
         can_next: enabled(|c| c.IsNextEnabled()),
         can_toggle: enabled(|c| c.IsPlayPauseToggleEnabled()),
-        volume: 0.0,
-        muted: false,
+        app: session.SourceAppUserModelId().map(text).unwrap_or_default(),
+        sources: Vec::new(),
+        app_source: None,
         can_seek: enabled(|c| c.IsPlaybackPositionEnabled()),
         art,
         read_at: Some(Instant::now()),

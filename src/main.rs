@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod city_dialog;
+mod audio;
 mod clock;
 mod dashboard;
 mod gfx;
@@ -92,7 +93,7 @@ fn main() -> Result<()> {
 
             if MEDIA_TICK.replace(false) {
                 media = media::current();
-                // The collapsed notch shows no media, so only an open one needs the redraw.
+                // A closed notch redraws on the music timer and spring, so only an open one needs this.
                 redraw |= stats_on;
             }
 
@@ -149,6 +150,11 @@ fn main() -> Result<()> {
             // The wave moves only while it is on screen and music is playing.
             let playing = media.active && media.playing;
             motion.set_music(playing);
+            // The audio sources are read only while the volume dock is open.
+            media::watch_audio(with_island(|i| {
+                i.source_rows = media.sources.len().clamp(1, dashboard::MAX_SOURCES);
+                i.dock == Some(dashboard::Dock::Music)
+            }));
             if stats_on {
                 motion.set_playing(playing);
             } else {

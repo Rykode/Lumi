@@ -30,7 +30,7 @@ impl Dock {
         match self {
             Dock::Clock => 204.0,
             Dock::Weather | Dock::System => 84.0,
-            Dock::Music => 44.0,
+            Dock::Music => DOCK_HEADER,
         }
     }
 
@@ -92,7 +92,26 @@ impl Slider {
 /// The music progress line in the player.
 pub const SEEK: Slider = Slider { x0: MEDIA.x + 72.0, x1: MEDIA.x + 292.0, y: MEDIA.y + 52.0 };
 /// The system volume line in the dock.
-pub const VOLUME: Slider = Slider { x0: -246.0 + 58.0, x1: -246.0 + 410.0, y: DOCK_Y + 22.0 };
+/// Height of the volume dock's first row; the audio sources open below it.
+pub const DOCK_HEADER: f32 = 44.0;
+pub const SOURCE_ROW: f32 = 26.0;
+pub const MAX_SOURCES: usize = 6;
+
+/// Extra dock height for `rows` audio sources.
+pub fn sources_height(rows: usize) -> f32 {
+    8.0 + rows.clamp(1, MAX_SOURCES) as f32 * SOURCE_ROW + 6.0
+}
+
+/// The music app's volume, in the volume dock's first row.
+pub const VOLUME: Slider = Slider { x0: -246.0 + 58.0, x1: -246.0 + 350.0, y: DOCK_Y + 22.0 };
+
+/// One audio source's volume, in the list that opens under the first row.
+pub fn source_slider(i: usize) -> Slider {
+    Slider { x0: -246.0 + 130.0, x1: -246.0 + 350.0, y: DOCK_Y + DOCK_HEADER + 8.0 + SOURCE_ROW * (i as f32 + 0.5) }
+}
+
+/// The arrow that opens the audio sources: centre and hit radius.
+pub const ARROW: (f32, f32, f32) = (-246.0 + 456.0, DOCK_Y + 22.0, 15.0);
 
 /// The city name on the weather card: clicking it changes the city.
 pub const CITY_LINE: Card = Card { x: WEATHER.x + 8.0, y: WEATHER.y + 96.0, w: 134.0, h: 24.0 };
@@ -103,6 +122,10 @@ pub enum Hit {
     Button(Button),
     Seek,
     Volume,
+    /// The volume of audio source `i` in the opened list.
+    Source(usize),
+    /// The arrow that opens and closes the audio sources.
+    Arrow,
     /// The rest of the player row, which opens and closes the volume dock.
     Player,
     /// One of the three top cards, which open and close their dock.
@@ -116,6 +139,8 @@ pub struct Shown {
     pub cards: bool,
     /// The dock that is open and drawn, if any.
     pub dock: Option<Dock>,
+    /// How many audio source rows are drawn under the volume dock's first row.
+    pub sources: usize,
 }
 
 pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
@@ -125,8 +150,17 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             return Some(Hit::Button(button));
         }
     }
-    if shown.dock == Some(Dock::Music) && VOLUME.hit(dx, dy) {
-        return Some(Hit::Volume);
+    if shown.dock == Some(Dock::Music) {
+        let (ax, ay, r) = ARROW;
+        if (dx - ax).powi(2) + (dy - ay).powi(2) <= r * r {
+            return Some(Hit::Arrow);
+        }
+        if VOLUME.hit(dx, dy) {
+            return Some(Hit::Volume);
+        }
+        if let Some(i) = (0..shown.sources).find(|&i| source_slider(i).hit(dx, dy)) {
+            return Some(Hit::Source(i));
+        }
     }
     if shown.player && SEEK.hit(dx, dy) {
         return Some(Hit::Seek);
@@ -286,7 +320,7 @@ mod tests {
         assert!(!WEATHER.contains(-100.0, 60.0));
     }
 
-    const BOTH: Shown = Shown { player: true, cards: true, dock: Some(Dock::Music) };
+    const BOTH: Shown = Shown { player: true, cards: true, dock: Some(Dock::Music), sources: 3 };
 
     #[test]
     fn buttons_sit_inside_the_player_and_do_not_overlap() {
@@ -324,6 +358,25 @@ mod tests {
         assert_eq!(hit(SYSTEM.x + 20.0, SYSTEM.y + 20.0, BOTH), Some(Hit::Card(Dock::System)));
         assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, Shown { cards: false, ..BOTH }), None);
         assert!(WEATHER.contains(CITY_LINE.x, CITY_LINE.y) && WEATHER.contains(CITY_LINE.x + CITY_LINE.w, CITY_LINE.y + CITY_LINE.h));
+    }
+
+    #[test]
+    fn the_arrow_and_source_rows_belong_to_the_volume_dock() {
+        let (ax, ay, _) = ARROW;
+        assert_eq!(hit(ax, ay, BOTH), Some(Hit::Arrow));
+        assert_eq!(hit(ax, ay, Shown { dock: Some(Dock::Clock), ..BOTH }), None);
+        let row = |i: usize| (source_slider(i).x0 + 50.0, source_slider(i).y);
+        for i in 0..3 {
+            assert_eq!(hit(row(i).0, row(i).1, BOTH), Some(Hit::Source(i)));
+        }
+        // Rows that are not drawn cannot be hit, and rows do not touch the first row's slider.
+        assert_eq!(hit(row(3).0, row(3).1, BOTH), None);
+        assert_eq!(hit(row(0).0, row(0).1, Shown { sources: 0, ..BOTH }), None);
+        assert!(source_slider(0).y - VOLUME.y >= 22.0);
+        // The arrow does not overlap the first slider or its percentage.
+        assert!(ARROW.0 - ARROW.2 > VOLUME.x1 + 8.0);
+        assert!(sources_height(MAX_SOURCES) > sources_height(1));
+        assert_eq!(sources_height(0), sources_height(1));
     }
 
     #[test]
