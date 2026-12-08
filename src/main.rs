@@ -541,7 +541,7 @@ fn pick_download(pick: &mut Option<String>, step: i32) -> Option<live::Kind> {
     if count == 0 {
         return None;
     }
-    let at = pick.as_ref().and_then(|n| items.iter().position(|i| &i.name == n));
+    let at = pick.as_ref().and_then(|n| items.iter().position(|i| &i.key == n));
     if at.is_none() {
         *pick = None;
     }
@@ -549,7 +549,7 @@ fn pick_download(pick: &mut Option<String>, step: i32) -> Option<live::Kind> {
     let to = if step == 0 { at.unwrap_or(0) } else { (at.unwrap_or(0) as i32 + step).rem_euclid(count as i32) as usize };
     let item = items.into_iter().nth(to)?;
     if step != 0 {
-        *pick = Some(item.name.clone());
+        *pick = Some(item.key.clone());
     }
     Some(live::Kind::Download { name: item.name, bytes: item.bytes, total: item.total, speed: item.speed, count, paused: item.paused, idle })
 }

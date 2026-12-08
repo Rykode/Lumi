@@ -1,7 +1,9 @@
 //! Downloads in progress, for the notch: the unfinished files in the Downloads folder are watched once
 //! a second: from browsers (`.crdownload` from Chrome, Edge and Brave, `.part` from Firefox,
 //! `.opdownload` from Opera) and from download managers (`.fdmdownload` from Free Download Manager,
-//! `.!qB`, `.!ut`, `.td`, `.bc!`). Only file names and sizes are read, never the contents.
+//! `.!qB`, `.!ut`, `.td`, `.bc!`), aria2's control files, and any other file in a watched folder that is
+//! growing. The folders come from the browsers' own settings as well as Downloads. Only file names and
+//! sizes are read, never the contents.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -17,7 +19,9 @@ use windows::Win32::{
 pub const WM_DOWNLOAD: u32 = WM_APP + 8;
 
 /// The endings browsers give a file while it is still arriving.
-const PARTIAL: [&str; 10] = [".crdownload", ".part", ".download", ".opdownload", ".partial", ".fdmdownload", ".!qb", ".!ut", ".td", ".bc!"];
+const PARTIAL: [&str; 13] = [".crdownload", ".part", ".download", ".opdownload", ".partial", ".fdmdownload", ".!qb", ".!ut", ".!bt", ".td", ".bc!", ".xltd", ".downloading"];
+/// A file with no such ending counts as a download once it is this big and has grown between two looks.
+const GROWING_MIN: u64 = 1_000_000;
 /// A partial file that has not been written to for this long is a leftover, not a download.
 const STALE_AFTER: Duration = Duration::from_secs(20);
 /// A download that shows no sign of life for this long is over (or stopped).
@@ -31,6 +35,8 @@ const MISS_KEEP: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
+    /// Tells it from the others, even when two come from different sources under one name.
+    pub key: String,
     pub name: String,
     /// What has arrived (an estimate for a download manager that reserves the whole file at once).
     pub bytes: u64,
@@ -93,18 +99,29 @@ pub struct Seen {
     pub manager: Option<&'static str>,
     /// Where the file is, to see how much of it has been filled in.
     pub path: PathBuf,
+    /// Not a partial file at all, only a file that was seen growing.
+    pub generic: bool,
+}
+
+impl Seen {
+    /// Where it is and what it is becoming: one per download, whoever writes it.
+    pub fn key(&self) -> String {
+        format!("{}\u{0}{}", self.path.display(), self.name)
+    }
 }
 
 /// The program that writes partial files of this kind, for the ones that reserve their size up front.
 pub fn manager_of(file: &str) -> Option<&'static str> {
     let lower = file.to_lowercase();
-    [(".fdmdownload", "fdm.exe"), (".!qb", "qbittorrent.exe"), (".!ut", "utorrent.exe"), (".bc!", "bitcomet.exe"), (".td", "thunder.exe")]
+    [(".fdmdownload", "fdm.exe"), (".!qb", "qbittorrent.exe"), (".!ut", "utorrent.exe"), (".!bt", "bittorrent.exe"), (".bc!", "bitcomet.exe"), (".td", "thunder.exe"), (".xltd", "thunder.exe"), (".aria2", "aria2c.exe")]
         .into_iter()
         .find(|(ext, _)| lower.ends_with(ext))
         .map(|(_, exe)| exe)
 }
 
 struct Track {
+    name: String,
+    generic: bool,
     first_bytes: u64,
     last_bytes: u64,
     at: Instant,
@@ -136,6 +153,8 @@ pub struct Tracker {
     known: HashMap<String, Track>,
     /// Says whether a finished file of that name is there; without it, a file that is gone is finished.
     pub exists: Option<Exists>,
+    /// The sizes of files that are not partial ones, to see which are growing.
+    sizes: HashMap<String, u64>,
 }
 
 impl Tracker {
@@ -148,18 +167,29 @@ impl Tracker {
         // busy writing. A directory listing can lag behind a file that is open for writing, so one
         // quiet moment does not end it; a leftover from long ago never starts.
         let mut fresh: Vec<&Seen> = Vec::new();
+        let mut growing: Vec<String> = Vec::new();
+        let mut sizes: HashMap<String, u64> = HashMap::new();
+        for seen in scan.iter().filter(|s| s.generic) {
+            if self.sizes.get(&seen.key()).is_some_and(|before| seen.bytes > *before) && seen.bytes >= GROWING_MIN {
+                growing.push(seen.key());
+            }
+            sizes.insert(seen.key(), seen.bytes);
+        }
+        self.sizes = sizes;
         for seen in scan {
             let io = seen.manager.and_then(written);
-            let alive = match self.known.get_mut(&seen.name) {
+            let alive = match self.known.get_mut(&seen.key()) {
                 Some(t) => {
-                    if seen.fresh || seen.bytes != t.last_bytes || io.is_some_and(|i| i > t.io_seen) {
+                    if (seen.fresh && !seen.generic) || seen.bytes != t.last_bytes || io.is_some_and(|i| i > t.io_seen) {
                         t.active_at = now;
                     }
                     t.io_seen = io.unwrap_or(t.io_seen);
-                    now.duration_since(t.active_at) < GRACE || now.duration_since(t.moved_at) < PAUSE_KEEP
+                    // A file that only grew has no pause: it is a download until it stops.
+                    now.duration_since(t.active_at) < GRACE || (!seen.generic && now.duration_since(t.moved_at) < PAUSE_KEEP)
                 }
                 // A file the app has not met (it was just restarted, or a torrent whose file is not touched
                 // on disk) counts when its manager is running and the file is part-filled: under way, or paused.
+                None if seen.generic => growing.contains(&seen.key()),
                 None => seen.fresh || (io.is_some() && filled(seen).is_some_and(|f| f > 0.0 && f < 0.995)),
             };
             if alive {
@@ -169,14 +199,14 @@ impl Tracker {
         let still: Vec<String> = self.known.iter().filter(|(_, t)| t.paused).map(|(n, _)| n.clone()).collect();
         for seen in &fresh {
             let io = seen.manager.and_then(written);
-            let t = self.known.entry(seen.name.clone()).or_insert(Track { first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: if seen.fresh { now } else { now.checked_sub(PAUSE_AFTER).unwrap_or(now) }, shown: 0, paused: false, last: None, missing: None });
+            let t = self.known.entry(seen.key()).or_insert(Track { name: seen.name.clone(), generic: seen.generic, first_bytes: seen.bytes, last_bytes: seen.bytes, at: now, speed: 0.0, io_last: io.unwrap_or(0), progress: 0, grew: false, active_at: now, io_seen: io.unwrap_or(0), moved_at: if seen.fresh || seen.generic { now } else { now.checked_sub(PAUSE_AFTER).unwrap_or(now) }, shown: 0, paused: false, last: None, missing: None });
             let dt = now.duration_since(t.at).as_secs_f64().max(0.05);
             if seen.bytes != t.first_bytes {
                 t.grew = true;
             }
             // Downloads of the same manager share what it writes.
             // Only the ones that are going count: a paused one writes nothing.
-            let sharing = fresh.iter().filter(|o| o.manager == seen.manager && o.manager.is_some() && !still.contains(&o.name)).count().max(1) as u64;
+            let sharing = fresh.iter().filter(|o| o.manager == seen.manager && o.manager.is_some() && !still.contains(&o.key())).count().max(1) as u64;
             let was_paused = t.paused;
             let reserved = seen.manager.is_some() && io.is_some() && !t.grew;
             let mut moved = seen.bytes != t.last_bytes;
@@ -205,14 +235,14 @@ impl Tracker {
             if moved {
                 t.moved_at = now;
             }
-            let paused = now.duration_since(t.moved_at) >= PAUSE_AFTER;
+            let paused = !t.generic && now.duration_since(t.moved_at) >= PAUSE_AFTER;
             if paused {
                 t.speed = 0.0;
             }
             t.paused = paused;
             t.last_bytes = seen.bytes;
             t.at = now;
-            let item = Item { name: seen.name.clone(), bytes, total, speed: t.speed, paused };
+            let item = Item { key: seen.key(), name: seen.name.clone(), bytes, total, speed: t.speed, paused };
             t.last = Some(item.clone());
             t.missing = None;
             active.push(item);
@@ -221,12 +251,12 @@ impl Tracker {
         let exists = &self.exists;
         let mut ghosts: Vec<Item> = Vec::new();
         self.known.retain(|name, t| {
-            if active.iter().any(|i| &i.name == name) {
+            if active.iter().any(|i| &i.key == name) {
                 return true;
             }
             // A file that is not finished may only be out of sight for a moment (a pause can do that): keep
             // showing it, paused, for a little while before letting it go.
-            let finished = exists.as_ref().is_none_or(|f| f(name));
+            let finished = exists.as_ref().is_none_or(|f| f(&t.name));
             if !finished {
                 let since = *t.missing.get_or_insert(now);
                 if now.duration_since(since) < MISS_KEEP
@@ -238,7 +268,7 @@ impl Tracker {
                     return true;
                 }
             }
-            gone.push(name.clone());
+            gone.push(t.name.clone());
             false
         });
         active.extend(ghosts);
@@ -390,10 +420,98 @@ pub fn toggle_folder(dir: &std::path::Path) {
     }
 }
 
-/// Every folder watched: Downloads, then the ones that were added.
+static AUTO: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// The folders other programs save into, as far as their own settings say: the browsers' download folders
+/// and where Free Download Manager last put a file.
+pub fn auto_folders() -> Vec<PathBuf> {
+    AUTO.lock().map(|a| a.clone()).unwrap_or_default()
+}
+
+/// The folder paths that a Chrome-family `Preferences` file or Firefox `prefs.js` gives for downloads.
+fn pref_folders(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    // Chrome, Edge, Brave, Vivaldi, Opera: "default_directory":"C:\path". Firefox: "browser.download.dir", "C:\path".
+    for key in ["\"default_directory\":\"", "\"browser.download.dir\", \""] {
+        let mut rest = text;
+        while let Some(at) = rest.find(key) {
+            rest = &rest[at + key.len()..];
+            let mut value = String::new();
+            let mut chars = rest.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '"' => break,
+                    '\\' => match chars.next() {
+                        Some('/') => value.push('/'),
+                        Some('\\') => value.push('\\'),
+                        Some(other) => value.push(other),
+                        None => break,
+                    },
+                    c => value.push(c),
+                }
+            }
+            if !value.is_empty() && !out.contains(&value) {
+                out.push(value);
+            }
+        }
+    }
+    out
+}
+
+/// Looks for the folders other programs download into. Reads settings files only.
+fn find_auto_folders() -> Vec<PathBuf> {
+    let mut candidates: Vec<String> = Vec::new();
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
+    let mut files: Vec<PathBuf> = Vec::new();
+    if let Some(local) = &local {
+        for base in ["Google/Chrome", "Microsoft/Edge", "BraveSoftware/Brave-Browser", "Vivaldi", "Chromium"] {
+            let data = local.join(base).join("User Data");
+            files.push(data.join("Default").join("Preferences"));
+            if let Ok(entries) = std::fs::read_dir(&data) {
+                files.extend(entries.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("Profile ")).map(|e| e.path().join("Preferences")));
+            }
+        }
+    }
+    if let Some(roaming) = &roaming {
+        files.push(roaming.join("Opera Software").join("Opera Stable").join("Preferences"));
+        files.push(roaming.join("Opera Software").join("Opera GX Stable").join("Preferences"));
+        if let Ok(entries) = std::fs::read_dir(roaming.join("Mozilla").join("Firefox").join("Profiles")) {
+            files.extend(entries.flatten().map(|e| e.path().join("prefs.js")));
+        }
+    }
+    for file in files {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            candidates.extend(pref_folders(&text));
+        }
+    }
+    if let Some(local) = &local
+        && let Ok(text) = std::fs::read_to_string(local.join("Softdeluxe").join("Free Download Manager").join("settings.ini"))
+        && let Some(line) = text.lines().find_map(|l| l.strip_prefix("lastMovePath="))
+    {
+        candidates.push(line.trim().trim_start_matches("file:///").to_string());
+    }
+    let mut out: Vec<PathBuf> = Vec::new();
+    for c in candidates {
+        let path = PathBuf::from(c);
+        if path.is_dir() && !out.iter().any(|p| p.as_os_str().eq_ignore_ascii_case(path.as_os_str())) {
+            out.push(path);
+        }
+    }
+    out
+}
+
+fn refresh_auto_folders() {
+    let found = find_auto_folders();
+    if let Ok(mut a) = AUTO.lock() {
+        *a = found;
+    }
+}
+
+/// Every folder watched: Downloads, the ones the browsers and managers use, then the ones that were added.
 fn watched() -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = downloads_folder().into_iter().collect();
-    for dir in extra_folders() {
+    for dir in auto_folders().into_iter().chain(extra_folders()) {
         if !all.iter().any(|p| p.as_os_str().eq_ignore_ascii_case(dir.as_os_str())) {
             all.push(dir);
         }
@@ -448,6 +566,9 @@ pub fn choose_folders(owner: HWND) -> bool {
         };
         let downloads = downloads_folder().map_or_else(|| "Downloads".to_string(), |d| d.display().to_string());
         let _ = AppendMenuW(menu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, &HSTRING::from(downloads));
+        for dir in auto_folders() {
+            let _ = AppendMenuW(menu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, &HSTRING::from(format!("{} (found)", dir.display())));
+        }
         for (i, dir) in extra.iter().enumerate() {
             let _ = AppendMenuW(menu, MF_STRING | MF_CHECKED, 100 + i, &HSTRING::from(dir.display().to_string()));
         }
@@ -473,22 +594,34 @@ pub fn choose_folders(owner: HWND) -> bool {
     }
 }
 
-/// The partial files in `dir`.
+/// What is arriving in `dir`: partial files, aria2's files, and any other file that might be growing.
 fn scan(dir: &std::path::Path, now: SystemTime) -> Vec<Seen> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    entries
-        .flatten()
-        .filter_map(|e| {
-            let file = e.file_name().to_string_lossy().into_owned();
-            let name = final_name(&file)?;
-            // The listing's own size and time lag behind a file that is open for writing, so ask the file.
-            let meta = std::fs::metadata(e.path()).ok().filter(|m| m.is_file())?;
-            let fresh = meta.modified().ok().and_then(|t| now.duration_since(t).ok()).is_none_or(|age| age < STALE_AFTER);
-            Some(Seen { name, bytes: meta.len(), fresh, manager: manager_of(&file), path: e.path() })
-        })
-        .collect()
+    let age_ok = |meta: &std::fs::Metadata| meta.modified().ok().and_then(|t| now.duration_since(t).ok()).is_none_or(|age| age < STALE_AFTER);
+    let mut found = Vec::new();
+    for entry in entries.flatten().take(3000) {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        let lower = file.to_lowercase();
+        // The listing's own size and time lag behind a file that is open for writing, so ask the file.
+        let seen = if let Some(name) = final_name(&file) {
+            std::fs::metadata(entry.path()).ok().filter(|m| m.is_file()).map(|meta| Seen { name, bytes: meta.len(), fresh: age_ok(&meta), manager: manager_of(&file), path: entry.path(), generic: false })
+        } else if let Some(real) = lower.strip_suffix(".aria2").map(|_| file[..file.len() - 6].to_string()).filter(|r| !r.is_empty()) {
+            // aria2 keeps a control file beside the file it is filling, which is named as it will stay.
+            let path = dir.join(&real);
+            std::fs::metadata(&path).ok().filter(|m| m.is_file()).map(|meta| Seen { name: real, bytes: meta.len(), fresh: age_ok(&meta), manager: manager_of(&file), path, generic: false })
+        } else if lower == "desktop.ini" || file.starts_with("~$") || file.starts_with('.') {
+            None
+        } else {
+            std::fs::metadata(entry.path()).ok().filter(|m| m.is_file()).map(|meta| Seen { name: file.clone(), bytes: meta.len(), fresh: age_ok(&meta), manager: None, path: entry.path(), generic: true })
+        };
+        found.extend(seen);
+    }
+    // aria2's file is also seen on its own as a file of unknown kind: the control file wins.
+    let claimed: Vec<PathBuf> = found.iter().filter(|s| !s.generic).map(|s| s.path.clone()).collect();
+    found.retain(|s| !s.generic || !claimed.contains(&s.path));
+    found
 }
 
 fn new_tracker() -> Tracker {
@@ -501,7 +634,12 @@ pub fn start(hwnd: HWND) {
     std::thread::spawn(move || {
         let mut tracker = new_tracker();
         let mut was_active = false;
+        let mut round = 0u32;
         loop {
+            if round.is_multiple_of(60) {
+                refresh_auto_folders();
+            }
+            round = round.wrapping_add(1);
             std::thread::sleep(Duration::from_millis(1000));
             if !ENABLED.load(Ordering::Relaxed) {
                 tracker = new_tracker();
@@ -677,8 +815,84 @@ mod tests {
         assert_eq!(last[0].name, "run.iso", "the going one comes first");
     }
 
+    #[test]
+    fn download_folders_come_out_of_browser_settings() {
+        let chrome = r#"{"download":{"default_directory":"D:\\Stuff\\Dl","prompt":false},"savefile":{"default_directory":"D:\\Stuff\\Dl"}}"#;
+        assert_eq!(pref_folders(chrome), [r"D:\Stuff\Dl"]);
+        let firefox = r#"user_pref("browser.download.dir", "E:\\Fox");
+user_pref("x", 1);"#;
+        assert_eq!(pref_folders(firefox), [r"E:\Fox"]);
+        assert!(pref_folders("{}").is_empty());
+    }
+
+    #[test]
+    fn downloads_of_the_same_name_from_different_sources_are_each_followed() {
+        let mut t = Tracker::default();
+        let t0 = Instant::now();
+        let none = |_: &str| None;
+        let file = |dir: &str, name: &str, bytes: u64| {
+            let mut s = seen(name, bytes, true, None);
+            s.path = PathBuf::from(dir).join(format!("{name}.crdownload"));
+            s
+        };
+        let a = |bytes| [file("C:/chrome", "movie.mkv", bytes), file("C:/edge", "movie.mkv", bytes * 2), file("C:/chrome", "other.zip", 5)];
+        t.update(t0, &a(1_000), &none, &no_look);
+        let (items, _) = t.update(t0 + Duration::from_secs(1), &a(3_000), &none, &no_look);
+        assert_eq!(items.len(), 3, "three downloads, two with one name");
+        let mut sizes: Vec<u64> = items.iter().filter(|i| i.name == "movie.mkv").map(|i| i.bytes).collect();
+        sizes.sort();
+        assert_eq!(sizes, [3_000, 6_000]);
+        let keys: std::collections::HashSet<_> = items.iter().map(|i| i.key.clone()).collect();
+        assert_eq!(keys.len(), 3);
+    }
+
+    #[test]
+    fn an_unknown_kind_of_file_counts_once_it_is_seen_growing_and_ends_when_it_stops() {
+        let mut t = Tracker::default();
+        let t0 = Instant::now();
+        let none = |_: &str| None;
+        let file = |bytes: u64| {
+            let mut s = seen("thing.bin", bytes, true, None);
+            s.generic = true;
+            [s]
+        };
+        let (a, _) = t.update(t0, &file(5_000_000), &none, &no_look);
+        assert!(a.is_empty(), "a file seen once is just a file");
+        let (a, _) = t.update(t0 + Duration::from_secs(1), &file(5_000_000), &none, &no_look);
+        assert!(a.is_empty(), "and one that is not changing stays a file");
+        let (a, _) = t.update(t0 + Duration::from_secs(2), &file(9_000_000), &none, &no_look);
+        assert_eq!(a.len(), 1, "growing makes it a download");
+        let (a, _) = t.update(t0 + Duration::from_secs(12), &file(9_000_000), &none, &no_look);
+        assert!(a.len() == 1 && !a[0].paused, "a quiet moment is not a pause for these");
+        let (a, gone) = t.update(t0 + Duration::from_secs(40), &file(9_000_000), &none, &no_look);
+        assert!(a.is_empty() && gone == ["thing.bin"], "it is done once it stops");
+        // Small files that grow, like logs, are left alone.
+        let mut small = seen("log.txt", 100, true, None);
+        small.generic = true;
+        let mut t = Tracker::default();
+        t.update(t0, std::slice::from_ref(&small), &none, &no_look);
+        small.bytes = 900;
+        assert!(t.update(t0 + Duration::from_secs(1), std::slice::from_ref(&small), &none, &no_look).0.is_empty());
+    }
+
+    #[test]
+    fn the_scan_finds_aria2_files_and_growing_candidates() {
+        let dir = std::env::temp_dir().join(format!("lumi-aria-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("game.iso"), vec![0u8; 4096]).unwrap();
+        std::fs::write(dir.join("game.iso.aria2"), b"x").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"hello").unwrap();
+        std::fs::write(dir.join("desktop.ini"), b"x").unwrap();
+        let mut found = scan(&dir, SystemTime::now());
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        let found: Vec<_> = found.into_iter().map(|s| (s.name, s.manager, s.generic)).collect();
+        assert_eq!(found, [("game.iso".to_string(), Some("aria2c.exe"), false), ("notes.txt".to_string(), None, true)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn seen(name: &str, bytes: u64, fresh: bool, manager: Option<&'static str>) -> Seen {
-        Seen { name: name.to_string(), bytes, fresh, manager, path: PathBuf::new() }
+        Seen { name: name.to_string(), bytes, fresh, manager, path: PathBuf::new(), generic: false }
     }
 
     #[test]
@@ -831,8 +1045,8 @@ mod tests {
         std::fs::write(dir.join("big.iso.crdownload"), vec![0u8; 2048]).unwrap();
         std::fs::write(dir.join("done.pdf"), b"x").unwrap();
         std::fs::write(dir.join("iso.fdmdownload"), b"x").unwrap();
-        let found = scan(&dir, SystemTime::now());
-        let mut found = found;
+        let mut found = scan(&dir, SystemTime::now());
+        found.retain(|s| !s.generic);
         found.sort_by(|a, b| a.name.cmp(&b.name));
         let found: Vec<_> = found.into_iter().map(|s| (s.name, s.bytes, s.fresh, s.manager, s.path.file_name().map(|n| n.to_string_lossy().into_owned()))).collect();
         assert_eq!(
