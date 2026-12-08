@@ -59,6 +59,7 @@ pub enum Control {
     Startup,
     HideFullscreen,
     AutoHide,
+    ChooseApps,
     Quit,
     Minimize,
     Close,
@@ -168,7 +169,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 49] = [
+    pub const ALL: [Control; 50] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -215,6 +216,7 @@ impl Control {
         Control::Startup,
         Control::HideFullscreen,
         Control::AutoHide,
+        Control::ChooseApps,
         Control::Quit,
         Control::Minimize,
         Control::Close,
@@ -304,6 +306,7 @@ const GENERAL: &[(&str, &[RowSpec])] = &[
             ("Date and weather when closed", Widget::Toggle(Control::Flanks)),
             ("Music when closed", Widget::Toggle(Control::Music)),
             ("Hide until hovered", Widget::Toggle(Control::AutoHide)),
+            ("Hide when these are maximized", Widget::Button(Control::ChooseApps, "Choose apps")),
         ],
     ),
     (

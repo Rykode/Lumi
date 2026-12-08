@@ -257,6 +257,11 @@ fn activate(hwnd: HWND, control: Control) {
         Control::Clipboard => super::update(|s| s.clipboard = !s.clipboard),
         Control::HideFullscreen => super::update(|s| s.hide_fullscreen = !s.hide_fullscreen),
         Control::AutoHide => super::update(|s| s.autohide = !s.autohide),
+        Control::ChooseApps => {
+            if crate::apps::choose(hwnd, &[hwnd]) {
+                crate::window::FULLSCREEN_TICK.set(true);
+            }
+        }
         Control::PopVolume => super::update(|s| s.pop_volume = !s.pop_volume),
         Control::PopCopy => super::update(|s| s.pop_copy = !s.pop_copy),
         Control::PopCaps => super::update(|s| s.pop_caps = !s.pop_caps),

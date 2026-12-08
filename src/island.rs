@@ -98,6 +98,8 @@ pub struct Island {
     pub typing: bool,
     /// When the pointer found the nudge: the notch shows, and opens once the pointer stays a moment.
     pub peek_since: Option<std::time::Instant>,
+    /// A chosen app is maximized in front, so the island hides like it does with auto-hide.
+    pub app_hide: bool,
 }
 
 impl Island {
@@ -127,6 +129,7 @@ impl Island {
             agent: 0,
             typing: false,
             peek_since: None,
+            app_hide: false,
         }
     }
 
@@ -148,10 +151,11 @@ impl Island {
     /// Switches between the notch and the pill, keeping hover and pin.
     pub fn set_style(&mut self, style: Style) {
         if self.style != style {
-            let (hovered, pinned, look) = (self.hovered, self.pinned, self.look);
+            let (hovered, pinned, look, app_hide) = (self.hovered, self.pinned, self.look, self.app_hide);
             *self = Island::with_look(style, look);
             self.hovered = hovered;
             self.pinned = pinned;
+            self.app_hide = app_hide;
         }
     }
 
@@ -186,7 +190,12 @@ impl Island {
 
     /// Whether only the nudge shows: auto-hide is on and nothing asks for the island.
     pub fn nudged(&self) -> bool {
-        self.look.autohide && !self.expanded() && self.peek_since.is_none() && self.live.is_none() && self.sensors == 0
+        self.autohide_on() && !self.expanded() && self.peek_since.is_none() && self.live.is_none() && self.sensors == 0
+    }
+
+    /// Whether the island hides behind its nudge: by the setting, or while a chosen app is maximized.
+    pub fn autohide_on(&self) -> bool {
+        self.look.autohide || self.app_hide
     }
 
     /// The size the island rests at while closed: the notch, or just the nudge.
@@ -196,7 +205,7 @@ impl Island {
 
     /// 0 while only the nudge shows, 1 once the closed notch is fully out, for fading its contents.
     pub fn revealed(&self) -> f32 {
-        if !self.look.autohide {
+        if !self.autohide_on() {
             return 1.0;
         }
         ((self.h.value - NUDGE.1) / (self.collapsed_height() - NUDGE.1).max(1.0)).clamp(0.0, 1.0)
@@ -205,7 +214,7 @@ impl Island {
     /// The pointer moved over the island. With auto-hide the first move only brings the notch out; it
     /// opens once the pointer has stayed a moment.
     pub fn pointer_moved(&mut self, now: std::time::Instant) {
-        if !self.look.autohide || self.expanded() {
+        if !self.autohide_on() || self.expanded() {
             self.hovered = true;
         } else if let Some(since) = self.peek_since {
             if now.duration_since(since) >= PEEK_DELAY {
@@ -581,6 +590,24 @@ mod tests {
         let mut plain = Island::new(Style::Notch);
         plain.pointer_moved(t0);
         assert!(plain.hovered && !plain.nudged() && plain.revealed() == 1.0);
+    }
+
+    #[test]
+    fn a_chosen_app_maximized_hides_the_island_like_auto_hide() {
+        let mut island = Island::new(Style::Notch);
+        island.retarget();
+        assert!(!island.nudged());
+        island.app_hide = true;
+        island.retarget();
+        assert!(island.nudged());
+        assert_eq!(island.h.target, NUDGE.1);
+        island.app_hide = false;
+        island.retarget();
+        assert!(!island.nudged());
+        assert_eq!(island.h.target, island.collapsed_size().1);
+        island.app_hide = true;
+        island.set_style(Style::Pill);
+        assert!(island.app_hide, "switching style keeps it");
     }
 
     #[test]

@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod notification_spike;
 mod agents;
+mod apps;
 mod audio;
 mod calendar;
 mod calendar_feed;
@@ -181,6 +182,11 @@ fn main() -> Result<()> {
                 if on != vis.fullscreen {
                     vis.set_fullscreen(on);
                     window::set_peek_timer(hwnd, on);
+                }
+                // A chosen app maximized in front keeps the notch behind its nudge.
+                let hide = apps::hiding_front_app(&[hwnd]);
+                if with_island(|i| std::mem::replace(&mut i.app_hide, hide)) != hide {
+                    redraw = true;
                 }
             }
             if PEEK_TICK.replace(false) && vis.fullscreen
