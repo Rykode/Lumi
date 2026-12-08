@@ -353,32 +353,32 @@ impl Gfx {
         }
     }
 
-    /// The collapsed notch while music plays: the cover on the left, moving bars on the right.
-    #[allow(clippy::too_many_arguments)]
-    fn now_playing(&self, media: &Media, style: Style, time: f32, alpha: f32, (mid, cy): (f32, f32), half: f32, scale: f32, pose: Pose) {
+    /// The collapsed notch while music plays: the cover as a round picture that turns slowly all the
+    /// time, behind the clock in the middle. It is dimmed so the time stays easy to read.
+    fn now_playing(&self, media: &Media, alpha: f32, (mid, cy): (f32, f32), diameter: f32, scale: f32, pose: Pose) {
         if alpha <= 0.0 {
             return;
         }
         let px = |v: f32| v * scale;
-        let offset = if style == Style::Notch { 58.0 } else { 46.0 };
-        let fit = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
-
-        let cover = 18.0;
-        let a = alpha.min(fit(-offset, cover));
-        let at = (px(mid - offset - cover / 2.0), px(cy - cover / 2.0));
-        self.set_pose_at((px(mid - offset), px(cy)), pose);
-        self.draw_art(media.art.as_deref(), at, px(cover), px(5.0), a);
-
-        // Four bars; each moves a whole number of times per cycle so the loop has no seam.
-        let (width, gap) = (2.6, 2.2);
-        let total = 4.0 * width + 3.0 * gap;
-        let a = alpha.min(fit(offset, total));
-        self.set_pose_at((px(mid + offset), px(cy)), pose);
-        for (i, (cycles, phase)) in [(1.0, 0.0), (2.0, 1.2), (3.0, 2.4), (2.0, 3.6)].into_iter().enumerate() {
-            let level = 0.2 + 0.8 * (std::f32::consts::TAU * cycles * time / crate::dashboard::WAVE_PERIOD + phase).sin().abs();
-            let height = 3.0 + 10.0 * level;
-            let x = mid + offset - total / 2.0 + i as f32 * (width + gap);
-            self.fill_round((px(x), px(cy - height / 2.0)), (px(width), px(height)), px(width / 2.0), self.look.accent, a);
+        let (centre, radius) = ((px(mid), px(cy)), px(diameter / 2.0));
+        self.set_pose_at(centre, pose);
+        let ellipse = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius, radiusY: radius };
+        // One turn every twelve seconds, from the wall clock so it never restarts or jumps.
+        let turn = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 12_000) as f32 / 12_000.0) * std::f32::consts::TAU;
+        let brush = media.art.as_deref().and_then(|art| {
+            // The picture is turned about its own middle and laid so that middle is the disc's.
+            let (fit, half) = (2.0 * radius / art.size as f32, art.size as f32 / 2.0);
+            let (c, s) = (turn.cos() * fit, turn.sin() * fit);
+            let place = Matrix3x2 { m11: c, m12: s, m21: -s, m22: c, m31: centre.0 - half * (c - s), m32: centre.1 - half * (s + c) };
+            self.art_brush(art, place, alpha * 0.55)
+        });
+        match brush {
+            Some(brush) => unsafe { self.ctx.FillEllipse(&ellipse, &brush) },
+            None => {
+                self.color(self.look.track, alpha * 0.5);
+                unsafe { self.ctx.FillEllipse(&ellipse, &self.brush) };
+                self.glyph(icons_data::MUSIC_NOTE, centre, radius * 1.1, Ink::new(self.look.suffix, alpha * 0.5));
+            }
         }
         self.clear_pose();
     }
@@ -663,18 +663,19 @@ impl Gfx {
             // A live activity takes the closed notch over, so the clock and the rest step aside.
             let live_a = motion.live.value.clamp(0.0, 1.0);
             let idle_alpha = (1.0 - p * 3.0) * (1.0 - live_a) * island.revealed();
+            // While music plays its cover turns behind the clock.
+            let music = motion.music.value.clamp(0.0, 1.0);
+            if music > 0.01 {
+                self.now_playing(media, music * idle_alpha, (mid, top + island.collapsed_height() / 2.0), island.collapsed_height() - 5.0, scale, idle_pose);
+            }
             self.time(&clock.time, &self.fonts.idle, idle_alpha, (px(mid), px(idle_base)), idle_pose, &hops);
             // Fully bright at rest, fading only if the body is narrower than that.
             let fade_side = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
-            let music = motion.music.value.clamp(0.0, 1.0);
-            if music > 0.01 {
-                self.now_playing(media, island.style, time, music * idle_alpha, (mid, top + island.collapsed_height() / 2.0), (half - island.wing()).max(half.min(island.collapsed_size().0 / 2.0)), scale, idle_pose);
-            }
             // Only the notch is wide enough; the pill keeps just the time.
-            if let (true, true, Style::Notch, Report::Ready(w)) = (self.look.flanks && crate::settings::get().flanks, music < 0.99, island.style, report) {
+            if let (true, true, Style::Notch, Report::Ready(w)) = (self.look.flanks && crate::settings::get().flanks, true, island.style, report) {
                 // The date and weather keep their place relative to the notch's width.
                 let (base, offset) = (idle_base - 0.3, (58.0 + (island.collapsed_size().0 - 180.0) * 0.5).max(52.0));
-                let dim = idle_alpha * 0.9 * (1.0 - music);
+                let dim = idle_alpha * 0.9;
                 let day_w = wide(&clock.day, &self.fonts.side_text);
                 let a = dim.min(fade_side(-offset, day_w));
                 self.text_line(&clock.day, &self.fonts.side_text, self.look.suffix, a, (px(mid - offset), px(base)), idle_pose);
