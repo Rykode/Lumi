@@ -309,6 +309,9 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             page: i.page,
             clip_rows: crate::clipboard::visible_rows(),
             note: past(&dashboard::NOTES),
+            agent_reload: i.page == dashboard::Page::Agents
+                && crate::settings::get().claude_limits
+                && crate::agents::snapshot().is_some_and(|s| s.visible().get(i.agent).is_some_and(|r| r.provider == crate::agents::Provider::ClaudeCode)),
             shelf_rows: crate::shelf::visible_rows(),
             calendar_grid: {
                 let (y, m) = crate::calendar::view();
@@ -604,6 +607,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             }
                             CLIP_TICK.set(true);
                         }
+                        Some(Hit::AgentReload) => crate::agents::reload_limits(),
                         Some(Hit::ClipSearch) => begin_typing(hwnd, Field::Search),
                         Some(Hit::ShelfItem(i)) => {
                             // A press that did not turn into a drag opens the item.

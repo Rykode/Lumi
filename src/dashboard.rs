@@ -149,6 +149,8 @@ pub enum Hit {
     ClipClear,
     /// The Agents page's widget: a click shows the next tool.
     AgentNext,
+    /// The reload button on a Claude limits widget.
+    AgentReload,
     /// The note being typed, a note to copy, and the cross that deletes one.
     NoteField,
     /// A parked file or folder, and the cross that takes it off the shelf.
@@ -272,6 +274,7 @@ impl Target {
             Hit::ClipPin(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
             Hit::ClipSearch => Target::AgentCard,
             Hit::AgentNext => Target::AgentCard,
+            Hit::AgentReload => Target::ClipClear,
             Hit::NoteField => Target::NoteCard,
             Hit::CalendarDay(_) => Target::AgentCard,
             Hit::ShelfDelete(_) | Hit::CalendarOpen | Hit::CalendarPaste | Hit::CalendarPrev | Hit::CalendarNext | Hit::CalendarToday | Hit::CalendarRefresh | Hit::ShelfClear => Target::ClipClear,
@@ -397,6 +400,9 @@ pub fn calendar_day_at(dx: f32, dy: f32, first: usize, days: u32) -> Option<u32>
     (slot >= first && slot < first + days as usize).then(|| (slot - first) as u32 + 1)
 }
 
+/// The reload button beside the tool's name on the Agents page.
+pub const AGENT_RELOAD: Card = Card { x: -248.0 + 148.0, y: 14.0 + BAR + 9.0, w: 26.0, h: 26.0 };
+
 /// The buttons that connect the calendar, in the agenda column.
 pub const CAL_OPEN: Card = Card { x: -16.0, y: 14.0 + BAR + 152.0, w: 132.0, h: 28.0 };
 pub const CAL_PASTE: Card = Card { x: 124.0, y: 14.0 + BAR + 152.0, w: 108.0, h: 28.0 };
@@ -427,6 +433,8 @@ pub struct Shown {
     pub page: Page,
     /// How many clipboard rows are drawn.
     pub clip_rows: usize,
+    /// Whether the reload button of the Agents page is drawn.
+    pub agent_reload: bool,
     /// Whether the note row is drawn.
     pub note: bool,
     /// How many parked items are drawn.
@@ -491,6 +499,9 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         });
     }
     if shown.page == Page::Agents {
+        if shown.agent_reload && AGENT_RELOAD.contains(dx, dy) {
+            return Some(Hit::AgentReload);
+        }
         return CLIP_CARD.contains(dx, dy).then_some(Hit::AgentNext);
     }
     if shown.page == Page::Clipboard {
@@ -681,6 +692,7 @@ mod tests {
         page: Page::Dashboard,
         clip_rows: 0,
         note: true,
+        agent_reload: true,
         shelf_rows: 0,
         calendar_connect: false,
         calendar_grid: Some((1, 31)),
@@ -823,6 +835,14 @@ mod tests {
         assert_eq!(hit(row.x + row.w - 85.0, row.y + 5.0, on), Some(Hit::ShelfReveal(1)));
         assert_eq!(hit(CLIP_CLEAR.x + 5.0, CLIP_CLEAR.y + 5.0, on), Some(Hit::ShelfClear));
         assert_eq!(hit(CLIP_CLEAR.x + 5.0, CLIP_CLEAR.y + 5.0, Shown { shelf_rows: 0, ..on }), None);
+    }
+
+    #[test]
+    fn the_agents_reload_button_is_hit_only_when_shown() {
+        let on = Shown { page: Page::Agents, agent_reload: true, ..BOTH };
+        assert_eq!(hit(AGENT_RELOAD.x + 5.0, AGENT_RELOAD.y + 5.0, on), Some(Hit::AgentReload));
+        assert_eq!(hit(AGENT_RELOAD.x + 5.0, AGENT_RELOAD.y + 5.0, Shown { agent_reload: false, ..on }), Some(Hit::AgentNext));
+        assert_eq!(hit(CLIP_CARD.x + 300.0, CLIP_CARD.y + 100.0, on), Some(Hit::AgentNext));
     }
 
     #[test]

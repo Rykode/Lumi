@@ -75,6 +75,64 @@ fn parse(body: &str) -> Option<Limits> {
     (limits.five_hour.is_some() || limits.week.is_some()).then_some(limits)
 }
 
+/// What is kept between runs: the last answer and how much the tool had been used when it was read,
+/// so Anthropic is only asked again when the use has changed (or on a reload).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cache {
+    pub limits: Limits,
+    pub mark: u64,
+}
+
+fn cache_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Lumi").join("claude_limits.txt"))
+}
+
+fn window_text(w: Option<Window>) -> String {
+    w.map_or("-".into(), |w| format!("{},{}", w.used, w.resets_at_ms.map_or("-".to_string(), |t| t.to_string())))
+}
+
+fn window_from(text: &str) -> Option<Window> {
+    let (used, resets) = text.split_once(',')?;
+    Some(Window { used: used.parse().ok()?, resets_at_ms: resets.parse().ok() })
+}
+
+impl Cache {
+    pub fn encode(&self) -> String {
+        format!("at={}
+mark={}
+five={}
+week={}
+", self.limits.at_ms, self.mark, window_text(self.limits.five_hour), window_text(self.limits.week))
+    }
+
+    pub fn decode(text: &str) -> Option<Cache> {
+        let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::trim);
+        let limits = Limits {
+            at_ms: field("at")?.parse().ok()?,
+            five_hour: field("five").and_then(window_from),
+            week: field("week").and_then(window_from),
+        };
+        (limits.five_hour.is_some() || limits.week.is_some()).then_some(Cache { limits, mark: field("mark")?.parse().ok()? })
+    }
+
+    pub fn load() -> Option<Cache> {
+        Self::decode(&std::fs::read_to_string(cache_path()?).ok()?)
+    }
+
+    pub fn save(&self) {
+        let Some(path) = cache_path() else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let scratch = path.with_extension("txt.tmp");
+        if std::fs::write(&scratch, self.encode()).is_ok() {
+            let _ = std::fs::rename(scratch, path);
+        }
+    }
+}
+
 /// How long to wait before asking again. The endpoint is strict about how often it is asked, so
 /// it is every five minutes while the page shows and fifteen otherwise, and after a failure
 /// (rate limits especially) the wait doubles from five minutes up to half an hour.
@@ -119,6 +177,29 @@ mod tests {
         assert_eq!(l.week, Some(Window { used: 12.0, resets_at_ms: None }));
         assert_eq!(parse(r#"{"five_hour":null,"seven_day":null}"#), None);
         assert_eq!(parse("nope"), None);
+    }
+
+    #[test]
+    fn the_cache_round_trips_and_rejects_rubbish() {
+        let cache = Cache {
+            limits: Limits {
+                five_hour: Some(Window { used: 37.5, resets_at_ms: Some(1_800_000_000_000) }),
+                week: Some(Window { used: 12.0, resets_at_ms: None }),
+                at_ms: 1_799_999_000_000,
+            },
+            mark: 4_500_000,
+        };
+        assert_eq!(Cache::decode(&cache.encode()), Some(cache));
+        assert_eq!(Cache::decode(""), None);
+        assert_eq!(Cache::decode("at=1
+mark=2
+five=-
+week=-
+"), None, "nothing in it");
+        assert_eq!(Cache::decode("at=x
+mark=2
+five=1,2
+"), None);
     }
 
     #[test]

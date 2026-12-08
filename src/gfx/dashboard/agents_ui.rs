@@ -74,6 +74,14 @@ impl Gfx {
         self.disc(o.at(left + 4.0, c.y + 23.0), 4.0 * scale, dot, a);
         self.text_at(&utf16(row.provider.name()), &fonts.greeting, muted, a, o.at(left + 16.0, c.y + 27.0), Align::Left);
 
+        // Reload the plan's limits now; they are otherwise only read when the use has changed.
+        if row.provider == crate::agents::Provider::ClaudeCode && row.limits.is_some() {
+            let b = layout::AGENT_RELOAD;
+            let busy = crate::agents::fetching();
+            self.fill_round(o.at(b.x, b.y), (b.w * scale, b.h * scale), b.w / 2.0 * scale, look.track, a * 0.7);
+            self.glyph(icons_data::REFRESH, o.at(b.x + b.w / 2.0, b.y + b.h / 2.0), 13.0 * scale, Ink::new(if busy { accent } else { white }, a));
+        }
+
         // Which tool this is of how many.
         let dots_w = if count > 1 { 12.0 * count as f32 + 4.0 } else { 0.0 };
         if count > 1 {

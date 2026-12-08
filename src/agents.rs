@@ -524,6 +524,19 @@ static WATCHING: AtomicBool = AtomicBool::new(false);
 static NUDGE: AtomicBool = AtomicBool::new(false);
 /// Whether to ask Anthropic for the Claude plan's limits.
 static LIMITS: AtomicBool = AtomicBool::new(false);
+static RELOAD: AtomicBool = AtomicBool::new(false);
+static FETCHING: AtomicBool = AtomicBool::new(false);
+
+/// Ask for the plan's limits again now (from the reload button).
+pub fn reload_limits() {
+    RELOAD.store(true, Ordering::Relaxed);
+    NUDGE.store(true, Ordering::Relaxed);
+}
+
+/// Whether the limits are being asked for right now.
+pub fn fetching() -> bool {
+    FETCHING.load(Ordering::Relaxed)
+}
 
 pub fn set_limits(on: bool) {
     if LIMITS.swap(on, Ordering::Relaxed) != on {
@@ -611,32 +624,51 @@ pub fn start(hwnd: HWND) {
     std::thread::spawn(move || {
         let (mut claude, mut codex) = (LogScanner::claude(), LogScanner::codex());
         let mut last = std::time::Instant::now() - Duration::from_secs(3600);
-        // The last good limits are kept when a later ask fails, so a rate limit does not blank them.
-        let mut limits_good: Option<crate::claude_usage::Limits> = None;
+        // The plan's limits are read once and kept (also on disk), and only asked for again when the
+        // tool's use has changed since or on a reload, never just because the page was opened.
+        let cache = crate::claude_usage::Cache::load();
+        let mut limits_good: Option<crate::claude_usage::Limits> = cache.map(|c| c.limits);
+        let mut limits_mark: Option<u64> = cache.map(|c| c.mark);
         let mut limits_err: Option<String> = None;
         let mut limits_failures = 0u32;
-        let mut limits_due: Option<std::time::Instant> = None;
+        let mut limits_tried: Option<std::time::Instant> = None;
         loop {
             let every = if WATCHING.load(Ordering::Relaxed) { Duration::from_secs(15) } else { Duration::from_secs(300) };
             let mask = ENABLED.load(Ordering::Relaxed);
             if mask != 0 && (NUDGE.swap(false, Ordering::Relaxed) || last.elapsed() >= every) {
-                if !LIMITS.load(Ordering::Relaxed) {
-                    (limits_good, limits_err, limits_failures, limits_due) = (None, None, 0, None);
-                } else if limits_due.is_none_or(|t| std::time::Instant::now() >= t) {
-                    match crate::claude_usage::fetch(now_ms()) {
-                        Ok(mut l) => {
-                            l.at_ms = now_ms();
-                            (limits_good, limits_err, limits_failures) = (Some(l), None, 0);
+                let on = LIMITS.load(Ordering::Relaxed);
+                let show = |good: Option<crate::claude_usage::Limits>, err: &Option<String>| if on { good.map(Ok).or_else(|| err.clone().map(Err)) } else { None };
+                let mut snap = build(mask, &mut claude, &mut codex, show(limits_good, &limits_err));
+                if on {
+                    let mark = snap.rows.iter().find(|r| r.provider == Provider::ClaudeCode).map_or(0, |r| r.usage.today.tokens() + r.usage.last_5h.tokens());
+                    let since = limits_tried.map(|t| t.elapsed());
+                    let reload = RELOAD.swap(false, Ordering::Relaxed) && since.is_none_or(|s| s >= Duration::from_secs(20));
+                    let never = limits_good.is_none() && limits_tried.is_none();
+                    let changed = limits_mark != Some(mark) && since.is_none_or(|s| s >= Duration::from_secs(600).max(crate::claude_usage::wait_after(limits_failures, true)));
+                    if reload || never || changed {
+                        FETCHING.store(true, Ordering::Relaxed);
+                        match crate::claude_usage::fetch(now_ms()) {
+                            Ok(mut l) => {
+                                l.at_ms = now_ms();
+                                crate::claude_usage::Cache { limits: l, mark }.save();
+                                (limits_good, limits_mark, limits_err, limits_failures) = (Some(l), Some(mark), None, 0);
+                            }
+                            Err(e) => {
+                                limits_failures += 1;
+                                limits_err = Some(e.to_string());
+                            }
                         }
-                        Err(e) => {
-                            limits_failures += 1;
-                            limits_err = Some(e.to_string());
+                        FETCHING.store(false, Ordering::Relaxed);
+                        limits_tried = Some(std::time::Instant::now());
+                        let shown = show(limits_good, &limits_err);
+                        if let Some(row) = snap.rows.iter_mut().find(|r| r.provider == Provider::ClaudeCode) {
+                            row.limits = shown;
                         }
                     }
-                    limits_due = Some(std::time::Instant::now() + crate::claude_usage::wait_after(limits_failures, WATCHING.load(Ordering::Relaxed)));
+                } else {
+                    (limits_err, limits_failures, limits_tried) = (None, 0, None);
+                    RELOAD.store(false, Ordering::Relaxed);
                 }
-                let limits = if LIMITS.load(Ordering::Relaxed) { limits_good.map(Ok).or_else(|| limits_err.clone().map(Err)) } else { None };
-                let snap = build(mask, &mut claude, &mut codex, limits);
                 if let Ok(mut shared) = SNAPSHOT.lock() {
                     *shared = Some(snap);
                 }
