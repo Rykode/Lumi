@@ -193,7 +193,8 @@ impl Target {
             Target::Arrow => 0.12,
             Target::Player | Target::Card(_) => 0.012,
             Target::Seek | Target::Volume | Target::Source(_) => 0.25,
-            Target::Floating(_) => 0.12,
+            Target::Floating(Floating::Settings) => 0.12,
+            Target::Floating(Floating::Page(_)) => 0.025,
             Target::ClipClear => 0.08,
             Target::ClipRow(_) => 0.012,
         }
@@ -206,7 +207,8 @@ impl Target {
             Target::Arrow => -0.18,
             Target::Player | Target::Card(_) => -0.025,
             Target::Seek | Target::Volume | Target::Source(_) => 0.5,
-            Target::Floating(_) => -0.18,
+            Target::Floating(Floating::Settings) => -0.18,
+            Target::Floating(Floating::Page(_)) => -0.05,
             Target::ClipClear => -0.14,
             Target::ClipRow(_) => -0.03,
         }
@@ -243,14 +245,28 @@ pub enum Floating {
     Settings,
 }
 
+/// A page button: the two tabs share the width of the top strip.
+pub fn tab(page: Page) -> Card {
+    let x = match page {
+        Page::Dashboard => -246.0,
+        Page::Clipboard => 3.0,
+    };
+    Card { x, y: 3.0, w: 243.0, h: 24.0 }
+}
+
+/// How far the pages slide when they change: the width of the body.
+pub const SLIDE: f32 = 520.0;
+
 impl Floating {
     pub const ALL: [Floating; 3] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Settings];
 
     /// Centre and radius, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
         match self {
-            Floating::Page(Page::Dashboard) => (-19.0, BAR / 2.0 + 1.0, 13.0),
-            Floating::Page(Page::Clipboard) => (19.0, BAR / 2.0 + 1.0, 13.0),
+            Floating::Page(page) => {
+                let t = tab(page);
+                (t.x + t.w / 2.0, t.y + t.h / 2.0, t.h / 2.0)
+            }
             Floating::Settings => (296.0, 34.0, 17.0),
         }
     }
@@ -313,7 +329,11 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
     if shown.floating {
         for f in Floating::ALL {
             let (cx, cy, r) = f.spot();
-            if (dx - cx).powi(2) + (dy - cy).powi(2) <= r * r {
+            let on = match f {
+                Floating::Page(page) => tab(page).contains(dx, dy),
+                Floating::Settings => (dx - cx).powi(2) + (dy - cy).powi(2) <= r * r,
+            };
+            if on {
                 return Some(Hit::Floating(f));
             }
         }
@@ -593,11 +613,18 @@ mod tests {
             let (cx, cy, r) = f.spot();
             match f {
                 Floating::Settings => assert!(cx.abs() - r > 260.0),
-                Floating::Page(_) => assert!(cy + r < CLOCK.y && cx.abs() + r < 100.0),
+                Floating::Page(page) => {
+                    let t = tab(page);
+                    assert!(t.y + t.h < CLOCK.y && t.x >= -246.0 && t.x + t.w <= 246.0, "{cx} {cy} {r}");
+                }
             }
         }
-        let (a, b) = (Floating::Page(Page::Dashboard).spot(), Floating::Page(Page::Clipboard).spot());
-        assert!(((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() > a.2 + b.2);
+        let (a, b) = (tab(Page::Dashboard), tab(Page::Clipboard));
+        assert!(a.x + a.w < b.x, "the tabs do not overlap");
+        assert!((b.x + b.w) - a.x >= 480.0, "and together they span the width");
+        // A click anywhere along a tab, not only its middle, switches page.
+        assert_eq!(hit(a.x + 5.0, a.y + 2.0, BOTH), Some(Hit::Floating(Floating::Page(Page::Dashboard))));
+        assert_eq!(hit(b.x + b.w - 5.0, b.y + b.h - 2.0, BOTH), Some(Hit::Floating(Floating::Page(Page::Clipboard))));
 
         let clips = Shown { page: Page::Clipboard, clip_rows: 3, ..BOTH };
         assert_eq!(hit(clip_row(1).x + 40.0, clip_row(1).y + 5.0, clips), Some(Hit::ClipRow(1)));

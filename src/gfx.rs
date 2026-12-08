@@ -944,6 +944,19 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, time: 0.3 })
     }
 
+    /// The pages part-way through sliding: `t` is 0 for the dashboard, 1 for the clipboard.
+    pub fn render_slide(scale: f32, t: f32) -> (u32, u32, Vec<u8>) {
+        let mut island = island(Style::Notch, true);
+        island.page = crate::dashboard::Page::Clipboard;
+        island.retarget();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(true, "12:44");
+        motion.page.value = t;
+        motion.page.target = t;
+        let list = sample_clips(5);
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, time: 0.3 })
+    }
+
     /// The collapsed notch while music plays.
     pub fn render_music(style: Style, scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
         let island = island(style, false);
@@ -1059,6 +1072,8 @@ mod preview {
             shots.push(("hover_card", render_pointer(2.0, Some(Target::Card(Dock::Clock)), None, 240)));
             shots.push(("press_player", render_pointer(2.0, Some(Target::Player), Some(Target::Player), 240)));
         }
+        shots.push(("slide_40", render_slide(2.0, 0.4)));
+        shots.push(("slide_75", render_slide(2.0, 0.75)));
         shots.push(("clipboard", render_clipboard(2.0, 7, None)));
         shots.push(("clipboard_1x", render_clipboard(1.0, 7, None)));
         shots.push(("clipboard_hover", render_clipboard(2.0, 5, Some(crate::dashboard::Target::ClipRow(1)))));

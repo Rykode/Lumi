@@ -12,42 +12,70 @@ impl Gfx {
         unsafe { self.ctx.FillEllipse(&e, &self.brush) };
     }
 
-    /// The round buttons beside the open notch: one per page, and settings.
+    /// The page tabs across the top of the open notch and the settings gear beside it.
     pub(super) fn floating_buttons(&self, scene: &Scene, o: Origin) {
         let a = scene.island.floating();
         if a <= 0.0 {
             return;
         }
-        for f in Floating::ALL {
-            let (cx, cy, r) = f.spot();
-            let active = f == Floating::Page(scene.island.page);
-            let bubble = scene.motion.bubbles.scale(Target::Floating(f));
-            let (center, radius) = (o.at(cx, cy), r * o.scale);
-            self.set_matrix(pose_matrix(center, Pose { scale: ((0.6 + 0.4 * a) * bubble).max(0.2), dy: 0.0 }));
+        self.tabs(scene, o, a);
 
-            // The page buttons sit on the notch itself; the gear floats beside it.
-            let inside = cx.abs() < 260.0;
-            let (fill, ink) = match (active, inside) {
-                (true, _) => (CARD_ACTIVE, self.look.accent),
-                (false, true) => (CARD, self.look.suffix),
-                (false, false) => ((0.0, 0.0, 0.0), self.look.suffix),
-            };
-            self.disc(center, radius, fill, a);
-            if !inside {
-                // A faint rim keeps the black disc visible on a dark wallpaper.
-                self.color(TRACK, a * 0.7);
-                let rim = D2D1_ELLIPSE { point: Vector2 { x: center.0, y: center.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
-                unsafe { self.ctx.DrawEllipse(&rim, &self.brush, o.scale, None::<&ID2D1StrokeStyle>) };
-            }
+        let f = Floating::Settings;
+        let (cx, cy, r) = f.spot();
+        let bubble = scene.motion.bubbles.scale(Target::Floating(f));
+        let (center, radius) = (o.at(cx, cy), r * o.scale);
+        self.set_matrix(pose_matrix(center, Pose { scale: ((0.6 + 0.4 * a) * bubble).max(0.2), dy: 0.0 }));
+        self.disc(center, radius, (0.0, 0.0, 0.0), a);
+        // A faint rim keeps the black disc visible on a dark wallpaper.
+        self.color(TRACK, a * 0.7);
+        let rim = D2D1_ELLIPSE { point: Vector2 { x: center.0, y: center.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
+        unsafe { self.ctx.DrawEllipse(&rim, &self.brush, o.scale, None::<&ID2D1StrokeStyle>) };
+        self.lucide(lucide::SETTINGS, center, radius * 1.25, Ink::line(self.look.suffix, a));
+        self.clear_pose();
+    }
 
-            // The icons are drawn for a 17 DIP button.
-            let size = r * o.scale * 1.25;
-            let glyph = match f {
-                Floating::Page(Page::Dashboard) => lucide::LAYOUT_GRID,
-                Floating::Page(Page::Clipboard) => lucide::CLIPBOARD_LIST,
-                Floating::Settings => lucide::SETTINGS,
-            };
-            self.lucide(glyph, center, size, Ink::line(ink, a));
+    /// Two tabs that share the width of the strip. A highlight slides from one to the other with the page.
+    fn tabs(&self, scene: &Scene, o: Origin, a: f32) {
+        let t = scene.motion.page.value.clamp(0.0, 1.0);
+        let (first, second) = (layout::tab(Page::Dashboard), layout::tab(Page::Clipboard));
+        let (look, fonts) = (&self.look, &self.fonts);
+        let grow = 0.9 + 0.1 * a;
+        let swell = |page: Page| scene.motion.bubbles.scale(Target::Floating(Floating::Page(page)));
+        let about = |card: &Card| o.at(card.x + card.w / 2.0, card.y + card.h / 2.0);
+        let size = (first.w * o.scale, first.h * o.scale);
+        let radius = size.1 / 2.0;
+
+        for page in [Page::Dashboard, Page::Clipboard] {
+            let card = layout::tab(page);
+            self.set_matrix(pose_matrix(about(&card), Pose { scale: (grow * swell(page)).max(0.2), dy: 0.0 }));
+            self.fill_round(o.at(card.x, card.y), size, radius, CARD, a);
+        }
+
+        let near = if t < 0.5 { Page::Dashboard } else { Page::Clipboard };
+        let lit_x = first.x + (second.x - first.x) * t;
+        let lit = Card { x: lit_x, ..first };
+        self.set_matrix(pose_matrix(about(&lit), Pose { scale: (grow * swell(near)).max(0.2), dy: 0.0 }));
+        self.fill_round(o.at(lit.x, lit.y), size, radius, CARD_ACTIVE, a);
+
+        let mix = |w: f32| {
+            let (m, c) = (look.suffix, look.accent);
+            (m.0 + (c.0 - m.0) * w, m.1 + (c.1 - m.1) * w, m.2 + (c.2 - m.2) * w)
+        };
+        let tabs = [
+            (Page::Dashboard, "Dashboard", lucide::LAYOUT_GRID, 1.0 - t),
+            (Page::Clipboard, "Clipboard", lucide::CLIPBOARD_LIST, t),
+        ];
+        for (page, label, glyph, weight) in tabs {
+            let card = layout::tab(page);
+            let centre = about(&card);
+            self.set_matrix(pose_matrix(centre, Pose { scale: (grow * swell(page)).max(0.2), dy: 0.0 }));
+            let (icon, gap) = (14.0 * o.scale, 6.0 * o.scale);
+            let text = utf16(label);
+            let width = icon + gap + self.measure(&text, &fonts.side_text);
+            let left = centre.0 - width / 2.0;
+            let rgb = mix(weight);
+            self.lucide(glyph, (left + icon / 2.0, centre.1), icon, Ink::line(rgb, a));
+            self.text_at(&text, &fonts.side_text, rgb, a, (left + icon + gap, centre.1 + 4.0 * o.scale), Align::Left);
         }
         self.clear_pose();
     }

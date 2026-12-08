@@ -36,15 +36,22 @@ impl Gfx {
     /// The open notch: a row of cards. A card appears once the body has grown past it, so
     /// the window region never cuts one off, and pops with a spring as it does.
     pub(super) fn dashboard(&self, scene: &Scene, (mid, top, half, height): (f32, f32, f32, f32), scale: f32) {
-        let o = Origin { mid, top, scale };
+        let home = Origin { mid, top, scale };
         let visible = |c: &Card| {
             let vertical = (height - (c.y + c.h) - 2.0) / 10.0;
             let horizontal = (half - c.x.abs().max((c.x + c.w).abs()) - 2.0) / 10.0;
             vertical.min(horizontal).clamp(0.0, 1.0)
         };
-        // The dashboard fades out as the clipboard page fades in.
+        // The pages slide: the dashboard leaves to the left as the clipboard comes in from the right.
         let page = scene.motion.page.value.clamp(0.0, 1.0);
-        let dash = |c: &Card| visible(c) * (1.0 - page);
+        let o = Origin { mid: mid - page * layout::SLIDE, ..home };
+        let dash = |c: &Card| if page >= 0.999 { 0.0 } else { visible(c) };
+        let sliding = page > 0.001 && page < 0.999;
+        if sliding {
+            // Keep the sliding pages inside the body, clear of the top strip and the rounded corners.
+            let clip = D2D_RECT_F { left: (mid - half + 6.0) * scale, top: (top + layout::BAR) * scale, right: (mid + half - 6.0) * scale, bottom: (top + height - 12.0) * scale };
+            unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
+        }
         // `bubble` is the pointer's swell or squash on top of the pop-in.
         let pop = |spring: f32, bubble: f32| Pose { scale: ((0.85 + 0.15 * spring) * bubble).max(0.2), dy: (1.0 - spring) * -8.0 * scale };
         let bubble = |t: layout::Target| scene.motion.bubbles.scale(t);
@@ -59,7 +66,11 @@ impl Gfx {
         // The first row shows as soon as it is inside the body; the list under it as the body grows.
         let (first, full) = (dash(&dock.card()), dash(&scene.island.dock_card(dock)));
         self.dock_panel(scene, o, first, full, pop(motion.open_date.value, 1.0));
-        self.clipboard_page(scene, o, visible(&layout::CLIP_CARD) * page, pop(motion.page.value, 1.0));
+        let incoming = Origin { mid: mid + (1.0 - page) * layout::SLIDE, ..home };
+        self.clipboard_page(scene, incoming, if page <= 0.001 { 0.0 } else { visible(&layout::CLIP_CARD) }, pop(1.0, 1.0));
+        if sliding {
+            unsafe { self.ctx.PopAxisAlignedClip() };
+        }
     }
 
     pub(super) fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
