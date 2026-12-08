@@ -465,23 +465,6 @@ impl Gfx {
         cache.as_ref().and_then(|(_, c)| *c).unwrap_or(self.look.accent)
     }
 
-    /// Limits drawing to the inside of `shape` until `PopLayer`. Returns whether it did.
-    fn push_mask(&self, shape: &ID2D1PathGeometry1) -> bool {
-        let everything = D2D_RECT_F { left: f32::MIN, top: f32::MIN, right: f32::MAX, bottom: f32::MAX };
-        let params = D2D1_LAYER_PARAMETERS1 {
-            contentBounds: everything,
-            geometricMask: std::mem::ManuallyDrop::new(shape.cast::<ID2D1Geometry>().ok()),
-            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            maskTransform: Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: 0.0, m32: 0.0 },
-            opacity: 1.0,
-            opacityBrush: std::mem::ManuallyDrop::new(None),
-            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
-        };
-        unsafe { self.ctx.PushLayer(&params, None::<&ID2D1Layer>) };
-        let _ = std::mem::ManuallyDrop::into_inner(params.geometricMask);
-        true
-    }
-
     /// The ambience of the song on the closed island: a faded gradient of the cover's colour that rises
     /// from the middle of the bottom edge and dies away upwards and sideways, and a thin line of the
     /// same colour along the middle of the bottom edge that fades to nothing at both ends, so it
@@ -491,15 +474,14 @@ impl Gfx {
         let beat = wave.sound.pulse;
         let (l, top, r, bottom) = island.rect();
         let (l, top, r, bottom) = (l * scale, top * scale, r * scale, bottom * scale);
-        // Everything stays inside the body's own shape.
+        // The gradient fills the body's own shape; the line is drawn wholly inside it, so nothing needs clipping.
         let shape = self.shape(&island.outline_waved(scale, 0.0, Some(wave)));
-        let masked = shape.as_ref().is_ok_and(|shape| self.push_mask(shape));
         if let Ok(shape) = &shape {
             let strength = ripple * (0.2 + 0.3 * wave.sound.loud.clamp(0.0, 1.0) + 0.15 * beat);
             let stop = |position: f32, fade: f32| D2D1_GRADIENT_STOP { position, color: D2D1_COLOR_F { r: tint.0, g: tint.1, b: tint.2, a: strength * fade } };
             let stops = [stop(0.0, 1.0), stop(0.35, 0.55), stop(0.7, 0.18), stop(1.0, 0.0)];
             unsafe {
-                if let Ok(collection) = self.ctx.CreateGradientStopCollection(&stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_EXTEND_MODE_CLAMP, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED)
+                if let Ok(collection) = self.ctx.CreateGradientStopCollection(&stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_16BPC_FLOAT, D2D1_EXTEND_MODE_CLAMP, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED)
                     && let Ok(brush) = self.ctx.CreateRadialGradientBrush(
                         &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
                             center: Vector2 { x: (l + r) / 2.0, y: bottom },
@@ -517,7 +499,7 @@ impl Gfx {
         }
         // The line: strongest in the middle, nothing at the ends, brighter on the crests of the waves.
         // One path painted with a gradient along it, so the light changes smoothly with no seams.
-        let line = island.bottom_line(scale, Some(wave), 0.9 * scale);
+        let line = island.bottom_line(scale, Some(wave), 2.4 * scale);
         let (Some(first), Some(last)) = (line.first(), line.last()) else {
             return;
         };
@@ -535,7 +517,7 @@ impl Gfx {
                 })
                 .collect();
             unsafe {
-                let collection = self.ctx.CreateGradientStopCollection(&stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_EXTEND_MODE_CLAMP, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED).ok()?;
+                let collection = self.ctx.CreateGradientStopCollection(&stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_16BPC_FLOAT, D2D1_EXTEND_MODE_CLAMP, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED).ok()?;
                 self.ctx
                     .CreateLinearGradientBrush(
                         &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { x: first.pos.0, y: 0.0 }, endPoint: Vector2 { x: last.pos.0, y: 0.0 } },
@@ -551,9 +533,6 @@ impl Gfx {
         }
         if let Some(brush) = pass(false) {
             self.stroke_brush(&points, (1.5 + 0.6 * beat) * scale, &brush, &self.round);
-        }
-        if masked {
-            unsafe { self.ctx.PopLayer() };
         }
     }
 
