@@ -9,7 +9,7 @@ use crate::spring::Spring;
 pub const W: f32 = 400.0;
 pub const TITLE_H: f32 = 52.0;
 const MARGIN: f32 = 16.0;
-const ROW_H: f32 = 40.0;
+const ROW_H: f32 = 38.0;
 const HEAD_H: f32 = 24.0;
 const GAP: f32 = 10.0;
 const PAD: f32 = 4.0;
@@ -81,6 +81,7 @@ pub enum Control {
     Margin,
     Corner,
     Bounce,
+    Wave,
     Theme0,
     Theme1,
     Theme2,
@@ -164,12 +165,13 @@ impl Control {
             Control::Margin => (r::MARGIN, ""),
             Control::Corner => (r::CORNER, "%"),
             Control::Bounce => (r::BOUNCE, "%"),
+            Control::Wave => (r::WAVE, "%"),
             _ => return None,
         };
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 50] = [
+    pub const ALL: [Control; 51] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -188,6 +190,7 @@ impl Control {
         Control::Margin,
         Control::Corner,
         Control::Bounce,
+        Control::Wave,
         Control::Theme0,
         Control::Theme1,
         Control::Theme2,
@@ -250,7 +253,7 @@ impl Control {
             Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
             Control::TabGeneral | Control::TabLook | Control::TabPopups | Control::TabAgents => (0.0, -0.03),
             // The thumb of a slider.
-            Control::NotchW | Control::NotchH | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce => (0.18, 0.35),
+            Control::NotchW | Control::NotchH | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave => (0.18, 0.35),
             c if c.theme_index().is_some() => (0.14, -0.12),
             _ => (0.04, -0.07),
         }
@@ -329,7 +332,7 @@ const LOOK: &[(&str, &[RowSpec])] = &[
         "Pill",
         &[("Width", Widget::Slider(Control::PillW)), ("Height", Widget::Slider(Control::PillH)), ("Gap above", Widget::Slider(Control::Margin))],
     ),
-    ("Feel", &[("Corner roundness", Widget::Slider(Control::Corner)), ("Bounciness", Widget::Slider(Control::Bounce))]),
+    ("Feel", &[("Corner roundness", Widget::Slider(Control::Corner)), ("Bounciness", Widget::Slider(Control::Bounce)), ("Music wave intensity", Widget::Slider(Control::Wave))]),
 ];
 
 const POPUPS: &[(&str, &[RowSpec])] = &[
@@ -580,6 +583,7 @@ impl View {
             Control::Margin => s.pill_margin,
             Control::Corner => s.corner,
             Control::Bounce => s.bounce,
+            Control::Wave => s.wave,
             _ => 0,
         }
     }

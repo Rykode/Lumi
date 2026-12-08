@@ -558,7 +558,7 @@ impl Gfx {
             if sound.phase == 0.0 {
                 sound.phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
             }
-            let wave = crate::island::Wave { height: 2.6 * ripple * (0.35 + 0.65 * sound.loud.clamp(0.0, 1.0)), sound };
+            let wave = crate::island::Wave { height: 2.6 * island.look.wave * ripple * (0.35 + 0.65 * sound.loud.clamp(0.0, 1.0)), sound };
             let shape = self.shape(&island.outline_waved(scale, 0.0, Some(wave)))?;
             self.ctx.FillGeometry(&shape, &self.brush, None);
             if ripple > 0.02 {

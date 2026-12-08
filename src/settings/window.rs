@@ -242,6 +242,7 @@ fn drag_slider(control: Control, lparam: LPARAM) {
         Control::Margin => s.pill_margin = value,
         Control::Corner => s.corner = value,
         Control::Bounce => s.bounce = value,
+        Control::Wave => s.wave = value,
         _ => {}
     });
 }

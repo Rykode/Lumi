@@ -24,6 +24,7 @@ pub mod range {
     pub const CORNER: (u16, u16) = (0, 150);
     /// Percent.
     pub const BOUNCE: (u16, u16) = (0, 100);
+    pub const WAVE: (u16, u16) = (0, 200);
     pub const THEME: (u16, u16) = (0, 7);
 }
 
@@ -63,6 +64,8 @@ pub struct Settings {
     pub pill_margin: u16,
     pub corner: u16,
     pub bounce: u16,
+    /// How strongly the notch's bottom edge ripples to music, in percent.
+    pub wave: u16,
     pub theme: u16,
 }
 
@@ -94,6 +97,7 @@ impl Default for Settings {
             pill_margin: 8,
             corner: 100,
             bounce: 50,
+            wave: 100,
             theme: 0,
         }
     }
@@ -139,6 +143,7 @@ impl Settings {
                 "pill_margin" => s.pill_margin = number(range::MARGIN, s.pill_margin),
                 "corner" => s.corner = number(range::CORNER, s.corner),
                 "bounce" => s.bounce = number(range::BOUNCE, s.bounce),
+                "wave" => s.wave = number(range::WAVE, s.wave),
                 "theme" => s.theme = number(range::THEME, s.theme),
                 _ => {}
             }
@@ -149,7 +154,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -174,6 +179,7 @@ impl Settings {
             self.pill_margin,
             self.corner,
             self.bounce,
+            self.wave,
             self.theme
         )
     }
@@ -195,6 +201,7 @@ impl Settings {
             margin: self.pill_margin as f32,
             corner: self.corner as f32 / 100.0,
             bounce: self.bounce as f32 / 100.0,
+            wave: self.wave as f32 / 100.0,
             autohide: self.autohide,
         }
     }
@@ -316,6 +323,7 @@ mod tests {
             pill_margin: 20,
             corner: 60,
             bounce: 80,
+            wave: 150,
             theme: 3,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);

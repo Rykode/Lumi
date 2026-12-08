@@ -50,11 +50,13 @@ pub struct Appearance {
     pub bounce: f32,
     /// Keep the notch out of sight, leaving only a small nudge at the top, until the pointer finds it.
     pub autohide: bool,
+    /// How strongly the bottom edge ripples to music: 0 is flat, 1 the default, 2 twice as much.
+    pub wave: f32,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { notch: (180.0, 30.0), pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5, autohide: false }
+        Self { notch: (180.0, 30.0), pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5, autohide: false, wave: 1.0 }
     }
 }
 
@@ -581,7 +583,7 @@ mod tests {
 
     #[test]
     fn the_chosen_sizes_gap_roundness_and_bounce_are_followed() {
-        let look = Appearance { notch: (220.0, 40.0), pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0, autohide: false };
+        let look = Appearance { notch: (220.0, 40.0), pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0, autohide: false, wave: 1.0 };
         let mut island = Island::with_look(Style::Notch, look);
         assert_eq!((island.w.value, island.h.value), (220.0, 40.0));
         assert_eq!(island.top_margin(), 0.0);
