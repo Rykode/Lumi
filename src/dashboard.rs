@@ -257,7 +257,7 @@ impl Floating {
 /// the pointer can cross the gap without leaving the window and closing the notch.
 pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f32)>> {
     let mid = canvas_w / 2.0;
-    Floating::ALL
+    let mut shapes: Vec<Vec<(f32, f32)>> = Floating::ALL
         .into_iter()
         .flat_map(|f| {
             let (cx, cy, r) = f.spot();
@@ -272,7 +272,13 @@ pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f3
             let strip = vec![(from * scale, (cy - r) * scale), (to * scale, (cy - r) * scale), (to * scale, (cy + r) * scale), (from * scale, (cy + r) * scale)];
             [circle, strip]
         })
-        .collect()
+        .collect();
+    // The two page buttons are joined too, so the pointer can slide from one to the other.
+    let ((x, top, r), (_, bottom, _)) = (Floating::Page(Page::Dashboard).spot(), Floating::Page(Page::Clipboard).spot());
+    let r = r + grow;
+    let (l, rt) = ((mid + x - r) * scale, (mid + x + r) * scale);
+    shapes.push(vec![(l, top * scale), (rt, top * scale), (rt, bottom * scale), (l, bottom * scale)]);
+    shapes
 }
 
 /// The clipboard page: one card holding a header and the newest entries.
@@ -604,8 +610,19 @@ mod tests {
                 assert!(shape.iter().all(|p| p.0 >= 0.0 && p.0 <= 680.0 * scale && p.1 >= 0.0 && p.1 <= 505.0 * scale));
             }
         }
-        // Three buttons, each with a strip across the gap to the body.
-        assert_eq!(floating_region(680.0, 1.0, 0.0).len(), 6);
+        // Three buttons, each with a strip across the gap to the body, and one joining the page buttons.
+        let shapes = floating_region(680.0, 1.0, 0.0);
+        assert_eq!(shapes.len(), 7);
+        // The pointer can slide between the page buttons without leaving the region.
+        let (x, y_top, _) = Floating::Page(Page::Dashboard).spot();
+        let (_, y_bottom, _) = Floating::Page(Page::Clipboard).spot();
+        let (px, py) = (340.0 + x, (y_top + y_bottom) / 2.0);
+        let inside = |s: &Vec<(f32, f32)>| {
+            let (min, max) = s.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+            let (top, bottom) = s.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+            px >= min && px <= max && py >= top && py <= bottom
+        };
+        assert!(shapes.iter().any(inside));
     }
 
     #[test]
