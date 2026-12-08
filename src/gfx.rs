@@ -499,11 +499,10 @@ impl Gfx {
         }
         // The line: strongest in the middle, nothing at the ends, brighter on the crests of the waves.
         // One path painted with a gradient along it, so the light changes smoothly with no seams.
-        let line = island.bottom_line(scale, Some(wave), 2.4 * scale);
+        let line = island.bottom_line(scale, Some(wave), 0.0);
         let (Some(first), Some(last)) = (line.first(), line.last()) else {
             return;
         };
-        let points: Vec<(f32, f32)> = line.iter().map(|p| p.pos).collect();
         let pass = |faint: bool| {
             let stops: Vec<D2D1_GRADIENT_STOP> = (0..=30)
                 .map(|k| {
@@ -527,12 +526,14 @@ impl Gfx {
                     .ok()
             }
         };
-        // A wider, fainter pass under a thin bright one gives the line a soft edge.
-        if let Some(brush) = pass(true) {
-            self.stroke_brush(&points, (3.8 + 1.2 * beat) * scale, &brush, &self.round);
-        }
-        if let Some(brush) = pass(false) {
-            self.stroke_brush(&points, (1.5 + 0.6 * beat) * scale, &brush, &self.round);
+        // A wider, fainter pass under a thin bright one gives the line a soft edge. Both lie flush
+        // against the body's edge, on the very ripples that shape it, so the line and the wave are one
+        // thing: each is moved in by half its own width, which puts its outer side exactly on the edge.
+        for (faint, width) in [(true, (3.8 + 1.2 * wave.sound.pulse) * scale), (false, (1.5 + 0.6 * wave.sound.pulse) * scale)] {
+            let points: Vec<(f32, f32)> = island.bottom_line(scale, Some(wave), width / 2.0).iter().map(|p| p.pos).collect();
+            if let Some(brush) = pass(faint) {
+                self.stroke_brush(&points, width, &brush, &self.round);
+            }
         }
     }
 
