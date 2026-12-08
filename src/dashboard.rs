@@ -132,6 +132,76 @@ pub enum Hit {
     Card(Dock),
 }
 
+/// A part of the open notch that answers the pointer with a bubbly swell and squash.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Target {
+    Button(Button),
+    Arrow,
+    Player,
+    Card(Dock),
+    Seek,
+    Volume,
+    Source(usize),
+}
+
+impl Target {
+    pub const COUNT: usize = 10 + MAX_SOURCES;
+
+    pub fn index(self) -> usize {
+        match self {
+            Target::Button(Button::Previous) => 0,
+            Target::Button(Button::PlayPause) => 1,
+            Target::Button(Button::Next) => 2,
+            Target::Arrow => 3,
+            Target::Player | Target::Card(Dock::Music) => 4,
+            Target::Card(Dock::Clock) => 5,
+            Target::Card(Dock::Weather) => 6,
+            Target::Card(Dock::System) => 7,
+            Target::Seek => 8,
+            Target::Volume => 9,
+            Target::Source(i) => 10 + i.min(MAX_SOURCES - 1),
+        }
+    }
+
+    pub fn all() -> impl Iterator<Item = Target> {
+        [Target::Button(Button::Previous), Target::Button(Button::PlayPause), Target::Button(Button::Next), Target::Arrow, Target::Player, Target::Card(Dock::Clock), Target::Card(Dock::Weather), Target::Card(Dock::System), Target::Seek, Target::Volume]
+            .into_iter()
+            .chain((0..MAX_SOURCES).map(Target::Source))
+    }
+
+    /// How much bigger it gets while the pointer is over it (0.1 = 10 %).
+    pub fn hover(self) -> f32 {
+        match self {
+            Target::Button(_) => 0.10,
+            Target::Arrow => 0.12,
+            Target::Player | Target::Card(_) => 0.012,
+            Target::Seek | Target::Volume | Target::Source(_) => 0.25,
+        }
+    }
+
+    /// The same while pressed: buttons squash, slider thumbs swell.
+    pub fn press(self) -> f32 {
+        match self {
+            Target::Button(_) => -0.16,
+            Target::Arrow => -0.18,
+            Target::Player | Target::Card(_) => -0.025,
+            Target::Seek | Target::Volume | Target::Source(_) => 0.5,
+        }
+    }
+
+    pub fn from_hit(hit: Hit) -> Target {
+        match hit {
+            Hit::Button(b) => Target::Button(b),
+            Hit::Seek => Target::Seek,
+            Hit::Volume => Target::Volume,
+            Hit::Source(i) => Target::Source(i),
+            Hit::Arrow => Target::Arrow,
+            Hit::Player => Target::Player,
+            Hit::Card(d) => Target::Card(d),
+        }
+    }
+}
+
 /// Which parts of the open notch are drawn, and so can be hit.
 #[derive(Clone, Copy)]
 pub struct Shown {
@@ -377,6 +447,20 @@ mod tests {
         assert!(ARROW.0 - ARROW.2 > VOLUME.x1 + 8.0);
         assert!(sources_height(MAX_SOURCES) > sources_height(1));
         assert_eq!(sources_height(0), sources_height(1));
+    }
+
+    #[test]
+    fn every_target_has_its_own_slot() {
+        let mut seen = [false; Target::COUNT];
+        for t in Target::all() {
+            assert!(!seen[t.index()], "{t:?} shares a slot");
+            seen[t.index()] = true;
+        }
+        assert!(seen.iter().all(|s| *s));
+        assert_eq!(Target::from_hit(Hit::Button(Button::Next)), Target::Button(Button::Next));
+        assert_eq!(Target::from_hit(Hit::Source(2)).index(), 12);
+        // Buttons squash when pressed; slider thumbs swell.
+        assert!(Target::Button(Button::PlayPause).press() < 0.0 && Target::Volume.press() > 0.0);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use crate::dashboard::Target;
 use crate::spring::Spring;
 
 const HOP_START: f32 = -0.22;
@@ -10,9 +11,41 @@ pub struct Motion {
     pub music: Spring,
     /// How tall the music progress wave is: 1 while playing, 0 when paused.
     pub wave: Spring,
+    /// How each interactive part answers the pointer.
+    pub bubbles: Bubbles,
     /// One spring per character of the time, in fractions of the font size.
     pub hops: Vec<Spring>,
     last: Vec<u16>,
+}
+
+/// A bouncy size change for every interactive part: bigger on hover, squashed on press, and a
+/// springy overshoot when it lets go.
+pub struct Bubbles {
+    springs: [Spring; Target::COUNT],
+}
+
+impl Bubbles {
+    fn new() -> Self {
+        Self { springs: std::array::from_fn(|_| Spring::new(0.0, 520.0, 15.0).with_epsilon(0.002, 0.05)) }
+    }
+
+    /// Points each spring at where it should be for what the pointer is doing.
+    pub fn aim(&mut self, hover: Option<Target>, pressed: Option<Target>) {
+        for t in Target::all() {
+            self.springs[t.index()].target = if pressed == Some(t) {
+                t.press()
+            } else if hover == Some(t) {
+                t.hover()
+            } else {
+                0.0
+            };
+        }
+    }
+
+    /// The size factor: 1.0 at rest.
+    pub fn scale(&self, t: Target) -> f32 {
+        1.0 + self.springs[t.index()].value
+    }
 }
 
 fn pop(value: f32, stiffness: f32, damping: f32) -> Spring {
@@ -32,6 +65,7 @@ impl Motion {
             closed_time: pop(1.0, 260.0, 12.0),
             wave: pop(0.0, 120.0, 18.0),
             music: pop(0.0, 170.0, 20.0),
+            bubbles: Bubbles::new(),
             hops: Vec::new(),
             last: Vec::new(),
         }
@@ -79,6 +113,7 @@ impl Motion {
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
         [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music]
             .into_iter()
+            .chain(self.bubbles.springs.iter_mut())
             .chain(self.hops.iter_mut())
     }
 
@@ -97,6 +132,7 @@ impl Motion {
             && self.closed_time.at_rest()
             && self.wave.at_rest()
             && self.music.at_rest()
+            && self.bubbles.springs.iter().all(Spring::at_rest)
             && self.hops.iter().all(Spring::at_rest))
     }
 }
@@ -113,6 +149,39 @@ mod tests {
         for _ in 0..600 {
             m.step(1.0 / 120.0);
         }
+    }
+
+    #[test]
+    fn a_pressed_button_squashes_and_bounces_back_past_its_hover_size() {
+        use crate::dashboard::Button;
+        let target = Target::Button(Button::PlayPause);
+        let mut m = Motion::new();
+        m.bubbles.aim(Some(target), None);
+        for _ in 0..240 {
+            m.step(1.0 / 120.0);
+        }
+        assert!((m.bubbles.scale(target) - 1.10).abs() < 0.01);
+        m.bubbles.aim(Some(target), Some(target));
+        let mut low = f32::MAX;
+        for _ in 0..60 {
+            m.step(1.0 / 120.0);
+            low = low.min(m.bubbles.scale(target));
+        }
+        assert!(low < 0.9, "pressed it should squash, got {low}");
+        // Letting go springs back past the hover size before settling there.
+        m.bubbles.aim(Some(target), None);
+        let mut high = 0.0_f32;
+        for _ in 0..240 {
+            m.step(1.0 / 120.0);
+            high = high.max(m.bubbles.scale(target));
+        }
+        assert!(high > 1.12, "it should overshoot, got {high}");
+        assert!((m.bubbles.scale(target) - 1.10).abs() < 0.01);
+        m.bubbles.aim(None, None);
+        for _ in 0..600 {
+            m.step(1.0 / 120.0);
+        }
+        assert!(!m.animating() && m.bubbles.scale(target) == 1.0, "it settles when the pointer leaves");
     }
 
     #[test]

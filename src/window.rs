@@ -12,7 +12,7 @@ use windows::{
 
 use crate::clock::ms_until_next_minute;
 use crate::island::{CANVAS_H, CANVAS_W, Island, Style};
-use crate::dashboard::{self, Button, Dock, Hit, Shown};
+use crate::dashboard::{self, Button, Dock, Hit, Shown, Target};
 use crate::media::{self, Command, WM_MEDIA};
 use crate::weather::{self, Report, WM_WEATHER};
 
@@ -33,6 +33,10 @@ thread_local! {
     /// The slider being dragged (seek or volume), with the mouse captured.
     static DRAG: Cell<Option<Hit>> = const { Cell::new(None) };
     static LAST_VOLUME: Cell<f32> = const { Cell::new(-1.0) };
+    /// Where the pointer is in the window, while it is over it.
+    static POINTER: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
+    /// The part being pressed.
+    static PRESSED: Cell<Option<Target>> = const { Cell::new(None) };
 }
 
 const CLOCK_TIMER: usize = 1;
@@ -84,6 +88,12 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
         _ => true,
     };
     Some(if live { hit } else { Hit::Player })
+}
+
+/// The part under the pointer and the part being pressed, for the bubbly animation.
+pub fn pointer_targets() -> (Option<Target>, Option<Target>) {
+    let hover = POINTER.get().and_then(|(x, y)| live_hit(x, y)).map(Target::from_hit);
+    (hover, PRESSED.get())
 }
 
 /// Opens `dock`, or closes it if it is already the open one.
@@ -229,6 +239,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     track_leave(hwnd);
                 }
                 with_island(|i| i.hovered = true);
+                POINTER.set(Some((lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32)));
                 // Only while the button is still down, so a lost release cannot keep changing the volume.
                 if let Some(drag @ (Hit::Volume | Hit::Source(_))) = DRAG.get()
                     && wparam.0 & 1 != 0 /* MK_LBUTTON */
@@ -242,11 +253,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // The pointer may leave the notch while a slider is dragged; it stays open until release.
                 if DRAG.get().is_none() {
                     with_island(|i| i.hovered = false);
+                    POINTER.set(None);
                 }
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
                 let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+                PRESSED.set(live_hit(x, y).map(Target::from_hit));
                 if let Some(hit @ (Hit::Seek | Hit::Volume | Hit::Source(_))) = live_hit(x, y) {
                     DRAG.set(Some(hit));
                     SetCapture(hwnd);
@@ -260,6 +273,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             WM_LBUTTONUP => {
                 let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+                PRESSED.set(None);
                 match DRAG.take() {
                     Some(drag) => {
                         let _ = ReleaseCapture();
@@ -316,6 +330,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // Capture can be taken away (another app, the lock screen); end the drag with it.
             WM_CAPTURECHANGED | WM_CANCELMODE => {
+                PRESSED.set(None);
                 if DRAG.take().is_some() {
                     // CANCELMODE does not release capture by itself when handled here.
                     if msg == WM_CANCELMODE {

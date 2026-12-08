@@ -19,7 +19,7 @@ impl Gfx {
         }
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
         let c = scene.island.dock_card(Dock::Music);
-        self.begin_card(&c, o, a, pose);
+        let m = self.begin_card(&c, o, a, pose);
         let (white, accent) = (look.hour, look.accent);
         let s = o.scale;
         let app = media.app_source.and_then(|i| media.sources.get(i));
@@ -29,7 +29,7 @@ impl Gfx {
         let v = layout::VOLUME;
         let (level, silent) = app.map_or((0.0, false), |s| (s.volume.clamp(0.0, 1.0), s.muted));
         self.speaker(o, (c.x + 30.0, v.y), level, silent, a * usable);
-        self.volume_line(o, v, level, silent, a * usable);
+        self.volume_line(o, v, level, silent, a * usable, scene.motion.bubbles.scale(layout::Target::Volume));
         let percent = match app {
             None => "No app audio".to_string(),
             Some(_) if silent => "Muted".to_string(),
@@ -39,10 +39,13 @@ impl Gfx {
 
         // The arrow points down while the list is closed and up while it is open.
         let (ax, ay, r) = layout::ARROW;
+        let swell = scene.motion.bubbles.scale(layout::Target::Arrow);
+        self.set_matrix(then(pose_matrix(o.at(ax, ay), Pose { scale: swell, dy: 0.0 }), m));
         self.fill_round(o.at(ax - r + 1.0, ay - r + 1.0), (2.0 * (r - 1.0) * s, 2.0 * (r - 1.0) * s), (r - 1.0) * s, TRACK, a * 0.55);
         let tip = if scene.island.sources_open { -2.5 } else { 2.5 };
         let chevron = [o.at(ax - 5.0, ay - tip * 0.8), o.at(ax, ay + tip * 0.8), o.at(ax + 5.0, ay - tip * 0.8)];
         self.stroke_path(&chevron, 1.8 * s, (0.85, 0.89, 0.97), a);
+        self.set_matrix(m);
 
         // Every source of sound: the system, then each app, with the music app highlighted.
         if !scene.island.sources_open {
@@ -55,15 +58,16 @@ impl Gfx {
             let rgb = if media.app_source == Some(i) { accent } else { white };
             let strength = if source.active || source.master { 1.0 } else { 0.7 };
             self.text_at(&name, &fonts.label, rgb, a * strength, o.at(c.x + 22.0, slider.y + 4.2), Align::Left);
-            self.volume_line(o, slider, source.volume.clamp(0.0, 1.0), source.muted, a * strength);
+            let thumb = scene.motion.bubbles.scale(layout::Target::Source(i));
+            self.volume_line(o, slider, source.volume.clamp(0.0, 1.0), source.muted, a * strength, thumb);
             let text = if source.muted { "Muted".to_string() } else { format!("{}%", (source.volume * 100.0).round() as u32) };
             self.text_at(&utf16(&text), &fonts.side_num, white, a * strength, o.at(c.x + 400.0, slider.y + 4.4), Align::Right);
         }
         self.clear_pose();
     }
 
-    /// A straight slider: the track, the filled part and a thumb.
-    fn volume_line(&self, o: Origin, slider: layout::Slider, level: f32, silent: bool, alpha: f32) {
+    /// A straight slider: the track, the filled part and a thumb (`thumb` is its size factor).
+    fn volume_line(&self, o: Origin, slider: layout::Slider, level: f32, silent: bool, alpha: f32, thumb: f32) {
         let s = o.scale;
         let quiet = if silent { 0.4 } else { 1.0 };
         let at = slider.x0 + (slider.x1 - slider.x0) * level;
@@ -72,7 +76,7 @@ impl Gfx {
         if level > 0.0 {
             self.stroke_path(&[o.at(slider.x0, slider.y), o.at(at, slider.y)], width, self.look.accent, alpha * quiet);
         }
-        self.fill_round(o.at(at - 2.0, slider.y - 8.0), (4.0 * s, 16.0 * s), 2.0 * s, self.look.accent, alpha * quiet);
+        self.fill_round(o.at(at - 2.0 * thumb, slider.y - 8.0 * thumb), (4.0 * s * thumb, 16.0 * s * thumb), 2.0 * s * thumb, self.look.accent, alpha * quiet);
     }
 
     /// A speaker icon: waves for how loud, a cross when silent.

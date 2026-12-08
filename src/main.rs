@@ -137,6 +137,8 @@ fn main() -> Result<()> {
 
             let expanded = with_island(|i| i.expanded());
             motion.set_open(expanded);
+            let (hover, pressed) = window::pointer_targets();
+            motion.bubbles.aim(hover, pressed);
             if expanded != stats_on {
                 stats_on = expanded;
                 set_stats_timer(hwnd, expanded);

@@ -37,16 +37,18 @@ impl Gfx {
             let horizontal = (half - c.x.abs().max((c.x + c.w).abs()) - 2.0) / 10.0;
             vertical.min(horizontal).clamp(0.0, 1.0)
         };
-        let pop = |spring: f32| Pose { scale: (0.85 + 0.15 * spring).max(0.2), dy: (1.0 - spring) * -8.0 * scale };
+        // `bubble` is the pointer's swell or squash on top of the pop-in.
+        let pop = |spring: f32, bubble: f32| Pose { scale: ((0.85 + 0.15 * spring) * bubble).max(0.2), dy: (1.0 - spring) * -8.0 * scale };
+        let bubble = |t: layout::Target| scene.motion.bubbles.scale(t);
 
         let motion = scene.motion;
-        self.clock_card(scene, o, visible(&layout::CLOCK), pop(motion.open_time.value));
+        self.clock_card(scene, o, visible(&layout::CLOCK), pop(motion.open_time.value, bubble(layout::Target::Card(layout::Dock::Clock))));
         // The weather and system cards trail the clock.
-        self.weather_card(scene, o, visible(&layout::WEATHER), pop(motion.open_date.value));
-        self.system_card(scene, o, visible(&layout::SYSTEM), pop(motion.open_date.value));
-        self.media_panel(scene, o, visible(&layout::MEDIA), pop(motion.open_date.value));
+        self.weather_card(scene, o, visible(&layout::WEATHER), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::Weather))));
+        self.system_card(scene, o, visible(&layout::SYSTEM), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Dock::System))));
+        self.media_panel(scene, o, visible(&layout::MEDIA), pop(motion.open_date.value, bubble(layout::Target::Player)));
         let dock = scene.island.dock.unwrap_or(scene.island.last_dock);
-        self.dock_panel(scene, o, visible(&scene.island.dock_card(dock)), pop(motion.open_date.value));
+        self.dock_panel(scene, o, visible(&scene.island.dock_card(dock)), pop(motion.open_date.value, 1.0));
     }
 
     pub(super) fn fill_round(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
@@ -110,8 +112,9 @@ impl Gfx {
         if at + gap < x1 {
             self.stroke_path(&to_px(vec![(at + gap, cy), (x1, cy)]), width, TRACK, a);
         }
-        let thumb = (4.0 * s, 16.0 * s);
-        self.fill_round(o.at(at - 2.0, cy - 8.0), thumb, 2.0 * s, accent, a);
+        // The thumb swells when the pointer is on the line and more while it is dragged.
+        let g = scene.motion.bubbles.scale(layout::Target::Seek);
+        self.fill_round(o.at(at - 2.0 * g, cy - 8.0 * g), (4.0 * s * g, 16.0 * s * g), 2.0 * s * g, accent, a);
     }
 
     /// Cover art in a rounded square at `(x, y)` pixels, or a note on a tile when there is none.
@@ -140,7 +143,7 @@ impl Gfx {
             return;
         }
         let c = layout::MEDIA;
-        self.begin_card(&c, o, a, pose);
+        let m = self.begin_card(&c, o, a, pose);
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let s = o.scale;
@@ -178,6 +181,9 @@ impl Gfx {
             let alpha = a * if on { 1.0 } else { 0.3 };
             let pt = |dx: f32, dy: f32| o.at(cx + dx, cy + dy);
             let bar = |x: f32, w: f32| (pt(x, -7.0), (w * s, 14.0 * s));
+            // The button swells and squashes about its own centre, inside the card's transform.
+            let swell = scene.motion.bubbles.scale(layout::Target::Button(control));
+            self.set_matrix(then(pose_matrix(o.at(cx, cy), Pose { scale: swell, dy: 0.0 }), m));
             match control {
                 layout::Button::Previous => {
                     let (at, size) = bar(-9.0, 2.4);
@@ -203,6 +209,7 @@ impl Gfx {
                     }
                 }
             }
+            self.set_matrix(m);
         }
         self.clear_pose();
     }

@@ -892,6 +892,18 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, time: 0.3 })
     }
 
+    /// The open notch with the pointer on something: `hover` and `pressed` are aimed and the springs run `steps` frames.
+    pub fn render_pointer(scale: f32, hover: Option<crate::dashboard::Target>, pressed: Option<crate::dashboard::Target>, steps: usize) -> (u32, u32, Vec<u8>) {
+        let island = island(Style::Notch, true);
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(true, "12:44");
+        motion.bubbles.aim(hover, pressed);
+        for _ in 0..steps {
+            motion.step(1.0 / 120.0);
+        }
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, time: 0.3 })
+    }
+
     /// The collapsed notch while music plays.
     pub fn render_music(style: Style, scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
         let island = island(style, false);
@@ -999,6 +1011,14 @@ mod preview {
             ("pill_open", render_state(Style::Pill, true, 2.0, "12:44", &ready)),
         ];
         shots.push(("hop", render_hop(3.0, &ready)));
+        {
+            use crate::dashboard::{Button, Dock, Target};
+            let play = Some(Target::Button(Button::PlayPause));
+            shots.push(("press_play", render_pointer(2.0, play, play, 8)));
+            shots.push(("hover_play", render_pointer(2.0, play, None, 240)));
+            shots.push(("hover_card", render_pointer(2.0, Some(Target::Card(Dock::Clock)), None, 240)));
+            shots.push(("press_player", render_pointer(2.0, Some(Target::Player), Some(Target::Player), 240)));
+        }
         shots.push(("idle_music", render_music(Style::Notch, 3.0, &ready)));
         shots.push(("idle_music_1x", render_music(Style::Notch, 1.0, &ready)));
         shots.push(("pill_music", render_music(Style::Pill, 3.0, &ready)));
