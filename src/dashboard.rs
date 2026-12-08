@@ -28,7 +28,7 @@ pub enum Dock {
 impl Dock {
     pub fn height(self) -> f32 {
         match self {
-            Dock::Clock => 168.0,
+            Dock::Clock => 204.0,
             Dock::Weather | Dock::System => 84.0,
             Dock::Music => 44.0,
         }

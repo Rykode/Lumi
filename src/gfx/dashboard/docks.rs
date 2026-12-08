@@ -66,35 +66,35 @@ impl Gfx {
         let s = o.scale;
 
         // Left: the month in large type, the year, and where today sits in the year.
-        let left = c.x + 22.0;
-        self.text_at(&clock.month_name, &fonts.temp, white, a, o.at(left, c.y + 52.0), Align::Left);
-        self.text_at(&utf16(&clock.year.to_string()), &fonts.date, accent, a, o.at(left, c.y + 76.0), Align::Left);
+        let left = c.x + 26.0;
+        self.text_at(&clock.month_name, &fonts.temp, white, a, o.at(left, c.y + 64.0), Align::Left);
+        self.text_at(&utf16(&clock.year.to_string()), &fonts.date, accent, a, o.at(left, c.y + 90.0), Align::Left);
         let in_year = if crate::clock::days_in_month(clock.year, 2) == 29 { 366 } else { 365 };
         let day_of_year = (1..clock.month).map(|m| crate::clock::days_in_month(clock.year, m)).sum::<u32>() + clock.day_of_month;
         let days_left = crate::clock::days_in_month(clock.year, clock.month) - clock.day_of_month;
         let facts = [format!("Day {day_of_year} of {in_year}"), format!("Week {}", clock.week), format!("{days_left} days left this month")];
-        for (text, base) in facts.iter().zip([c.y + 112.0, c.y + 130.0, c.y + 148.0]) {
+        for (text, base) in facts.iter().zip([c.y + 136.0, c.y + 158.0, c.y + 180.0]) {
             self.text_at(&utf16(text), &fonts.label, muted, a, o.at(left, base), Align::Left);
         }
 
         // Right: weekday letters, then six weeks with their ISO week number.
-        let (cell, row, grid_x) = (32.0, 22.0, c.x + 222.0);
-        let first_day = grid_x + 26.0;
+        let (cell, row, grid_x) = (36.0, 27.0, c.x + 204.0);
+        let first_day = grid_x + 30.0;
         for (i, initial) in clock.initials.iter().enumerate().take(7) {
             let x = first_day + cell * (i as f32 + 0.5);
-            self.text_at(&utf16(initial), &fonts.side_text, muted, a * 0.8, o.at(x, c.y + 26.0), Align::Center);
+            self.text_at(&utf16(initial), &fonts.side_text, muted, a * 0.8, o.at(x, c.y + 30.0), Align::Center);
         }
         let grid = crate::clock::month_grid(clock.year, clock.month);
         for (r, week) in grid.chunks(7).enumerate() {
-            let base = c.y + 50.0 + row * r as f32;
+            let base = c.y + 58.0 + row * r as f32;
             let number = crate::clock::week_of_row(clock.year, clock.month, r);
-            self.text_at(&utf16(&number.to_string()), &fonts.side_text, muted, a * 0.45, o.at(grid_x + 11.0, base), Align::Center);
+            self.text_at(&utf16(&number.to_string()), &fonts.side_text, muted, a * 0.45, o.at(grid_x + 12.0, base), Align::Center);
             for (i, day) in week.iter().enumerate() {
                 let x = first_day + cell * (i as f32 + 0.5);
                 let today = day.in_month && day.day == clock.day_of_month;
                 if today {
-                    let size = 22.0 * s;
-                    self.fill_round(o.at(x - 11.0, base - 15.5), (size, size), size / 2.0, accent, a * 0.28);
+                    let size = 26.0 * s;
+                    self.fill_round(o.at(x - 13.0, base - 18.5), (size, size), size / 2.0, accent, a * 0.28);
                 }
                 let (rgb, strength) = match (today, day.in_month, day.weekend) {
                     (true, _, _) => (white, 1.0),
@@ -102,7 +102,7 @@ impl Gfx {
                     (_, true, true) => (muted, 0.85),
                     _ => (white, 0.9),
                 };
-                self.text_at(&utf16(&day.day.to_string()), &fonts.side_text, rgb, a * strength, o.at(x, base), Align::Center);
+                self.text_at(&utf16(&day.day.to_string()), &fonts.label, rgb, a * strength, o.at(x, base), Align::Center);
             }
         }
         self.clear_pose();
