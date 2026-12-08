@@ -1,6 +1,7 @@
-//! Downloads in progress, for the notch: the browser's unfinished files in the Downloads folder
-//! (`.crdownload` from Chrome, Edge and Brave, `.part` from Firefox, `.opdownload` from Opera and
-//! so on) are watched once a second. Only file names and sizes are read, never the contents.
+//! Downloads in progress, for the notch: the unfinished files in the Downloads folder are watched once
+//! a second: from browsers (`.crdownload` from Chrome, Edge and Brave, `.part` from Firefox,
+//! `.opdownload` from Opera) and from download managers (`.fdmdownload` from Free Download Manager,
+//! `.!qB`, `.!ut`, `.td`, `.bc!`). Only file names and sizes are read, never the contents.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use windows::Win32::{
 pub const WM_DOWNLOAD: u32 = WM_APP + 8;
 
 /// The endings browsers give a file while it is still arriving.
-const PARTIAL: [&str; 5] = [".crdownload", ".part", ".download", ".opdownload", ".partial"];
+const PARTIAL: [&str; 10] = [".crdownload", ".part", ".download", ".opdownload", ".partial", ".fdmdownload", ".!qb", ".!ut", ".td", ".bc!"];
 /// A partial file that has not been written to for this long is a leftover, not a download.
 const STALE_AFTER: Duration = Duration::from_secs(20);
 
@@ -203,6 +204,10 @@ mod tests {
         assert_eq!(final_name("Movie.MKV.PART").as_deref(), Some("Movie.MKV"));
         assert_eq!(final_name("a.b.opdownload").as_deref(), Some("a.b"));
         assert_eq!(final_name("Unconfirmed 481516.crdownload").as_deref(), Some("Unconfirmed 481516"));
+        // Download managers: Free Download Manager, qBittorrent, uTorrent, Thunder, BitComet.
+        assert_eq!(final_name("Hotel Architect.zip.fdmdownload").as_deref(), Some("Hotel Architect.zip"));
+        assert_eq!(final_name("movie.mkv.!qB").as_deref(), Some("movie.mkv"));
+        assert_eq!(final_name("movie.mkv.!ut").as_deref(), Some("movie.mkv"));
         assert_eq!(final_name("report.pdf"), None);
         assert_eq!(final_name(".part"), None);
         assert_eq!(final_name("notes.parts"), None);
