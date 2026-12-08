@@ -342,24 +342,47 @@ impl Island {
         }
     }
 
-    /// The flat bottom edge as a line from the left corner to the right, in pixels, rippled like the
-    /// outline's (`wave` as in `outline_waved`).
-    pub fn bottom_line(&self, scale: f32, wave: Option<Wave>) -> Vec<(f32, f32)> {
-        let (l, _, r, b) = self.rect();
-        let (l, r, b) = (l * scale, r * scale, b * scale);
-        let (radius, _) = self.corners();
-        let radius = (radius * scale).min((r - l) / 2.0).min(b / 2.0);
-        // Kept off the corners, where the body curves away from the edge, but on the same ripples as
-        // the outline: points are taken at the same places along the whole edge.
-        let (x0, x1) = (l + radius, r - radius);
-        let inset = 8.0 / ((x1 - x0) / scale).max(1.0);
+    /// A line just inside the body's edge, in pixels: down the left side, along the rippled bottom and
+    /// up the right side for the notch, all the way round for the pill. The ripples are the outline's own.
+    pub fn edge_line(&self, scale: f32, wave: Option<Wave>) -> Vec<(f32, f32)> {
+        let (l, t, r, b) = self.rect();
+        let inset = 1.4 * scale;
+        let (l, t, r, b) = (l * scale, t * scale, r * scale, b * scale);
+        let (li, ti, ri, bi) = (l + inset, t + inset, r - inset, b - inset);
+        let (radius, ear) = self.corners();
+        let full = (radius * scale).min((r - l) / 2.0).min(b / 2.0);
+        let rad = (full - inset).max(0.0);
+        // The flat bottom of the outline itself, whose ripples the line shares.
+        let (x0, x1) = (l + full, r - full);
         let steps = ripple_steps(x1 - x0, scale);
         let wave = wave.filter(|w| w.height > 0.01);
-        (0..=steps)
-            .map(|i| i as f32 / steps as f32)
-            .filter(|u| *u >= inset && *u <= 1.0 - inset)
-            .map(|u| (x0 + (x1 - x0) * u, b + wave.map_or(0.0, |w| ripple_offset(w, u, scale))))
-            .collect()
+        let mut pts = Vec::new();
+        let bottom = |pts: &mut Vec<(f32, f32)>| {
+            for i in 1..steps {
+                let u = i as f32 / steps as f32;
+                pts.push((x0 + (x1 - x0) * u, bi + wave.map_or(0.0, |w| ripple_offset(w, u, scale))));
+            }
+        };
+        match self.style {
+            Style::Notch => {
+                pts.push((li, ear.min(self.h.value) * scale + inset));
+                arc(&mut pts, (li + rad, bi - rad), rad, PI, FRAC_PI_2);
+                bottom(&mut pts);
+                arc(&mut pts, (ri - rad, bi - rad), rad, FRAC_PI_2, 0.0);
+                pts.push((ri, ear.min(self.h.value) * scale + inset));
+            }
+            Style::Pill => {
+                let mid = (l + r) / 2.0;
+                pts.push((mid, ti));
+                arc(&mut pts, (li + rad, ti + rad), rad, -FRAC_PI_2, -PI);
+                arc(&mut pts, (li + rad, bi - rad), rad, PI, FRAC_PI_2);
+                bottom(&mut pts);
+                arc(&mut pts, (ri - rad, bi - rad), rad, FRAC_PI_2, 0.0);
+                arc(&mut pts, (ri - rad, ti + rad), rad, 0.0, -FRAC_PI_2);
+                pts.push((mid, ti));
+            }
+        }
+        pts
     }
 
     /// Outline polygon in pixels. `grow` pads it outwards, used for the hit region.
@@ -706,14 +729,16 @@ mod tests {
         let loud = Spectrum { bands: [1.0; crate::spectrum::BANDS], pulse: 1.0, phase: 0.7, loud: 1.0 };
         let quiet = Spectrum { bands: [0.0; crate::spectrum::BANDS], pulse: 0.0, phase: 0.7, loud: 0.0 };
         let reach = |sound| {
-            let line = island.bottom_line(1.0, Some(Wave { height: 2.6, sound }));
-            line.iter().fold(0.0f32, |m, p| m.max((p.1 - flat.3).abs()))
+            let line = island.edge_line(1.0, Some(Wave { height: 2.6, sound }));
+            // Only the flat bottom, not the sides and corners; the line sits 1.4 inside the edge.
+            let width = flat.2 - flat.0;
+            line.iter().filter(|p| p.0 > flat.0 + 0.25 * width && p.0 < flat.2 - 0.25 * width).fold(0.0f32, |m, p| m.max((p.1 + 1.4 - flat.3).abs()))
         };
         assert!(reach(loud) <= WAVE_ROOM + 0.01, "{}", reach(loud));
         assert!(reach(quiet) < reach(loud) * 0.6, "quiet {} loud {}", reach(quiet), reach(loud));
         // The middle follows the bass and the ends the treble.
         let bass = Spectrum { bands: [1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], pulse: 0.0, phase: 0.0, loud: 0.3 };
-        let line = island.bottom_line(1.0, Some(Wave { height: 2.6, sound: bass }));
+        let line: Vec<_> = island.edge_line(1.0, Some(Wave { height: 2.6, sound: bass })).into_iter().filter(|p| p.1 > flat.3 - 8.0 && p.0 > flat.0 + 0.1 * (flat.2 - flat.0) && p.0 < flat.2 - 0.1 * (flat.2 - flat.0)).collect();
         let busy = |from: usize, to: usize| line[from..to].windows(2).map(|w| (w[1].1 - w[0].1).abs()).sum::<f32>();
         let n = line.len();
         assert!(busy(n * 2 / 5, n * 3 / 5) > busy(1, n / 5), "more movement in the middle");

@@ -437,24 +437,28 @@ impl Gfx {
         cache.as_ref().and_then(|(_, c)| *c).unwrap_or(self.look.accent)
     }
 
-    /// A line along the rippled bottom edge in the cover's colour, with a brighter stretch that runs along it.
+    /// A line round the island's edge in the cover's colour, rippling along the bottom, with a brighter stretch that runs along it.
     fn wave_line(&self, island: &Island, media: &Media, ripple: f32, wave: crate::island::Wave, scale: f32) {
-        let points = island.bottom_line(scale, Some(wave));
+        let points = island.edge_line(scale, Some(wave));
         let tint = self.cover_accent(media);
         // The bright stretch travels with the waves, and a beat lights the whole line.
         let head = (wave.sound.phase / std::f32::consts::TAU).fract();
         let beat = wave.sound.pulse;
-        let length = points.len().max(2) - 1;
+        // Where along the line each piece lies, by length, so the bright stretch moves evenly.
+        let mut run = vec![0.0f32];
+        for pair in points.windows(2) {
+            let last = run.last().copied().unwrap_or(0.0);
+            run.push(last + ((pair[1].0 - pair[0].0).powi(2) + (pair[1].1 - pair[0].1).powi(2)).sqrt());
+        }
+        let total = run.last().copied().unwrap_or(1.0).max(1.0);
         for (i, pair) in points.windows(2).enumerate() {
-            let u = i as f32 / length as f32;
+            let u = (run[i] + run[i + 1]) / 2.0 / total;
             // Distance to the travelling head, around the loop.
             let d = ((u - head + 0.5).rem_euclid(1.0) - 0.5).abs();
             let glow = (1.0 - d / 0.18).clamp(0.0, 1.0);
             let lit = (tint.0 + (1.0 - tint.0) * glow * 0.45, tint.1 + (1.0 - tint.1) * glow * 0.45, tint.2 + (1.0 - tint.2) * glow * 0.45);
-            // Pulled up a little so the line sits just inside the body.
-            let lift = |p: &(f32, f32)| (p.0, p.1 - 1.4 * scale);
             let lit = (lit.0 + (1.0 - lit.0) * beat * 0.35, lit.1 + (1.0 - lit.1) * beat * 0.35, lit.2 + (1.0 - lit.2) * beat * 0.35);
-            self.stroke_path(&[lift(&pair[0]), lift(&pair[1])], (1.6 + 1.0 * glow + 0.8 * beat) * scale, lit, ripple * (0.75 + 0.25 * glow.max(beat)));
+            self.stroke_path(&[pair[0], pair[1]], (1.6 + 1.0 * glow + 0.8 * beat) * scale, lit, ripple * (0.75 + 0.25 * glow.max(beat)));
         }
     }
 
