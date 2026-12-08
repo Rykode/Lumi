@@ -1078,6 +1078,47 @@ user_pref("x", 1);"#;
     }
 
     #[test]
+    #[ignore]
+    fn simulated_downloads() {
+        let root = std::env::temp_dir().join("lumi-sim");
+        let dl = root.join("dl");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&dl).unwrap();
+        unsafe { std::env::set_var("APPDATA", &root) };
+        toggle_folder(&dl);
+        println!("watched {:?}", watched());
+        let mut t = new_tracker();
+        let (mut flow, mut live) = (crate::download_flow::Flow::new(Instant::now()), crate::live::Live::default());
+        let grow = |name: &str, n: usize| {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(dl.join(name)).unwrap();
+            f.write_all(&vec![1u8; n]).unwrap();
+        };
+        for round in 0..14 {
+            grow("Alpha.exe.crdownload", 4_000_000);
+            if round < 8 {
+                grow("Beta.mkv.part", 2_500_000);
+            }
+            if round >= 3 {
+                grow("Gamma.bin", 3_000_000);
+            }
+            let seen: Vec<Seen> = watched().iter().flat_map(|d| scan(d, SystemTime::now())).collect();
+            let (items, gone) = t.update(Instant::now(), &seen, &written_by, &|s: &Seen| written_fraction(&s.path, s.bytes));
+            let mut items = items;
+            items.sort_by_key(|i| (i.paused, std::cmp::Reverse(i.bytes)));
+            flow.tick(&mut live, &items, Instant::now());
+            let shown = match live.kind() {
+                Some(crate::live::Kind::Download { name, count, paused, idle, .. }) if live.active(Instant::now()) => format!("chip: {name} count={count} paused={paused} idle={idle}"),
+                _ if live.parked() => "button only".to_string(),
+                _ => "plain notch".to_string(),
+            };
+            println!("round {round}: items {:?} gone {gone:?} => {shown}", items.iter().map(|i| (i.name.clone(), i.paused)).collect::<Vec<_>>());
+            std::thread::sleep(Duration::from_millis(1000));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn the_folder_list_ignores_blanks_and_repeats_and_is_saved_when_it_changes() {
         assert_eq!(parse_folders("\u{feff}D:/Dl\n\n  d:/dl \nE:/More\n"), [PathBuf::from("D:/Dl"), PathBuf::from("E:/More")]);
         let _guard = crate::appdata_lock();

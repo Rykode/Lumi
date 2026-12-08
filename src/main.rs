@@ -5,6 +5,7 @@
 mod notification_spike;
 mod agents;
 mod apps;
+mod download_flow;
 mod downloads;
 mod art_color;
 mod audio;
@@ -117,10 +118,7 @@ fn main() -> Result<()> {
     let mut shown_now = true;
     let mut live = live::Live::default();
     // The download the user scrolled to; otherwise the first going.
-    let mut dl_pick: Option<String> = None;
-    let mut dl_started = false;
-    let mut dl_first: Option<Instant> = None;
-    let mut dl_auto_parked = false;
+    let mut flow = download_flow::Flow::new(Instant::now());
     let mut volume_seen = live::volume().2;
     let mut usage = privacy::Usage::default();
     let mut usage_seen = 0;
@@ -262,30 +260,8 @@ fn main() -> Result<()> {
                 if on && let Some(done) = downloads::take_finished() {
                     live.show(live::Kind::Downloaded { name: done.name, bytes: done.bytes }, Instant::now());
                     redraw = true;
-                } else if on && let Some(kind) = pick_download(&mut dl_pick, 0) {
-                    // Downloads that were already paused when the app started are not pushed on the notch:
-                    // the button is there to bring them up.
-                    // At start, a few seconds go by first to see which are really moving.
-                    let since = *dl_first.get_or_insert_with(Instant::now);
-                    if dl_started || since.elapsed() >= std::time::Duration::from_secs(4) {
-                        let first = !std::mem::replace(&mut dl_started, true);
-                        if first && downloads::active().iter().all(|d| d.paused) {
-                            live.park_download(Instant::now());
-                            dl_auto_parked = true;
-                        } else {
-                            live.show(kind, Instant::now());
-                        }
-                        redraw = true;
-                    }
-                }
-                // Parked for the start only because everything looked paused: once one moves, show it.
-                if dl_auto_parked && live.parked() && downloads::active().iter().any(|d| !d.paused) {
-                    dl_auto_parked = false;
-                    live.unpark();
-                    if let Some(kind) = pick_download(&mut dl_pick, 0) {
-                        live.show(kind, Instant::now());
-                        redraw = true;
-                    }
+                } else if on {
+                    redraw |= flow.tick(&mut live, &downloads::active(), Instant::now());
                 }
                 if redraw && let Some(left) = live.remaining(Instant::now()) {
                     window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
@@ -389,16 +365,12 @@ fn main() -> Result<()> {
                 0 => {}
                 // Put the download away, back to the time notch.
                 2 => {
-                    dl_auto_parked = false;
-                    live.park_download(now);
+                    flow.put_away(&mut live, now);
                     redraw = true;
                 }
                 // Bring it back, as it was last seen.
                 3 => {
-                    dl_auto_parked = false;
-                    live.unpark();
-                    if let Some(kind) = pick_download(&mut dl_pick, 0) {
-                        live.show(kind, now);
+                    if flow.bring_back(&mut live, &downloads::active(), now) {
                         window::arm_live_timer(hwnd, 2300);
                     }
                     redraw = true;
@@ -406,9 +378,8 @@ fn main() -> Result<()> {
                 dir => redraw |= live.step(dir, now),
             }
             let dl_step = window::DL_STEP.take();
-            if dl_step != 0 && let Some(kind) = pick_download(&mut dl_pick, dl_step) {
-                live.show(kind, now);
-                redraw = true;
+            if dl_step != 0 {
+                redraw |= flow.scroll(&mut live, &downloads::active(), dl_step, now);
             }
             if live.parked() && downloads::active().is_empty() {
                 live.unpark();
@@ -550,24 +521,4 @@ fn update_region(hwnd: HWND, scale: f32) {
         shapes
     });
     apply_region(hwnd, &shapes);
-}
-
-/// The download to show: the one picked by name (else the first), moved by `step` and wrapping round.
-fn pick_download(pick: &mut Option<String>, step: i32) -> Option<live::Kind> {
-    let items = downloads::active();
-    let count = items.len();
-    if count == 0 {
-        return None;
-    }
-    let at = pick.as_ref().and_then(|n| items.iter().position(|i| &i.key == n));
-    if at.is_none() {
-        *pick = None;
-    }
-    let idle = items.iter().filter(|i| i.paused).count();
-    let to = if step == 0 { at.unwrap_or(0) } else { (at.unwrap_or(0) as i32 + step).rem_euclid(count as i32) as usize };
-    let item = items.into_iter().nth(to)?;
-    if step != 0 {
-        *pick = Some(item.key.clone());
-    }
-    Some(live::Kind::Download { name: item.name, bytes: item.bytes, total: item.total, speed: item.speed, count, paused: item.paused, idle })
 }
