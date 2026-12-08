@@ -260,9 +260,10 @@ impl Island {
         if self.expanded() || !self.live_park {
             return None;
         }
-        let r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
-        let first = w / 2.0 + 8.0 + 2.0 + r;
-        let x = if self.live_count >= 2 { first + 2.0 * r + 6.0 } else { first };
+        // Bigger than the arrows, because it holds the time, and right against the chip's ear.
+        let r = (h / 2.0 - 8.0).clamp(18.0, 26.0);
+        let arrow_r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
+        let x = if self.live_count >= 2 { w / 2.0 + 8.0 + 2.0 + 2.0 * arrow_r + 4.0 + r } else { w / 2.0 + 8.0 + 1.0 + r };
         Some(((x, h / 2.0), r))
     }
 

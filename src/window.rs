@@ -1233,7 +1233,7 @@ mod tests {
                     unsafe {
                         SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(x, y)));
                     }
-                    let near = ((x - bx).powi(2) + (y - by).powi(2)).sqrt() <= r + 4.0;
+                    let near = ((x - bx).powi(2) + (y - by).powi(2)).sqrt() <= r + 2.5;
                     let (hot, hovered) = with_island(|i| (i.arrow_hot, i.hovered));
                     if near {
                         assert_eq!((hot, hovered), (2, false), "{style:?} at ({x}, {y}) on the button");
