@@ -30,7 +30,7 @@ impl Gfx {
         self.color(self.look.track, a * 0.7);
         let rim = D2D1_ELLIPSE { point: Vector2 { x: center.0, y: center.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
         unsafe { self.ctx.DrawEllipse(&rim, &self.brush, o.scale, None::<&ID2D1StrokeStyle>) };
-        self.glyph(icons_data::GEAR, center, 20.0 * o.scale, Ink::new(self.look.suffix, a));
+        self.glyph(icons_data::GEAR, center, 25.0 * o.scale, Ink::new(self.look.suffix, a));
         self.clear_pose();
     }
 

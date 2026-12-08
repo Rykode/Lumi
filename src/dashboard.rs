@@ -341,7 +341,7 @@ impl Floating {
                 let t = tab(page);
                 (t.x + t.w / 2.0, t.y + t.h / 2.0, t.h / 2.0)
             }
-            Floating::Settings => (296.0, 34.0, 17.0),
+            Floating::Settings => (293.0, 30.0, 21.0),
         }
     }
 }
