@@ -163,11 +163,6 @@ impl Gfx {
         self.text_at(&artist, &fonts.label, accent, a, o.at(left, c.y + 41.0), Align::Left);
         self.progress_wave(scene, o, a);
 
-        // A small chevron says the row opens something; it flips while the dock is open.
-        let tip = if scene.island.dock == Some(layout::Dock::Music) { -2.0 } else { 2.0 };
-        let chevron = [o.at(c.x + 480.0, c.y + 12.0 - tip), o.at(c.x + 484.0, c.y + 12.0 + tip), o.at(c.x + 488.0, c.y + 12.0 - tip)];
-        self.stroke_path(&chevron, 1.6 * s, muted, a * 0.8);
-
         for control in layout::Button::ALL {
             let (cx, cy, _) = control.spot();
             let on = media.active
