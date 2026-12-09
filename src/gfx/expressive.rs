@@ -1,14 +1,14 @@
 //! The closed notch: the date, the time and the weather as plain type in a row, in heavy numerals. The
 //! date lies on its side against the time, reading upwards. The hour is in the text colour, the minutes
-//! and the weather icon in the accent.
+//! in the accent, and the weather icon in a deeper accent behind the temperature.
 
 use super::*;
 
 /// The width of the colon between the hour and the minutes.
 const COLON: f32 = 12.0;
-const ICON: f32 = 22.0;
-/// The room between the icon and the temperature, and between the weekday and the date number.
-const NEAR: f32 = 6.0;
+const ICON: f32 = 28.0;
+/// How far along the icon the temperature starts: the rest of the icon is behind the number.
+const ICON_UNDER: f32 = 0.55;
 /// The room between the weekday's dot and the date number.
 const DOT_GAP: f32 = 1.0;
 /// The room between the time and the weather, and the smaller one between the date and the time.
@@ -72,7 +72,8 @@ impl Gfx {
             Report::Ready(report) if sides => {
                 let temp: Vec<u16> = format!("{}\u{b0}", crate::settings::temp(report.temp)).encode_utf16().collect();
                 let temp_w = wide(&temp, &fonts.m3_temp);
-                Some((report, temp, ICON + NEAR + temp_w))
+                // The number overlaps the right half of the icon, which is drawn first.
+                Some((report, temp, ICON * ICON_UNDER + temp_w))
             }
             _ => None,
         };
@@ -120,8 +121,8 @@ impl Gfx {
         if let Some((report, temp, width)) = weather {
             let left = place(width);
             let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
-            self.glyph(glyph, (px(left + ICON / 2.0), px(base - cap(&fonts.m3_temp) / 2.0)), px(ICON), Ink::new(look.accent, alpha));
-            self.text_at(&temp, &fonts.m3_temp, TEXT, alpha, (px(left + ICON + NEAR), px(base)), Align::Left);
+            self.glyph(glyph, (px(left + ICON / 2.0), px(base - cap(&fonts.m3_temp) / 2.0)), px(ICON), Ink::new((look.accent.0 * 0.55, look.accent.1 * 0.55, look.accent.2 * 0.55), alpha));
+            self.text_at(&temp, &fonts.m3_temp, TEXT, alpha, (px(left + ICON * ICON_UNDER), px(base)), Align::Left);
         }
         self.clear_pose();
     }
