@@ -1,6 +1,7 @@
 """Starts a release: bumps the version, dates the changelog, commits and tags. Nothing is pushed.
 
     python tools/release.py 1.0.1
+    python tools/release.py 1.0.1 --no-tag   # bump and commit only; tag later with: git tag -a v1.0.1 -m "Lumi 1.0.1"
 
 Afterwards `git push origin main v1.0.1` starts the release workflow, which builds Lumi-Setup.exe and
 drafts the GitHub release with this version's changelog; publish the draft by hand.
@@ -18,12 +19,12 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def main(version: str) -> None:
+def main(version: str, tag: bool = True) -> None:
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise SystemExit("the version looks like 1.2.3")
     if git("status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("commit or stash your changes first")
-    if git("tag", "--list", f"v{version}"):
+    if tag and git("tag", "--list", f"v{version}"):
         raise SystemExit(f"v{version} already exists")
 
     changelog = root / "CHANGELOG.md"
@@ -46,11 +47,15 @@ def main(version: str) -> None:
 
     git("add", "CHANGELOG.md", "Cargo.toml", "Cargo.lock")
     git("commit", "-m", f"Release {version}")
+    if not tag:
+        print(f"Committed {version} without a tag. To tag it: git tag -a v{version} -m \"Lumi {version}\"")
+        return
     git("tag", "-a", f"v{version}", "-m", f"Lumi {version}")
     print(f"Committed and tagged v{version}. To start the release: git push origin main v{version}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    arguments = [a for a in sys.argv[1:] if a != "--no-tag"]
+    if len(arguments) != 1:
         raise SystemExit(__doc__)
-    main(sys.argv[1].removeprefix("v"))
+    main(arguments[0].removeprefix("v"), tag="--no-tag" not in sys.argv)
