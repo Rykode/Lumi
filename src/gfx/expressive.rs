@@ -1,6 +1,6 @@
-//! The closed notch: the date, the time and the weather as plain type in a row, in heavy numerals, with
-//! the same room between them and at both ends. The hour is in the text colour, the minutes and the
-//! weather icon in the accent.
+//! The closed notch: the date, the time and the weather as plain type in a row, in heavy numerals. The
+//! date lies on its side against the time, reading upwards. The hour is in the text colour, the minutes
+//! and the weather icon in the accent.
 
 use super::*;
 
@@ -9,6 +9,10 @@ const COLON: f32 = 12.0;
 const ICON: f32 = 22.0;
 /// The room between the icon and the temperature, and between the weekday and the date number.
 const NEAR: f32 = 6.0;
+/// The room between the date and the time, and between the time and the weather.
+const GAP: f32 = 10.0;
+/// The longest the date may be, in DIPs, to fit the notch's height.
+const DATE_MAX: f32 = 40.0;
 
 type Rgb = (f32, f32, f32);
 
@@ -46,7 +50,10 @@ impl Gfx {
         let name: Vec<u16> = letters.next().map(|c| c.to_uppercase().chain(letters.flat_map(char::to_lowercase)).collect::<String>()).unwrap_or_default().encode_utf16().collect();
         let number: Vec<u16> = number.encode_utf16().collect();
         let (name_w, number_w) = (wide(&name, &fonts.m3_date), wide(&number, &fonts.m3_date));
-        let date_w = name_w + NEAR + number_w;
+        // The date reads upwards, so it is as wide as its letters are tall; if it is too long for the height it shrinks.
+        let date_len = name_w + NEAR + number_w;
+        let date_f = (DATE_MAX / date_len).min(1.0);
+        let date_w = cap(&fonts.m3_date) * date_f;
         let weather = match scene.report {
             Report::Ready(report) if sides => {
                 let temp: Vec<u16> = format!("{}\u{b0}", crate::settings::temp(report.temp)).encode_utf16().collect();
@@ -56,16 +63,15 @@ impl Gfx {
             _ => None,
         };
 
-        // The groups in a row, drawn at one size and scaled to fit the notch, with the same room between them.
+        // The groups close together in a row in the middle, drawn at one size and scaled to fit the notch.
         let widths: Vec<f32> = if sides { [Some(date_w), Some(time_w), weather.as_ref().map(|w| w.2)].into_iter().flatten().collect() } else { vec![time_w] };
-        let need = widths.iter().sum::<f32>() + 8.0 * (widths.len() as f32 + 1.0);
-        let k = (h / crate::island::EXPRESSIVE_HEIGHT).min(w / need);
-        let (w, pose) = (w / k, Pose { scale: pose.scale * k, ..pose });
-        let gap = (w - widths.iter().sum::<f32>()) / (widths.len() as f32 + 1.0);
-        let mut x = mid - w / 2.0 + gap;
+        let total = widths.iter().sum::<f32>() + GAP * (widths.len() as f32 - 1.0);
+        let k = (h / crate::island::EXPRESSIVE_HEIGHT).min(w / (total + 16.0));
+        let pose = Pose { scale: pose.scale * k, ..pose };
+        let mut x = mid - total / 2.0;
         let mut place = |width: f32| {
             let at = x;
-            x += width + gap;
+            x += width + GAP;
             at
         };
 
@@ -74,10 +80,17 @@ impl Gfx {
         // number and the temperature stand on the same line.
         let base = cy + cap(time_font) / 2.0;
         if sides {
-            // The weekday in grey and the date number after it, in one line.
+            // The weekday in grey and the date number after it, turned a quarter to the left so they read
+            // upwards, centred on the middle line, the letters' tops towards the left.
             let left = place(date_w);
-            self.text_at(&name, &fonts.m3_date, LABEL, alpha, (px(left), px(base)), Align::Left);
-            self.text_at(&number, &fonts.m3_date, TEXT, alpha, (px(left + name_w + NEAR), px(base)), Align::Left);
+            let pivot = (px(left + date_w), px(cy));
+            let p = pose_matrix(centre, pose);
+            let f = date_f;
+            self.set_matrix(Matrix3x2 { m11: 0.0, m12: -f * p.m11, m21: f * p.m22, m22: 0.0, m31: (pivot.0 - f * pivot.1) * p.m11 + p.m31, m32: (pivot.1 + f * pivot.0) * p.m22 + p.m32 });
+            let start = pivot.0 - px(date_len) / 2.0;
+            self.text_at(&name, &fonts.m3_date, LABEL, alpha, (start, pivot.1), Align::Left);
+            self.text_at(&number, &fonts.m3_date, TEXT, alpha, (start + px(name_w + NEAR), pivot.1), Align::Left);
+            self.set_pose_at(centre, pose);
         }
 
         // The hour, a colon and the minutes, centred on the middle line by the height of the digits.
