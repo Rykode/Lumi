@@ -347,6 +347,23 @@ impl Gfx {
             }
         }
 
+        // Save takes the accent while there is something to keep; Reset waits until something differs from the defaults.
+        let (save_on, reset_on) = (view.dirty(), view.settings != crate::settings::Settings::default());
+        for (r, control, label, on) in [(layout.save, Control::Save, "Save", save_on), (layout.reset, Control::Reset, "Reset to default", reset_on)] {
+            let hot = if on { motion.level(control) } else { 0.0 };
+            if on {
+                pose(&r, control);
+            }
+            let (fill, ink) = match (control, on) {
+                (Control::Save, true) => (mix(self.look.accent, (1.0, 1.0, 1.0), 0.12 * hot), KNOB_ON),
+                (_, true) => (mix(ds::SURFACE_UP, ds::SURFACE_SEL, hot), mix(ds::TEXT_2, ds::TEXT, hot)),
+                _ => (ds::SURFACE, ds::TEXT_3),
+            };
+            self.fill_round(at(r.x, r.y), size(&r), p(ds::R_CONTROL), fill, 1.0);
+            self.text_at(&utf16(label), &fonts.date, ink, 1.0, at(r.x + r.w / 2.0, r.y + r.h / 2.0 + 4.5), Align::Center);
+            self.clear_pose();
+        }
+
         let q = layout.quit;
         pose(&q, Control::Quit);
         self.fill_round(at(q.x, q.y), size(&q), p(ds::R_CONTROL), mix(ds::SURFACE, DANGER, motion.level(Control::Quit)), 1.0);

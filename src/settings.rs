@@ -299,6 +299,8 @@ pub fn degrees(celsius: i32, fahrenheit: bool) -> i32 {
 
 thread_local! {
     static CURRENT: Cell<Option<Settings>> = const { Cell::new(None) };
+    /// Settings being tried out in the settings window: while set, `get` returns them.
+    static DRAFT: Cell<Option<Settings>> = const { Cell::new(None) };
     /// The style that is saved while a command-line override is in force.
     static SAVED_STYLE: Cell<Option<Style>> = const { Cell::new(None) };
 }
@@ -323,11 +325,22 @@ fn save(settings: Settings) {
 
 /// The settings in force. Read from the file on first use.
 pub fn get() -> Settings {
+    if let Some(draft) = DRAFT.get() {
+        return draft;
+    }
     CURRENT.get().unwrap_or_else(|| {
         let loaded = load();
         CURRENT.set(Some(loaded));
         loaded
     })
+}
+
+/// Runs `draw` with `draft` standing in for the settings, so a preview shows what has not been saved yet.
+pub fn with_draft<R>(draft: Settings, draw: impl FnOnce() -> R) -> R {
+    DRAFT.set(Some(draft));
+    let out = draw();
+    DRAFT.set(None);
+    out
 }
 
 /// Changes the settings in memory only, for a command-line override.

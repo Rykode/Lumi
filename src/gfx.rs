@@ -1639,7 +1639,7 @@ mod preview {
         use crate::settings::ui::{Layout, Motion, View};
         let layout = Layout::for_tab(tab);
         let theme = settings.theme;
-        let mut view = View { tab, settings, startup: true, city: Some("Paris".into()), hover, pressed: None, edit: None, caret_on: true };
+        let mut view = View { tab, settings, saved: crate::settings::Settings::default(), startup: true, city: Some("Paris".into()), hover, pressed: None, edit: None, caret_on: true };
         let mut motion = Motion::new(&view);
         motion.aim(&view);
         for _ in 0..240 {
@@ -1693,7 +1693,7 @@ mod preview {
         let mut edit = crate::settings::TextEdit::new("Islamabad");
         edit.insert('L');
         edit.insert('i');
-        let view = View { tab: crate::settings::ui::Tab::Widgets, settings: crate::settings::Settings::default(), startup: false, city: Some("Paris".into()), hover: Some(crate::settings::ui::Control::CitySave), pressed: None, edit: Some(edit), caret_on: true };
+        let view = View { tab: crate::settings::ui::Tab::Widgets, settings: crate::settings::Settings::default(), saved: crate::settings::Settings::default(), startup: false, city: Some("Paris".into()), hover: Some(crate::settings::ui::Control::CitySave), pressed: None, edit: Some(edit), caret_on: true };
         let mut motion = Motion::new(&view);
         motion.aim(&view);
         for _ in 0..240 {

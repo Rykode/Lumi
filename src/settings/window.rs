@@ -139,6 +139,7 @@ unsafe fn create() -> Result<()> {
         let view = View {
             tab: Tab::Look,
             settings: super::get(),
+            saved: super::get(),
             startup: startup::enabled(),
             city: crate::weather::city(),
             hover: None,
@@ -180,7 +181,7 @@ unsafe fn create() -> Result<()> {
 /// Draws a frame, and runs the animation timer for as long as something is moving.
 fn draw(hwnd: HWND) {
     let moving = with_ui(|ui| {
-        ui.view.settings = super::get();
+        ui.view.saved = super::get();
         ui.gfx.set_look(crate::theme::look(ui.view.settings.theme));
         ui.motion.aim(&ui.view);
         let now = Instant::now();
@@ -219,7 +220,7 @@ fn draw(hwnd: HWND) {
         }
         let shown = crate::gfx::Preview { island: &pv.island, clock: &pv.clock, report: &pv.report, media: &pv.media, motion: &pv.motion, stats: &pv.stats, time: ui.born.elapsed().as_secs_f32() };
         let scene = SettingsScene { layout: &ui.layout, view: &ui.view, motion: &ui.motion, preview: Some(shown) };
-        let _ = ui.gfx.draw_settings(&scene, ui.scale);
+        let _ = super::with_draft(settings, || ui.gfx.draw_settings(&scene, ui.scale));
         (ui.motion.animating() || moving_island, ui.view.edit.is_some())
     });
     unsafe {
@@ -325,13 +326,18 @@ fn editing() -> bool {
     with_ui(|ui| ui.view.edit.is_some()).unwrap_or(false)
 }
 
+/// Changes the settings being edited; they are kept when Save is pressed.
+fn change(edit: impl FnOnce(&mut super::Settings)) {
+    with_ui(|ui| edit(&mut ui.view.settings));
+}
+
 /// Applies the value a slider has for a pointer at `lparam`.
 fn drag_slider(control: Control, lparam: LPARAM) {
     let (x, _) = dip(lparam);
     let Some(value) = with_ui(|ui| ui.layout.slider_value(control, x)).flatten() else {
         return;
     };
-    super::update(|s| match control {
+    change(|s| match control {
         Control::NotchW => s.notch_w = value,
         Control::OpenW => s.open_w = value,
         Control::NotchH => s.notch_h = value,
@@ -347,15 +353,15 @@ fn drag_slider(control: Control, lparam: LPARAM) {
 
 fn activate(hwnd: HWND, control: Control) {
     match control {
-        Control::Notch => super::update(|s| s.style = Style::Notch),
-        Control::Pill => super::update(|s| s.style = Style::Pill),
-        Control::Celsius => super::update(|s| s.fahrenheit = false),
-        Control::Fahrenheit => super::update(|s| s.fahrenheit = true),
-        Control::Flanks => super::update(|s| s.flanks = !s.flanks),
-        Control::Music => super::update(|s| s.music = !s.music),
-        Control::Clipboard => super::update(|s| s.clipboard = !s.clipboard),
-        Control::HideFullscreen => super::update(|s| s.hide_fullscreen = !s.hide_fullscreen),
-        Control::AutoHide => super::update(|s| s.autohide = !s.autohide),
+        Control::Notch => change(|s| s.style = Style::Notch),
+        Control::Pill => change(|s| s.style = Style::Pill),
+        Control::Celsius => change(|s| s.fahrenheit = false),
+        Control::Fahrenheit => change(|s| s.fahrenheit = true),
+        Control::Flanks => change(|s| s.flanks = !s.flanks),
+        Control::Music => change(|s| s.music = !s.music),
+        Control::Clipboard => change(|s| s.clipboard = !s.clipboard),
+        Control::HideFullscreen => change(|s| s.hide_fullscreen = !s.hide_fullscreen),
+        Control::AutoHide => change(|s| s.autohide = !s.autohide),
         Control::ChooseFolders => {
             crate::downloads::choose_folders(hwnd);
         }
@@ -364,22 +370,22 @@ fn activate(hwnd: HWND, control: Control) {
                 crate::window::FULLSCREEN_TICK.set(true);
             }
         }
-        Control::PopVolume => super::update(|s| s.pop_volume = !s.pop_volume),
-        Control::PopCopy => super::update(|s| s.pop_copy = !s.pop_copy),
-        Control::PopCaps => super::update(|s| s.pop_caps = !s.pop_caps),
-        Control::PopPrivacy => super::update(|s| s.pop_privacy = !s.pop_privacy),
-        Control::PopInsert => super::update(|s| s.pop_insert = !s.pop_insert),
-        Control::PopNotify => super::update(|s| s.pop_notify = !s.pop_notify),
-        Control::PopDownload => super::update(|s| s.pop_download = !s.pop_download),
-        Control::WavyBar => super::update(|s| s.wavy_download = !s.wavy_download),
-        Control::PopEvent => super::update(|s| s.pop_event = !s.pop_event),
-        Control::PopRain => super::update(|s| s.pop_rain = !s.pop_rain),
-        Control::PopLimits => super::update(|s| s.pop_limits = !s.pop_limits),
-        Control::AgentGlow => super::update(|s| s.agent_glow = !s.agent_glow),
-        Control::PasteClick => super::update(|s| s.paste_click = !s.paste_click),
-        Control::Hotkey => super::update(|s| s.hotkey = !s.hotkey),
-        Control::EscCloses => super::update(|s| s.esc_closes = !s.esc_closes),
-        Control::CheckUpdates => super::update(|s| s.check_updates = !s.check_updates),
+        Control::PopVolume => change(|s| s.pop_volume = !s.pop_volume),
+        Control::PopCopy => change(|s| s.pop_copy = !s.pop_copy),
+        Control::PopCaps => change(|s| s.pop_caps = !s.pop_caps),
+        Control::PopPrivacy => change(|s| s.pop_privacy = !s.pop_privacy),
+        Control::PopInsert => change(|s| s.pop_insert = !s.pop_insert),
+        Control::PopNotify => change(|s| s.pop_notify = !s.pop_notify),
+        Control::PopDownload => change(|s| s.pop_download = !s.pop_download),
+        Control::WavyBar => change(|s| s.wavy_download = !s.wavy_download),
+        Control::PopEvent => change(|s| s.pop_event = !s.pop_event),
+        Control::PopRain => change(|s| s.pop_rain = !s.pop_rain),
+        Control::PopLimits => change(|s| s.pop_limits = !s.pop_limits),
+        Control::AgentGlow => change(|s| s.agent_glow = !s.agent_glow),
+        Control::PasteClick => change(|s| s.paste_click = !s.paste_click),
+        Control::Hotkey => change(|s| s.hotkey = !s.hotkey),
+        Control::EscCloses => change(|s| s.esc_closes = !s.esc_closes),
+        Control::CheckUpdates => change(|s| s.check_updates = !s.check_updates),
         Control::CheckNow => crate::update::start_check(),
         Control::InstallUpdate => crate::update::install_now(),
         Control::Support => unsafe {
@@ -388,22 +394,22 @@ fn activate(hwnd: HWND, control: Control) {
         Control::ReleaseNotes => unsafe {
             windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &HSTRING::from(format!("https://github.com/{}/releases", crate::update::REPO)), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
         },
-        Control::AllMonitors => super::update(|s| s.all_monitors = !s.all_monitors),
-        Control::HotkeyCombo => super::update(|s| s.hotkey_combo = (s.hotkey_combo + 1) % super::HOTKEYS.len() as u8),
+        Control::AllMonitors => change(|s| s.all_monitors = !s.all_monitors),
+        Control::HotkeyCombo => change(|s| s.hotkey_combo = (s.hotkey_combo + 1) % super::HOTKEYS.len() as u8),
         Control::Monitor => {
             let count = crate::window::monitor_count().max(1);
-            super::update(|s| s.monitor = ((usize::from(s.monitor) + 1) % count) as u8);
+            change(|s| s.monitor = ((usize::from(s.monitor) + 1) % count) as u8);
         }
         Control::CalendarPaste => {
             // The private address is copied from Google Calendar's settings; it is taken from the clipboard.
             crate::calendar::connect_from(crate::clipboard::text(hwnd));
         }
         Control::CalendarClear => crate::calendar::set_link(""),
-        Control::ClaudeLimits => super::update(|s| s.claude_limits = !s.claude_limits),
-        Control::AgentClaude => super::update(|s| s.agent_claude = !s.agent_claude),
-        Control::AgentOpenCode => super::update(|s| s.agent_opencode = !s.agent_opencode),
-        Control::AgentCodex => super::update(|s| s.agent_codex = !s.agent_codex),
-        Control::AgentAntigravity => super::update(|s| s.agent_antigravity = !s.agent_antigravity),
+        Control::ClaudeLimits => change(|s| s.claude_limits = !s.claude_limits),
+        Control::AgentClaude => change(|s| s.agent_claude = !s.agent_claude),
+        Control::AgentOpenCode => change(|s| s.agent_opencode = !s.agent_opencode),
+        Control::AgentCodex => change(|s| s.agent_codex = !s.agent_codex),
+        Control::AgentAntigravity => change(|s| s.agent_antigravity = !s.agent_antigravity),
         Control::ClearHistory => {
             crate::clipboard::clear();
             crate::window::CLIP_TICK.set(true);
@@ -432,7 +438,7 @@ fn activate(hwnd: HWND, control: Control) {
         }
         c if c.theme_index().is_some() => {
             let theme = c.theme_index().unwrap_or(0) as u16;
-            super::update(|s| s.theme = theme);
+            change(|s| s.theme = theme);
         }
         Control::Startup => {
             // The switch shows what the registry really holds, so a refused write leaves it as it was.
@@ -440,6 +446,13 @@ fn activate(hwnd: HWND, control: Control) {
             let on = startup::enabled();
             with_ui(|ui| ui.view.startup = on);
         }
+        Control::Save => {
+            let draft = with_ui(|ui| ui.view.settings);
+            if let Some(draft) = draft {
+                super::update(|s| *s = draft);
+            }
+        }
+        Control::Reset => change(|s| *s = super::Settings::default()),
         Control::Minimize => unsafe {
             let _ = ShowWindow(hwnd, SW_MINIMIZE);
         },
@@ -690,12 +703,18 @@ mod tests {
         click(Control::Clipboard);
         click(Control::TabBehavior);
         click(Control::Flanks);
+        assert_eq!(super::super::get().style, Style::Notch, "nothing is kept before Save");
+        assert!(with_ui(|ui| ui.view.dirty()).unwrap());
+        click(Control::Save);
+        assert!(!with_ui(|ui| ui.view.dirty()).unwrap(), "saved");
         let s = super::super::get();
         assert_eq!(s.style, Style::Pill);
         assert!(s.fahrenheit && !s.flanks && !s.clipboard && s.music);
         assert_eq!(super::super::load(), s, "saved to the file");
         click(Control::Flanks);
-        assert!(super::super::get().flanks, "a switch flips back");
+        assert!(!super::super::get().flanks && with_ui(|ui| ui.view.settings.flanks).unwrap(), "a switch flips back in the draft only");
+        click(Control::Save);
+        assert!(super::super::get().flanks);
 
         crate::clipboard::with_history(|h| h.push("keep me", Instant::now()));
         click(Control::TabWidgets);
@@ -705,11 +724,20 @@ mod tests {
         // The look: a swatch picks the theme, and a slider follows a click on its track.
         click(Control::TabLook);
         click(Control::Theme3);
-        assert_eq!(super::super::get().theme, 3);
         click(Control::NotchW);
+        click(Control::Save);
+        assert_eq!(super::super::get().theme, 3);
         let width = super::super::get().notch_w;
         assert!(width > 220 && width < 280, "a click in the middle of the track: {width}");
         assert_eq!(super::super::load().notch_w, width, "saved");
+
+        // Reset puts the defaults in the draft; they are kept only on Save.
+        click(Control::Reset);
+        assert_eq!(with_ui(|ui| ui.view.settings).unwrap(), super::super::Settings::default());
+        assert_eq!(super::super::get().theme, 3, "still the saved ones");
+        click(Control::Save);
+        assert_eq!(super::super::get(), super::super::Settings::default());
+        assert_eq!(super::super::load(), super::super::Settings::default());
         click(Control::TabWidgets);
 
         // The city is typed in the window itself.

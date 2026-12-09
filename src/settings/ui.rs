@@ -27,6 +27,7 @@ const HEAD_H: f32 = 28.0;
 const GAP: f32 = 12.0;
 const PAD: f32 = 4.0;
 const QUIT_H: f32 = 36.0;
+const BTN_GAP: f32 = 8.0;
 /// One tab button in the rail, the room between them, and where the first starts.
 const TAB_H: f32 = 36.0;
 const TAB_GAP: f32 = 4.0;
@@ -95,6 +96,9 @@ pub enum Control {
     ChooseApps,
     ChooseFolders,
     Quit,
+    /// Keeps what was changed, and puts every setting back to its default (still unsaved).
+    Save,
+    Reset,
     Minimize,
     Close,
     TabLook,
@@ -221,7 +225,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 72] = [
+    pub const ALL: [Control; 74] = [
         Control::TabLook,
         Control::TabBehavior,
         Control::TabPopups,
@@ -292,6 +296,8 @@ impl Control {
         Control::ChooseApps,
         Control::ChooseFolders,
         Control::Quit,
+        Control::Save,
+        Control::Reset,
         Control::Minimize,
         Control::Close,
     ];
@@ -342,6 +348,8 @@ pub struct Layout {
     /// The row that holds the city, which turns into a text field while it is edited.
     pub city_row: Rect,
     pub quit: Rect,
+    pub save: Rect,
+    pub reset: Rect,
     /// Where the closed island is shown, under the page.
     pub preview: Rect,
     pub minimize: Rect,
@@ -495,7 +503,7 @@ impl Layout {
     /// The height of the window: it fits the tallest tab and the rail, so changing tab never resizes it.
     pub fn window_height() -> f32 {
         let tallest = Tab::ALL.into_iter().map(content_height).fold(0.0, f32::max);
-        let rail = TABS_TOP + Tab::ALL.len() as f32 * (TAB_H + TAB_GAP) + QUIT_H + 2.0 * MARGIN;
+        let rail = TABS_TOP + Tab::ALL.len() as f32 * (TAB_H + TAB_GAP) + 3.0 * QUIT_H + 2.0 * BTN_GAP + 2.0 * MARGIN;
         (TITLE_H + tallest + PREVIEW_GAP + PREVIEW_H + MARGIN).max(rail)
     }
 
@@ -543,10 +551,12 @@ impl Layout {
             .find(|r| matches!(r.widget, Widget::Button(Control::City, _)))
             .map_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, |r| r.rect);
         let quit = Rect { x: 12.0, y: height - MARGIN - QUIT_H, w: RAIL_W - 24.0, h: QUIT_H };
+        let reset = Rect { y: quit.y - BTN_GAP - QUIT_H, ..quit };
+        let save = Rect { y: reset.y - BTN_GAP - QUIT_H, ..quit };
         let button = |from_right: f32| Rect { x: W - 12.0 - from_right, y: 12.0, w: 32.0, h: 32.0 };
         let tabs = std::array::from_fn(|i| Rect { x: 12.0, y: TABS_TOP + i as f32 * (TAB_H + TAB_GAP), w: RAIL_W - 24.0, h: TAB_H });
         let preview = Rect { x: left, y: height - MARGIN - PREVIEW_H, w: inner, h: PREVIEW_H };
-        Self { tabs, groups, city_row, quit, preview, minimize: button(68.0), close: button(32.0), height }
+        Self { tabs, groups, city_row, quit, save, reset, preview, minimize: button(68.0), close: button(32.0), height }
     }
 
     /// The value a slider takes for a pointer at `x` (DIPs): clamped to its ends.
@@ -579,6 +589,12 @@ impl Layout {
         }
         if self.quit.contains(x, y) {
             return Some(Control::Quit);
+        }
+        if self.save.contains(x, y) {
+            return Some(Control::Save);
+        }
+        if self.reset.contains(x, y) {
+            return Some(Control::Reset);
         }
         if let Some(i) = self.tabs.iter().position(|t| t.contains(x, y)) {
             return Some(Tab::ALL[i].control());
@@ -622,6 +638,8 @@ impl Layout {
     pub fn rect_of(&self, control: Control) -> Option<Rect> {
         match control {
             Control::Quit => return Some(self.quit),
+            Control::Save => return Some(self.save),
+            Control::Reset => return Some(self.reset),
             Control::Minimize => return Some(self.minimize),
             Control::Close => return Some(self.close),
             Control::CitySave => return Some(self.city_edit().1),
@@ -649,7 +667,10 @@ impl Layout {
 #[derive(Clone, Debug)]
 pub struct View {
     pub tab: Tab,
+    /// The settings being edited; they only take effect when saved.
     pub settings: Settings,
+    /// The settings as they are saved and in force.
+    pub saved: Settings,
     pub startup: bool,
     pub city: Option<String>,
     pub hover: Option<Control>,
@@ -661,6 +682,11 @@ pub struct View {
 }
 
 impl View {
+    /// Whether there is something to save.
+    pub fn dirty(&self) -> bool {
+        self.settings != self.saved
+    }
+
     /// A slider's current value.
     pub fn value_of(&self, control: Control) -> u16 {
         let s = &self.settings;
@@ -845,7 +871,7 @@ mod tests {
     use super::*;
 
     fn view() -> View {
-        View { tab: Tab::Look, settings: Settings::default(), startup: false, city: None, hover: None, pressed: None, edit: None, caret_on: true }
+        View { tab: Tab::Look, settings: Settings::default(), saved: Settings::default(), startup: false, city: None, hover: None, pressed: None, edit: None, caret_on: true }
     }
 
     /// The layout of whichever tab draws `control`.
@@ -928,7 +954,7 @@ mod tests {
                 }
             }
             // The rail holds every tab and the quit button, apart.
-            assert!(layout.tabs.iter().all(|t| t.y + t.h < layout.quit.y) && layout.quit.y + layout.quit.h <= layout.height);
+            assert!(layout.tabs.iter().all(|t| t.y + t.h < layout.save.y) && layout.save.y + layout.save.h < layout.reset.y && layout.reset.y + layout.reset.h < layout.quit.y && layout.quit.y + layout.quit.h <= layout.height);
         }
     }
 
