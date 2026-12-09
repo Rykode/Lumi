@@ -1,7 +1,7 @@
 //! Draws the settings window in the island's own look: dark cards, blue accent, springy controls.
 
 use super::*;
-use crate::settings::ui::{Control, Layout, Motion as UiMotion, Rect, View, Widget};
+use crate::settings::ui::{Control, Layout, Motion as UiMotion, RAIL_W, Rect, View, Widget};
 
 const BODY: (f32, f32, f32) = (0.035, 0.04, 0.055);
 const WELL: (f32, f32, f32) = (0.05, 0.056, 0.074);
@@ -126,11 +126,31 @@ impl Gfx {
         let rim = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: 0.5, top: 0.5, right: p(w) - 0.5, bottom: p(h) - 0.5 }, radiusX: p(20.0), radiusY: p(20.0) };
         unsafe { self.ctx.DrawRoundedRectangle(&rim, &self.brush, 1.0, None::<&ID2D1StrokeStyle>) };
 
-        // Title bar.
         let tones = Tones::of(accent);
-        self.shape_of(Shape::Flower, at(36.0, 27.0), p(15.0), 0.0, tones.primary_lit, 1.0);
-        self.glyph(icons_data::GEAR, at(36.0, 27.0), p(18.0), Ink::new(accent, 1.0));
-        self.text_at(&utf16("Settings"), &fonts.display, white, 1.0, at(60.0, 35.0), Align::Left);
+        // The rail at the left: the app's name, then a button for each page; the highlight slides between them.
+        let rail = layout.rail;
+        self.fill_round(at(rail.x, rail.y), size(&rail), p(18.0), WELL, 1.0);
+        self.shape_of(Shape::Flower, at(40.0, 32.0), p(15.0), 0.0, tones.primary_lit, 1.0);
+        self.glyph(icons_data::GEAR, at(40.0, 32.0), p(18.0), Ink::new(accent, 1.0));
+        self.text_at(&utf16("Settings"), &fonts.display, white, 1.0, at(64.0, 40.0), Align::Left);
+        let t = motion.tab.value.clamp(0.0, (layout.tabs.len() - 1) as f32);
+        let (first, second) = (layout.tabs[0], layout.tabs[1]);
+        let lit = Rect { y: first.y + (second.y - first.y) * t, ..first };
+        self.fill_round(at(lit.x, lit.y), size(&lit), p(lit.h / 2.0), tones.primary_lit, 1.0);
+        let icons = [icons_data::PALETTE, icons_data::EYE, icons_data::BELL, icons_data::GRID, icons_data::ROBOT];
+        for (i, tab) in crate::settings::ui::Tab::ALL.into_iter().enumerate() {
+            let near = (1.0 - (t - i as f32).abs()).clamp(0.0, 1.0);
+            let r = layout.tabs[i];
+            let rgb = mix(muted, accent, near);
+            pose(&r, tab.control());
+            self.glyph(icons[i], at(r.x + 26.0, r.y + r.h / 2.0), p(18.0 + 2.0 * near), Ink::new(rgb, 1.0));
+            self.text_at(&utf16(tab.label()), &fonts.track, rgb, 1.0, at(r.x + 48.0, r.y + r.h / 2.0 + 4.5), Align::Left);
+            self.clear_pose();
+        }
+
+        // The page's name in heavy type, with the window's two buttons at the right.
+        let page = view.tab.label();
+        self.text_at(&utf16(page), &fonts.display, white, 1.0, at(RAIL_W + 16.0, 38.0), Align::Left);
         for control in [Control::Minimize, Control::Close] {
             let Some(r) = layout.rect_of(control) else { continue };
             pose(&r, control);
@@ -146,18 +166,6 @@ impl Gfx {
                 self.stroke_path(&[at(cx - 5.0, cy + 5.0), at(cx + 5.0, cy - 5.0)], p(1.7), white, 1.0);
             }
             self.clear_pose();
-        }
-
-        // The page tabs, with a highlight that slides from one to the next.
-        let strip = Rect { x: layout.tabs[0].x, y: layout.tabs[0].y, w: layout.tabs[3].x + layout.tabs[3].w - layout.tabs[0].x, h: layout.tabs[0].h };
-        self.fill_round(at(strip.x, strip.y), size(&strip), p(strip.h / 2.0), WELL, 1.0);
-        let t = motion.tab.value.clamp(0.0, 3.0);
-        let lit = Rect { x: layout.tabs[0].x + (layout.tabs[1].x - layout.tabs[0].x) * t + 2.0, y: strip.y + 2.0, w: layout.tabs[0].w - 4.0, h: strip.h - 4.0 };
-        self.fill_round(at(lit.x, lit.y), size(&lit), p(lit.h / 2.0), tones.primary_lit, 1.0);
-        for (i, tab) in crate::settings::ui::Tab::ALL.into_iter().enumerate() {
-            let near = (1.0 - (t - i as f32).abs()).clamp(0.0, 1.0);
-            let (cx, cy) = layout.tabs[i].centre();
-            self.text_at(&utf16(tab.label()), &fonts.side_text, mix(muted, accent, near), 1.0, at(cx, cy + 4.0), Align::Center);
         }
 
         for group in &layout.groups {
@@ -185,15 +193,6 @@ impl Gfx {
                 match row.widget {
                     Widget::Toggle(control) => {
                         self.switch(&wr, control, scene, scale);
-                    }
-                    Widget::Pair(first, first_text, second, second_text) => {
-                        let (a, b) = row.pair_switches();
-                        let half = r.w / 2.0;
-                        let baseline = r.y + r.h / 2.0 + 4.5;
-                        self.text_at(&utf16(first_text), &fonts.date, white, 1.0, at(r.x + 16.0, baseline), Align::Left);
-                        self.text_at(&utf16(second_text), &fonts.date, white, 1.0, at(r.x + half + 8.0, baseline), Align::Left);
-                        self.switch(&a, first, scene, scale);
-                        self.switch(&b, second, scene, scale);
                     }
                     Widget::Slider(control) => {
                         let (Some(spec), track) = (control.slider(), row.slider_track()) else { continue };

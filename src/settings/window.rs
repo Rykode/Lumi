@@ -117,7 +117,7 @@ unsafe fn create() -> Result<()> {
             None,
         )?;
         let view = View {
-            tab: Tab::General,
+            tab: Tab::Look,
             settings: super::get(),
             startup: startup::enabled(),
             city: crate::weather::city(),
@@ -194,6 +194,9 @@ fn control_at(lparam: LPARAM) -> Option<Control> {
 fn start_city_edit() {
     let city = crate::weather::city().unwrap_or_default();
     with_ui(|ui| {
+        // The city is on the Widgets page.
+        ui.view.tab = Tab::Widgets;
+        ui.layout = Layout::for_tab(Tab::Widgets);
         ui.view.edit = Some(TextEdit::new(&city));
         ui.typed = Instant::now();
     });
@@ -565,20 +568,20 @@ mod tests {
         assert!(with_ui(|ui| ui.view.is_on(Control::Notch) && ui.view.is_on(Control::Celsius)).unwrap());
 
         click(Control::Pill);
+        click(Control::TabWidgets);
         click(Control::Fahrenheit);
-        click(Control::Flanks);
-        click(Control::TabPopups);
         click(Control::Clipboard);
+        click(Control::TabBehavior);
+        click(Control::Flanks);
         let s = super::super::get();
         assert_eq!(s.style, Style::Pill);
         assert!(s.fahrenheit && !s.flanks && !s.clipboard && s.music);
         assert_eq!(super::super::load(), s, "saved to the file");
-        click(Control::TabGeneral);
         click(Control::Flanks);
         assert!(super::super::get().flanks, "a switch flips back");
 
         crate::clipboard::with_history(|h| h.push("keep me", Instant::now()));
-        click(Control::TabPopups);
+        click(Control::TabWidgets);
         click(Control::ClearHistory);
         assert_eq!(crate::clipboard::count(), 0);
 
@@ -590,7 +593,7 @@ mod tests {
         let width = super::super::get().notch_w;
         assert!(width > 220 && width < 280, "a click in the middle of the track: {width}");
         assert_eq!(super::super::load().notch_w, width, "saved");
-        click(Control::TabGeneral);
+        click(Control::TabWidgets);
 
         // The city is typed in the window itself.
         let key = |vk: VIRTUAL_KEY| unsafe { SendMessageW(window, WM_KEYDOWN, Some(WPARAM(vk.0 as usize)), Some(LPARAM(0))) };

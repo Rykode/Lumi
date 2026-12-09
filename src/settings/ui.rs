@@ -6,16 +6,23 @@ use super::edit::TextEdit;
 use crate::island::Style;
 use crate::spring::Spring;
 
-pub const W: f32 = 400.0;
-pub const TITLE_H: f32 = 52.0;
+pub const W: f32 = 760.0;
+/// The strip along the top of the window that drags it and holds its two buttons.
+pub const TITLE_H: f32 = 56.0;
+/// The rail of tab buttons down the left side.
+pub const RAIL_W: f32 = 184.0;
 const MARGIN: f32 = 16.0;
 const ROW_H: f32 = 34.0;
 const HEAD_H: f32 = 24.0;
 const GAP: f32 = 10.0;
 const PAD: f32 = 4.0;
 const QUIT_H: f32 = 40.0;
-/// The strip of page tabs under the title bar.
-const TAB_H: f32 = 38.0;
+/// One tab button in the rail, the room between them, and where the first starts.
+const TAB_H: f32 = 44.0;
+const TAB_GAP: f32 = 6.0;
+const TABS_TOP: f32 = 80.0;
+/// The room between the two columns of a page.
+const COL_GAP: f32 = 16.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Rect {
@@ -66,9 +73,10 @@ pub enum Control {
     Quit,
     Minimize,
     Close,
-    TabGeneral,
     TabLook,
+    TabBehavior,
     TabPopups,
+    TabWidgets,
     TabAgents,
     AgentClaude,
     AgentOpenCode,
@@ -106,29 +114,32 @@ pub struct SliderSpec {
 /// The pages of the settings window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
-    General,
     Look,
+    Behavior,
     Popups,
+    Widgets,
     Agents,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::General, Tab::Look, Tab::Popups, Tab::Agents];
+    pub const ALL: [Tab; 5] = [Tab::Look, Tab::Behavior, Tab::Popups, Tab::Widgets, Tab::Agents];
 
     pub fn control(self) -> Control {
         match self {
-            Tab::General => Control::TabGeneral,
             Tab::Look => Control::TabLook,
+            Tab::Behavior => Control::TabBehavior,
             Tab::Popups => Control::TabPopups,
+            Tab::Widgets => Control::TabWidgets,
             Tab::Agents => Control::TabAgents,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Tab::General => "General",
             Tab::Look => "Look",
-            Tab::Popups => "More",
+            Tab::Behavior => "Behavior",
+            Tab::Popups => "Pop-ups",
+            Tab::Widgets => "Widgets",
             Tab::Agents => "Agents",
         }
     }
@@ -176,10 +187,11 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 55] = [
-        Control::TabGeneral,
+    pub const ALL: [Control; 56] = [
         Control::TabLook,
+        Control::TabBehavior,
         Control::TabPopups,
+        Control::TabWidgets,
         Control::TabAgents,
         Control::AgentClaude,
         Control::AgentOpenCode,
@@ -262,7 +274,7 @@ impl Control {
             | Control::AgentAntigravity
             | Control::ClaudeLimits => (0.06, -0.1),
             Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
-            Control::TabGeneral | Control::TabLook | Control::TabPopups | Control::TabAgents => (0.0, -0.03),
+            Control::TabLook | Control::TabBehavior | Control::TabPopups | Control::TabWidgets | Control::TabAgents => (0.0, -0.03),
             // The thumb of a slider.
             Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave => (0.18, 0.35),
             c if c.theme_index().is_some() => (0.14, -0.12),
@@ -274,8 +286,6 @@ impl Control {
 #[derive(Clone, Copy, Debug)]
 pub enum Widget {
     Toggle(Control),
-    /// Two labelled switches side by side in one row.
-    Pair(Control, &'static str, Control, &'static str),
     Segmented(Control, &'static str, Control, &'static str),
     Button(Control, &'static str),
     /// A slider with its value written beside it.
@@ -299,8 +309,10 @@ pub struct Group {
 }
 
 pub struct Layout {
-    /// The three page tabs, side by side under the title bar.
-    pub tabs: [Rect; 4],
+    /// The page tabs, one under the other in the rail at the left.
+    pub tabs: [Rect; 5],
+    /// The rail itself, behind them.
+    pub rail: Rect,
     pub groups: Vec<Group>,
     /// The row that holds the city, which turns into a text field while it is edited.
     pub city_row: Rect,
@@ -311,96 +323,104 @@ pub struct Layout {
 }
 
 type RowSpec = (&'static str, Widget);
+type GroupSpec = (&'static str, &'static [RowSpec]);
+/// Groups side by side: each column is a stack of groups, and a band is a row of columns.
+type Band = &'static [&'static [GroupSpec]];
 
-const GENERAL: &[(&str, &[RowSpec])] = &[
-    (
-        "Island",
+const LOOK: &[Band] = &[
+    &[&[("Colours", &[("", Widget::Swatches)])]],
+    &[
         &[
-            ("Style", Widget::Segmented(Control::Notch, "Notch", Control::Pill, "Pill")),
-            ("Date and weather when closed", Widget::Toggle(Control::Flanks)),
-            ("Music when closed", Widget::Toggle(Control::Music)),
+            (
+                "Shape",
+                &[("Style", Widget::Segmented(Control::Notch, "Notch", Control::Pill, "Pill")), ("Roundness", Widget::Slider(Control::Corner)), ("Bounciness", Widget::Slider(Control::Bounce))],
+            ),
+            ("Open island", &[("Width", Widget::Slider(Control::OpenW))]),
+        ],
+        &[
+            ("Notch", &[("Width", Widget::Slider(Control::NotchW)), ("Height", Widget::Slider(Control::NotchH))]),
+            ("Pill", &[("Width", Widget::Slider(Control::PillW)), ("Height", Widget::Slider(Control::PillH)), ("Gap above", Widget::Slider(Control::Margin))]),
+        ],
+    ],
+];
+
+const BEHAVIOR: &[Band] = &[&[
+    &[
+        (
+            "Closed island",
+            &[("Date and weather when closed", Widget::Toggle(Control::Flanks)), ("Music when closed", Widget::Toggle(Control::Music)), ("Music waves", Widget::Slider(Control::Wave))],
+        ),
+        ("Windows", &[("Start with Windows", Widget::Toggle(Control::Startup))]),
+    ],
+    &[(
+        "Visibility",
+        &[
             ("Hide until hovered", Widget::Toggle(Control::AutoHide)),
-            ("Hide when these are maximized", Widget::Button(Control::ChooseApps, "Choose apps")),
+            ("Hide over full-screen apps", Widget::Toggle(Control::HideFullscreen)),
+            ("Hide behind these apps", Widget::Button(Control::ChooseApps, "Choose")),
         ],
-    ),
-    (
-        "Weather",
-        &[
-            ("Temperature", Widget::Segmented(Control::Celsius, "\u{b0}C", Control::Fahrenheit, "\u{b0}F")),
-            ("City", Widget::Button(Control::City, "Change")),
-        ],
-    ),
-    (
-        "General",
-        &[("Start with Windows", Widget::Toggle(Control::Startup)), ("Hide over full-screen apps", Widget::Toggle(Control::HideFullscreen))],
-    ),
-];
+    )],
+]];
 
-const LOOK: &[(&str, &[RowSpec])] = &[
-    ("Theme", &[("Colours", Widget::Swatches)]),
-    ("Notch", &[("Width", Widget::Slider(Control::NotchW)), ("Height", Widget::Slider(Control::NotchH)), ("Open width", Widget::Slider(Control::OpenW))]),
-    (
-        "Pill",
-        &[("Width", Widget::Slider(Control::PillW)), ("Height", Widget::Slider(Control::PillH)), ("Gap above", Widget::Slider(Control::Margin))],
-    ),
-    ("Feel", &[("Corner roundness", Widget::Slider(Control::Corner)), ("Bounciness", Widget::Slider(Control::Bounce)), ("Music wave intensity", Widget::Slider(Control::Wave))]),
-];
-
-const POPUPS: &[(&str, &[RowSpec])] = &[
-    (
-        "Google Calendar",
-        &[("Calendar link", Widget::Button(Control::CalendarPaste, "Paste link")), ("Forget the link", Widget::Button(Control::CalendarClear, "Remove"))],
-    ),
-    (
-        "Clipboard",
-        &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear"))],
-    ),
-    (
-        "Pop-ups",
+const POPUPS: &[Band] = &[&[
+    &[(
+        "Show a pop-up for",
         &[
-            ("", Widget::Pair(Control::PopVolume, "Volume", Control::PopCopy, "Copied")),
-            ("", Widget::Pair(Control::PopCaps, "Caps Lock", Control::PopPrivacy, "Mic & camera")),
-            ("", Widget::Pair(Control::PopInsert, "Insert key", Control::PopDownload, "Downloads")),
-            ("Folders watched for downloads", Widget::Button(Control::ChooseFolders, "Choose")),
-            ("Wavy download bar", Widget::Toggle(Control::WavyBar)),
+            ("Volume", Widget::Toggle(Control::PopVolume)),
+            ("Copied", Widget::Toggle(Control::PopCopy)),
+            ("Caps Lock", Widget::Toggle(Control::PopCaps)),
+            ("Mic and camera", Widget::Toggle(Control::PopPrivacy)),
+            ("Insert key", Widget::Toggle(Control::PopInsert)),
             ("Windows notifications", Widget::Toggle(Control::PopNotify)),
         ],
-    ),
-];
+    )],
+    &[(
+        "Downloads",
+        &[("Show downloads", Widget::Toggle(Control::PopDownload)), ("Watched folders", Widget::Button(Control::ChooseFolders, "Choose")), ("Wavy download bar", Widget::Toggle(Control::WavyBar))],
+    )],
+]];
 
-const AGENTS: &[(&str, &[RowSpec])] = &[
+const WIDGETS: &[Band] = &[&[
+    &[
+        (
+            "Weather",
+            &[("Temperature", Widget::Segmented(Control::Celsius, "\u{b0}C", Control::Fahrenheit, "\u{b0}F")), ("City", Widget::Button(Control::City, "Change"))],
+        ),
+        ("Clipboard", &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear"))]),
+    ],
+    &[(
+        "Google Calendar",
+        &[("Link", Widget::Button(Control::CalendarPaste, "Paste link")), ("Forget the link", Widget::Button(Control::CalendarClear, "Remove"))],
+    )],
+]];
+
+const AGENTS: &[Band] = &[&[&[
     ("Claude plan limits", &[("Ask Anthropic with your Claude login", Widget::Toggle(Control::ClaudeLimits))]),
     (
-    "Watch these tools",
-    &[
-        ("Claude Code", Widget::Toggle(Control::AgentClaude)),
-        ("OpenCode", Widget::Toggle(Control::AgentOpenCode)),
-        ("Codex", Widget::Toggle(Control::AgentCodex)),
-        ("Antigravity", Widget::Toggle(Control::AgentAntigravity)),
-    ],
+        "Watch these tools",
+        &[
+            ("Claude Code", Widget::Toggle(Control::AgentClaude)),
+            ("OpenCode", Widget::Toggle(Control::AgentOpenCode)),
+            ("Codex", Widget::Toggle(Control::AgentCodex)),
+            ("Antigravity", Widget::Toggle(Control::AgentAntigravity)),
+        ],
     ),
-];
+]]];
 
-fn groups_of(tab: Tab) -> &'static [(&'static str, &'static [RowSpec])] {
+fn bands_of(tab: Tab) -> &'static [Band] {
     match tab {
-        Tab::General => GENERAL,
         Tab::Look => LOOK,
+        Tab::Behavior => BEHAVIOR,
         Tab::Popups => POPUPS,
+        Tab::Widgets => WIDGETS,
         Tab::Agents => AGENTS,
     }
 }
 
 impl Row {
-    /// The two switches of a `Pair` row: the right end of each half of the row.
-    pub fn pair_switches(&self) -> (Rect, Rect) {
-        let half = self.rect.w / 2.0;
-        let switch = |right: f32| Rect { x: right - 14.0 - 44.0, ..self.widget_rect };
-        (switch(self.rect.x + half), switch(self.rect.x + self.rect.w))
-    }
-
     /// The part of a slider row that follows the pointer; the value is written to its right.
     pub fn slider_track(&self) -> Rect {
-        Rect { w: 136.0, ..self.widget_rect }
+        Rect { w: 100.0, ..self.widget_rect }
     }
 
     /// Swatch `i` of a `Swatches` row.
@@ -411,59 +431,76 @@ impl Row {
     }
 }
 
-/// How tall the groups of a tab are, from the bottom of the tab bar.
+/// How tall a group is, with the room under it.
+fn group_height(rows: usize) -> f32 {
+    HEAD_H + rows as f32 * ROW_H + 2.0 * PAD + GAP
+}
+
+/// How tall the bands of a tab are in all, from the title bar down: each band is as tall as its tallest column.
 fn content_height(tab: Tab) -> f32 {
-    groups_of(tab).iter().map(|(_, rows)| HEAD_H + rows.len() as f32 * ROW_H + 2.0 * PAD + GAP).sum()
+    bands_of(tab).iter().map(|band| band.iter().map(|column| column.iter().map(|(_, rows)| group_height(rows.len())).sum::<f32>()).fold(0.0, f32::max)).sum()
 }
 
 impl Layout {
     pub fn new() -> Self {
-        Self::for_tab(Tab::General)
+        Self::for_tab(Tab::Look)
     }
 
-    /// The height of the window: it fits the tallest tab, so changing tab never resizes it.
+    /// The height of the window: it fits the tallest tab and the rail, so changing tab never resizes it.
     pub fn window_height() -> f32 {
         let tallest = Tab::ALL.into_iter().map(content_height).fold(0.0, f32::max);
-        TITLE_H + TAB_H + tallest + QUIT_H + MARGIN
+        let rail = TABS_TOP + Tab::ALL.len() as f32 * (TAB_H + TAB_GAP) + QUIT_H + 2.0 * MARGIN;
+        (TITLE_H + tallest + MARGIN).max(rail)
     }
 
     pub fn for_tab(tab: Tab) -> Self {
-        let inner = W - 2.0 * MARGIN;
         let height = Self::window_height();
-        let mut y = TITLE_H + TAB_H;
+        let (left, inner) = (RAIL_W + MARGIN, W - RAIL_W - 2.0 * MARGIN);
+        let mut y = TITLE_H;
         let mut groups = Vec::new();
-        for &(title, rows) in groups_of(tab) {
-            let heading = Rect { x: MARGIN, y, w: inner, h: HEAD_H };
-            let card = Rect { x: MARGIN, y: y + HEAD_H, w: inner, h: rows.len() as f32 * ROW_H + 2.0 * PAD };
-            let rows = rows
-                .iter()
-                .enumerate()
-                .map(|(i, &(label, widget))| {
-                    let rect = Rect { x: card.x, y: card.y + PAD + i as f32 * ROW_H, w: card.w, h: ROW_H };
-                    let (w, h) = match widget {
-                        Widget::Toggle(_) | Widget::Pair(..) => (44.0, 24.0),
-                        Widget::Segmented(..) => (144.0, 28.0),
-                        Widget::Button(..) => (96.0, 28.0),
-                        Widget::Slider(_) => (190.0, 24.0),
-                        Widget::Swatches => (212.0, 24.0),
-                    };
-                    let widget_rect = Rect { x: rect.x + rect.w - 14.0 - w, y: rect.y + (ROW_H - h) / 2.0, w, h };
-                    Row { label, widget, rect, widget_rect }
-                })
-                .collect();
-            y = card.y + card.h + GAP;
-            groups.push(Group { title, heading, card, rows });
+        for band in bands_of(tab) {
+            let columns = band.len() as f32;
+            let width = (inner - COL_GAP * (columns - 1.0)) / columns;
+            let mut tallest: f32 = 0.0;
+            for (c, column) in band.iter().enumerate() {
+                let x = left + c as f32 * (width + COL_GAP);
+                let mut at = y;
+                for &(title, rows) in column.iter() {
+                    let heading = Rect { x, y: at, w: width, h: HEAD_H };
+                    let card = Rect { x, y: at + HEAD_H, w: width, h: rows.len() as f32 * ROW_H + 2.0 * PAD };
+                    let rows = rows
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &(label, widget))| {
+                            let rect = Rect { x: card.x, y: card.y + PAD + i as f32 * ROW_H, w: card.w, h: ROW_H };
+                            let (w, h) = match widget {
+                                Widget::Toggle(_) => (44.0, 24.0),
+                                Widget::Segmented(..) => (128.0, 28.0),
+                                Widget::Button(..) => (92.0, 28.0),
+                                Widget::Slider(_) => (150.0, 24.0),
+                                Widget::Swatches => (212.0, 24.0),
+                            };
+                            let widget_rect = Rect { x: rect.x + rect.w - 14.0 - w, y: rect.y + (ROW_H - h) / 2.0, w, h };
+                            Row { label, widget, rect, widget_rect }
+                        })
+                        .collect();
+                    at = card.y + card.h + GAP;
+                    groups.push(Group { title, heading, card, rows });
+                }
+                tallest = tallest.max(at - y);
+            }
+            y += tallest;
         }
         let city_row = groups
             .iter()
             .flat_map(|g| &g.rows)
             .find(|r| matches!(r.widget, Widget::Button(Control::City, _)))
             .map_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, |r| r.rect);
-        let quit = Rect { x: MARGIN, y: height - MARGIN - QUIT_H, w: inner, h: QUIT_H };
-        let button = |from_right: f32| Rect { x: W - 12.0 - from_right, y: 10.0, w: 32.0, h: 32.0 };
-        let quarter = inner / 4.0;
-        let tabs = std::array::from_fn(|i| Rect { x: MARGIN + quarter * i as f32, y: TITLE_H + 2.0, w: quarter, h: 30.0 });
-        Self { tabs, groups, city_row, quit, minimize: button(68.0), close: button(32.0), height }
+        let quit = Rect { x: MARGIN, y: height - MARGIN - QUIT_H, w: RAIL_W - 2.0 * MARGIN, h: QUIT_H };
+        let button = |from_right: f32| Rect { x: W - 12.0 - from_right, y: 12.0, w: 32.0, h: 32.0 };
+        let tabs = std::array::from_fn(|i| Rect { x: 12.0, y: TABS_TOP + i as f32 * (TAB_H + TAB_GAP), w: RAIL_W - 24.0, h: TAB_H });
+        let rail = Rect { x: 8.0, y: 8.0, w: RAIL_W - 8.0, h: height - 16.0 };
+        Self { tabs, rail, groups, city_row, quit, minimize: button(68.0), close: button(32.0), height }
     }
 
     /// The value a slider takes for a pointer at `x` (DIPs): clamped to its ends.
@@ -514,9 +551,6 @@ impl Layout {
             match row.widget {
                 // The whole row is the switch.
                 Widget::Toggle(control) if row.rect.contains(x, y) => return Some(control),
-                Widget::Pair(left, _, right, _) if row.rect.contains(x, y) => {
-                    return Some(if x < row.rect.x + row.rect.w / 2.0 { left } else { right });
-                }
                 Widget::Segmented(left, _, right, _) if row.widget_rect.contains(x, y) => {
                     return Some(if x < row.widget_rect.x + row.widget_rect.w / 2.0 { left } else { right });
                 }
@@ -555,10 +589,6 @@ impl Layout {
             Widget::Toggle(c) | Widget::Button(c, _) if c == control => Some(row.widget_rect),
             Widget::Slider(c) if c == control => Some(row.slider_track()),
             Widget::Swatches if control.theme_index().is_some() => control.theme_index().map(|i| row.swatch(i)),
-            Widget::Pair(l, _, r, _) if l == control || r == control => {
-                let (first, second) = row.pair_switches();
-                Some(if l == control { first } else { second })
-            }
             Widget::Segmented(l, _, r, _) if l == control || r == control => {
                 let half = row.widget_rect.w / 2.0;
                 let x = row.widget_rect.x + if l == control { 0.0 } else { half };
@@ -641,7 +671,7 @@ pub struct Motion {
     toggles: [Spring; 19],
     pub style: Spring,
     pub unit: Spring,
-    /// Which tab the highlight is on: 0, 1 or 2.
+    /// Which tab the highlight is on, from 0 at the top of the rail.
     pub tab: Spring,
     swells: [Spring; Control::ALL.len()],
 }
@@ -746,11 +776,15 @@ mod tests {
     use super::*;
 
     fn view() -> View {
-        View { tab: Tab::General, settings: Settings::default(), startup: false, city: None, hover: None, pressed: None, edit: None, caret_on: true }
+        View { tab: Tab::Look, settings: Settings::default(), startup: false, city: None, hover: None, pressed: None, edit: None, caret_on: true }
     }
 
     /// The layout of whichever tab draws `control`.
     fn layout_with(control: Control) -> Layout {
+        // The city's field and buttons belong to the Widgets page.
+        if matches!(control, Control::CitySave | Control::CityCancel) {
+            return Layout::for_tab(Tab::Widgets);
+        }
         Tab::ALL
             .into_iter()
             .map(Layout::for_tab)
@@ -814,35 +848,40 @@ mod tests {
             let r = layout.rect_of(control).unwrap();
             assert!(r.x >= 0.0 && r.x + r.w <= W && r.y >= 0.0 && r.y + r.h <= layout.height, "{control:?} {r:?}");
         }
-        let layout = Layout::new();
-        for group in &layout.groups {
-            assert!(group.card.y + group.card.h <= layout.quit.y);
-            for row in &group.rows {
-                if !row.label.is_empty() {
-                    assert!(row.widget_rect.x > row.rect.x + 150.0, "{} leaves room for its label", row.label);
+        for tab in Tab::ALL {
+            let layout = Layout::for_tab(tab);
+            for group in &layout.groups {
+                assert!(group.card.y + group.card.h <= layout.height, "{tab:?} {}", group.title);
+                for row in &group.rows {
+                    if !row.label.is_empty() {
+                        assert!(row.widget_rect.x > row.rect.x + 90.0, "{} leaves room for its label", row.label);
+                    }
                 }
             }
+            // The rail holds every tab and the quit button, apart.
+            assert!(layout.tabs.iter().all(|t| t.y + t.h < layout.quit.y) && layout.quit.y + layout.quit.h <= layout.height);
         }
     }
 
     #[test]
     fn a_whole_toggle_row_switches_but_a_button_row_only_its_button() {
-        let layout = Layout::new();
-        let flanks = layout.groups[0].rows[1].rect;
+        let flanks = Layout::for_tab(Tab::Behavior).groups[0].rows[0].rect;
+        let layout = Layout::for_tab(Tab::Behavior);
         assert_eq!(layout.hit(flanks.x + 8.0, flanks.y + 20.0, false), Some(Control::Flanks));
-        let city = &layout.groups[1].rows[1];
+        let layout = Layout::for_tab(Tab::Widgets);
+        let city = &layout.groups[0].rows[1];
         assert_eq!(layout.hit(city.rect.x + 8.0, city.rect.y + 20.0, false), None);
         assert_eq!(layout.hit(city.widget_rect.x + 5.0, city.widget_rect.y + 5.0, false), Some(Control::City));
     }
 
     #[test]
     fn while_the_city_is_edited_its_row_holds_a_field_and_two_buttons() {
-        let layout = Layout::new();
+        let layout = Layout::for_tab(Tab::Widgets);
         let (field, save, cancel) = layout.city_edit();
         let row = layout.city_row;
         assert!(field.x >= row.x && save.x > field.x + field.w && cancel.x > save.x + save.w);
         assert!(cancel.x + cancel.w <= row.x + row.w && field.w > 150.0);
-        let button = layout.groups[1].rows[1].widget_rect;
+        let button = layout.groups[0].rows[1].widget_rect;
         let (bx, by) = button.centre();
         assert_ne!(layout.hit(bx, by, true), Some(Control::City), "the Change button is gone");
         let (fx, fy) = field.centre();
@@ -852,7 +891,7 @@ mod tests {
     #[test]
     fn segments_are_halves() {
         let layout = Layout::new();
-        let row = &layout.groups[0].rows[0];
+        let row = &layout.groups[1].rows[0];
         let (r, y) = (row.widget_rect, row.widget_rect.y + 10.0);
         assert_eq!(layout.hit(r.x + 3.0, y, false), Some(Control::Notch));
         assert_eq!(layout.hit(r.x + r.w - 3.0, y, false), Some(Control::Pill));

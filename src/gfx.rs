@@ -1457,7 +1457,7 @@ mod preview {
 
     /// The settings window with `hover` under the pointer, as BGRA at `scale`.
     pub fn render_settings(scale: f32, hover: Option<crate::settings::ui::Control>) -> (u32, u32, Vec<u8>) {
-        render_settings_tab(scale, hover, crate::settings::ui::Tab::General, 0)
+        render_settings_tab(scale, hover, crate::settings::ui::Tab::Look, 0)
     }
 
     /// A tab of the settings window, in colour theme `theme`.
@@ -1482,11 +1482,11 @@ mod preview {
     /// The settings window with the city being typed.
     pub fn render_settings_city(scale: f32) -> (u32, u32, Vec<u8>) {
         use crate::settings::ui::{Layout, Motion, View};
-        let layout = Layout::new();
+        let layout = Layout::for_tab(crate::settings::ui::Tab::Widgets);
         let mut edit = crate::settings::TextEdit::new("Islamabad");
         edit.insert('L');
         edit.insert('i');
-        let view = View { tab: crate::settings::ui::Tab::General, settings: crate::settings::Settings::default(), startup: false, city: Some("Paris".into()), hover: Some(crate::settings::ui::Control::CitySave), pressed: None, edit: Some(edit), caret_on: true };
+        let view = View { tab: crate::settings::ui::Tab::Widgets, settings: crate::settings::Settings::default(), startup: false, city: Some("Paris".into()), hover: Some(crate::settings::ui::Control::CitySave), pressed: None, edit: Some(edit), caret_on: true };
         let mut motion = Motion::new(&view);
         motion.aim(&view);
         for _ in 0..240 {
@@ -1689,7 +1689,7 @@ mod preview {
             shots.push(("press_player", render_pointer(2.0, Some(Target::Player), Some(Target::Player), 240)));
         }
         shots.push(("settings", render_settings(2.0, None)));
-        for (name, tab, theme) in [("settings_look", crate::settings::ui::Tab::Look, 0), ("settings_look_sunset", crate::settings::ui::Tab::Look, 3), ("settings_popups", crate::settings::ui::Tab::Popups, 5)] {
+        for (name, tab, theme) in [("settings_look", crate::settings::ui::Tab::Look, 0), ("settings_look_sunset", crate::settings::ui::Tab::Look, 3), ("settings_behavior", crate::settings::ui::Tab::Behavior, 0), ("settings_popups", crate::settings::ui::Tab::Popups, 5), ("settings_widgets", crate::settings::ui::Tab::Widgets, 0)] {
             shots.push((name, render_settings_tab(2.0, None, tab, theme)));
         }
         shots.push(("settings_city", render_settings_city(2.0)));

@@ -27,7 +27,8 @@ ICONS = {
     "pen-new-square-bold": "NOTE", "folder-bold": "FOLDER", "bell-bold": "BELL", "file-bold": "FILE",
     "download-square-bold": "DOWNLOAD", "refresh-bold": "REFRESH", "folder-open-bold": "FOLDER_OPEN",
     "copy-bold": "COPY", "alt-arrow-left-bold": "CARET_LEFT", "alt-arrow-right-bold": "CARET_RIGHT",
-    "pin-bold": "PIN", "magnifer-bold": "SEARCH", "gallery-bold": "IMAGE",
+    "pin-bold": "PIN", "magnifer-bold": "SEARCH", "gallery-bold": "IMAGE", "palette-bold": "PALETTE",
+    "eye-bold": "EYE",
 }
 
 
