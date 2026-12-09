@@ -146,7 +146,10 @@ mod tests {
             let item: IShellItem = unsafe { SHCreateItemFromParsingName(&wide, None) }.unwrap();
             let data: IDataObject = unsafe { item.BindToHandler(None, &BHID_DataObject) }.unwrap();
             assert!(carries_files(&data));
-            assert_eq!(files_in(&data), vec![path.clone()]);
+            // The shell hands back the long form of a path, while the temp folder may be given in its short 8.3
+            // form (RUNNER~1 on a build machine), so both are compared as the system resolves them.
+            let read: Vec<PathBuf> = files_in(&data).iter().map(|p| std::fs::canonicalize(p).unwrap()).collect();
+            assert_eq!(read, vec![std::fs::canonicalize(path).unwrap()]);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
