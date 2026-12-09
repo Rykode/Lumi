@@ -91,7 +91,7 @@ impl Gfx {
                 let steps = [
                     ("1", "Open Google Calendar, then Settings"),
                     ("2", "Pick your calendar on the left"),
-                    ("3", "Copy its Secret address in iCal format"),
+                    ("3", "Copy its secret address in iCal format"),
                     ("4", "Press Paste link below"),
                 ];
                 for (i, (number, line)) in steps.into_iter().enumerate() {
@@ -136,7 +136,7 @@ impl Gfx {
                     let label = utf16(&calendar::day_label(now, day));
                     let label_w = self.measure(&label, &fonts.greeting) / scale;
                     let (heading_fill, heading_ink) = if day == now { (tones.primary_lit, accent) } else { (tones.secondary_lit, muted) };
-                    self.fill_round(o.at(left - 6.0, y - 12.0), ((label_w + 16.0) * scale, 17.0 * scale), 8.5 * scale, heading_fill, a);
+                    self.fill_round(o.at(left - 6.0, y - 12.0), ((label_w + 16.0) * scale, 16.0 * scale), 8.0 * scale, heading_fill, a);
                     self.text_at(&label, &fonts.greeting, heading_ink, a, o.at(left + 2.0, y), Align::Left);
                     y += 24.0;
                     for e in list {
@@ -149,8 +149,8 @@ impl Gfx {
                         // Each event is a pill: a darker chip with the time at its left, the title, and how long it lasts.
                         // Timed events are in the accent's tone and all-day ones in the other.
                         let (pill, chip, chip_ink) = if e.all_day { (tones.tertiary, scaled(tones.tertiary, 0.6), tones.on_tertiary) } else { (tones.primary, scaled(tones.primary, 0.62), accent) };
-                        self.fill_round(o.at(left - 6.0, y - 13.0), ((width + 8.0) * scale, 19.0 * scale), 9.5 * scale, pill, a);
-                        self.fill_round(o.at(left - 3.0, y - 11.0), (50.0 * scale, 15.0 * scale), 7.5 * scale, chip, a);
+                        self.fill_round(o.at(left - 6.0, y - 13.0), ((width + 8.0) * scale, 20.0 * scale), 10.0 * scale, pill, a);
+                        self.fill_round(o.at(left - 4.0, y - 11.0), (52.0 * scale, 16.0 * scale), 8.0 * scale, chip, a);
                         let time = if e.all_day { "All day".to_string() } else { format!("{:02}:{:02}", e.start.hour, e.start.minute) };
                         self.text_at(&utf16(&time), &fonts.side_num, chip_ink, a, o.at(left + 22.0, y - 0.5), Align::Center);
                         let length = if e.all_day { String::new() } else { calendar::duration_text(e.start.minutes_until(e.end)) };
@@ -159,7 +159,7 @@ impl Gfx {
                         let room = width - 62.0 - if length.is_empty() { 0.0 } else { 52.0 };
                         let fitted = self.fit_text(title, &fonts.label, room, scale);
                         self.text_at(&fitted, &fonts.label, white, a, o.at(left + 54.0, y), Align::Left);
-                        y += 23.0;
+                        y += 24.0;
                     }
                     y += 6.0;
                 }

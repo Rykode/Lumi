@@ -79,7 +79,7 @@ impl Gfx {
             let b = layout::AGENT_RELOAD;
             let busy = crate::agents::fetching();
             self.fill_round(o.at(b.x, b.y), (b.w * scale, b.h * scale), b.w / 2.0 * scale, look.track, a * 0.7);
-            self.glyph(icons_data::REFRESH, o.at(b.x + b.w / 2.0, b.y + b.h / 2.0), 13.0 * scale, Ink::new(if busy { accent } else { white }, a));
+            self.glyph(icons_data::REFRESH, o.at(b.x + b.w / 2.0, b.y + b.h / 2.0), 14.0 * scale, Ink::new(if busy { accent } else { white }, a));
         }
 
         // Which tool this is of how many.
@@ -103,7 +103,7 @@ impl Gfx {
             State::Ready | State::Missing => {}
             State::Unsupported | State::Failed(_) => {
                 let middle = c.x + c.w / 2.0;
-                self.glyph(icons_data::ROBOT, o.at(middle, c.y + 84.0), 34.0 * scale, Ink::new(muted, a * 0.45));
+                self.glyph(icons_data::ROBOT, o.at(middle, c.y + 84.0), 32.0 * scale, Ink::new(muted, a * 0.45));
                 let (first, second) = match &row.state {
                     State::Failed(e) => ("Could not read its usage".to_string(), e.clone()),
                     _ => ("No usage Lumi can read".to_string(), "This tool keeps no usage on disk".to_string()),

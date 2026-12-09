@@ -13,7 +13,7 @@ impl Gfx {
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
         let scale = o.scale;
         let editing = scene.typing.filter(|_| !crate::window::searching());
-        self.glyph(icons_data::NOTE, o.at(c.x + 26.0, c.y + c.h / 2.0), 17.0 * scale, Ink::new(if editing.is_some() { accent } else { muted }, a));
+        self.glyph(icons_data::NOTE, o.at(c.x + 26.0, c.y + c.h / 2.0), 16.0 * scale, Ink::new(if editing.is_some() { accent } else { muted }, a));
 
         let (left, ink_y) = (c.x + 48.0, c.y + c.h / 2.0 + 4.5);
         match editing {

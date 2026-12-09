@@ -41,7 +41,7 @@ impl Gfx {
         }
         if scene.shelf.is_empty() {
             let middle = c.x + c.w / 2.0;
-            self.glyph(icons_data::FOLDER, o.at(middle, c.y + 92.0), 30.0 * scale, Ink::new(muted, a * 0.5));
+            self.glyph(icons_data::FOLDER, o.at(middle, c.y + 92.0), 32.0 * scale, Ink::new(muted, a * 0.5));
             self.text_at(&utf16("Drag files or folders here"), &fonts.date, white, a, o.at(middle, c.y + 132.0), Align::Center);
             self.text_at(&utf16("They stay until you drag them out again"), &fonts.label, muted, a, o.at(middle, c.y + 152.0), Align::Center);
             self.clear_pose();
@@ -77,7 +77,7 @@ impl Gfx {
                 let at = o.at(row.x + row.w + dx, centre);
                 self.disc(at, 11.0 * scale, look.track, a * (0.5 + 0.3 * lit));
                 match icon {
-                    Some(icon) => self.glyph(icon, at, 13.0 * scale, Ink::new(muted, a)),
+                    Some(icon) => self.glyph(icon, at, 14.0 * scale, Ink::new(muted, a)),
                     None => {
                         for (sx, sy) in [(1.0, 1.0), (1.0, -1.0)] {
                             self.stroke_path(&[(at.0 - 3.2 * scale * sx, at.1 - 3.2 * scale * sy), (at.0 + 3.2 * scale * sx, at.1 + 3.2 * scale * sy)], 1.6 * scale, muted, a);

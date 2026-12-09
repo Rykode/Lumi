@@ -183,7 +183,7 @@ impl Gfx {
         let Report::Ready(w) = scene.report else {
             let message = match scene.report {
                 Report::Loading => "Loading the forecast\u{2026}",
-                Report::Offline => "The forecast is offline",
+                Report::Offline => "Weather offline",
                 _ => "Set a city to see the forecast",
             };
             self.text_at(&utf16(message), &fonts.date, muted, a, o.at(c.x + c.w / 2.0, c.y + 48.0), Align::Center);

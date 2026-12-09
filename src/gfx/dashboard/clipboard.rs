@@ -30,7 +30,7 @@ impl Gfx {
         self.color(self.look.track, a * 0.7);
         let rim = D2D1_ELLIPSE { point: Vector2 { x: center.0, y: center.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
         unsafe { self.ctx.DrawEllipse(&rim, &self.brush, o.scale, None::<&ID2D1StrokeStyle>) };
-        self.glyph(icons_data::GEAR, center, 25.0 * o.scale, Ink::new(self.look.suffix, a));
+        self.glyph(icons_data::GEAR, center, 24.0 * o.scale, Ink::new(self.look.suffix, a));
         self.clear_pose();
     }
 
@@ -164,7 +164,7 @@ impl Gfx {
             // Pin: lit when pinned, faint otherwise and clearer under the pointer.
             let pin = (row.x + row.w - 24.0, row.y + row.h / 2.0);
             let (pin_rgb, pin_a) = if clip.pinned { (accent, 1.0) } else { (muted, 0.3 + 0.4 * lit) };
-            self.glyph(icons_data::PIN, o.at(pin.0, pin.1), 15.0 * scale, Ink::new(pin_rgb, a * pin_a));
+            self.glyph(icons_data::PIN, o.at(pin.0, pin.1), 16.0 * scale, Ink::new(pin_rgb, a * pin_a));
 
             let age = utf16(&clipboard::ago(clip.at.elapsed().as_secs()));
             self.text_at(&age, &fonts.label, muted, a * 0.9, o.at(row.x + row.w - 44.0, ink_y), Align::Right);
@@ -198,7 +198,7 @@ impl Gfx {
         let query = clipboard::query();
         let typing = scene.typing.filter(|_| crate::window::searching());
         let lit = if typing.is_some() { accent } else { muted };
-        self.glyph(icons_data::SEARCH, o.at(f.x + 16.0, f.y + f.h / 2.0), 13.0 * scale, Ink::new(lit, a * 0.9));
+        self.glyph(icons_data::SEARCH, o.at(f.x + 16.0, f.y + f.h / 2.0), 14.0 * scale, Ink::new(lit, a * 0.9));
         let left = f.x + 30.0;
         let clip = D2D_RECT_F { left: o.at(left, 0.0).0, top: o.at(0.0, f.y).1, right: o.at(f.x + f.w - 12.0, 0.0).0, bottom: o.at(0.0, f.y + f.h).1 };
         match typing {
