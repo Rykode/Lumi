@@ -1,0 +1,298 @@
+//! A list of choices at the pointer, drawn in the app's own look instead of the system menu.
+//! `choose` runs until a row is picked or the list is dismissed (a click elsewhere, Esc).
+
+use std::cell::RefCell;
+use std::time::Instant;
+
+use windows::{
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+    core::*,
+};
+
+use crate::gfx::Gfx;
+
+/// Width of the list and the room around it that holds its shadow, in DIPs.
+pub const W: f32 = 300.0;
+pub const SHADOW: f32 = 24.0;
+pub const PAD: f32 = 8.0;
+pub const TITLE_H: f32 = 38.0;
+pub const ROW_H: f32 = 38.0;
+pub const RULE_H: f32 = 12.0;
+const OPEN_MS: f32 = 160.0;
+const TIMER: usize = 1;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mark {
+    None,
+    Check,
+    Plus,
+}
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub label: String,
+    pub mark: Mark,
+    pub enabled: bool,
+    /// A thin line instead of a choice.
+    pub rule: bool,
+}
+
+impl Item {
+    pub fn new(label: impl Into<String>, mark: Mark, enabled: bool) -> Self {
+        Self { label: label.into(), mark, enabled, rule: false }
+    }
+
+    pub fn rule() -> Self {
+        Self { label: String::new(), mark: Mark::None, enabled: false, rule: true }
+    }
+}
+
+/// Where each row sits (top, height) inside the list, and the list's height.
+pub fn rows(items: &[Item]) -> (Vec<(f32, f32)>, f32) {
+    let mut y = PAD + TITLE_H;
+    let spots = items
+        .iter()
+        .map(|item| {
+            let h = if item.rule { RULE_H } else { ROW_H };
+            let spot = (y, h);
+            y += h;
+            spot
+        })
+        .collect();
+    (spots, y + PAD)
+}
+
+/// The row at `(x, y)` DIPs inside the list, if it is one that can be picked.
+pub fn row_at(items: &[Item], x: f32, y: f32) -> Option<usize> {
+    if !(PAD..=W - PAD).contains(&x) {
+        return None;
+    }
+    let (spots, _) = rows(items);
+    items.iter().zip(spots).position(|(item, (top, h))| item.enabled && (top..top + h).contains(&y))
+}
+
+/// Everything one frame of the list shows.
+pub struct Scene<'a> {
+    pub title: &'a str,
+    pub items: &'a [Item],
+    pub hover: Option<usize>,
+    /// 0 as it starts to open, 1 once open.
+    pub open: f32,
+}
+
+struct State {
+    gfx: Gfx,
+    title: String,
+    items: Vec<Item>,
+    hover: Option<usize>,
+    scale: f32,
+    started: Instant,
+    done: Option<Option<usize>>,
+    keys: [bool; 4],
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+fn inside(lparam: LPARAM) -> (f32, f32) {
+    let scale = with_state(|s| s.scale).unwrap_or(1.0);
+    ((lparam.0 as i16 as i32) as f32 / scale - SHADOW, ((lparam.0 >> 16) as i16 as i32) as f32 / scale - SHADOW)
+}
+
+fn draw() {
+    with_state(|s| {
+        let t = (s.started.elapsed().as_secs_f32() * 1000.0 / OPEN_MS).min(1.0);
+        let open = 1.0 - (1.0 - t).powi(3);
+        let scene = Scene { title: &s.title, items: &s.items, hover: s.hover, open };
+        let _ = s.gfx.draw_picker(&scene, s.scale);
+        t < 1.0
+    });
+}
+
+fn finish(choice: Option<usize>) {
+    with_state(|s| s.done = Some(choice));
+}
+
+extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_MOUSEMOVE => {
+                let (x, y) = inside(lparam);
+                let changed = with_state(|s| {
+                    let hover = row_at(&s.items, x, y);
+                    std::mem::replace(&mut s.hover, hover) != hover
+                });
+                if changed == Some(true) {
+                    draw();
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                let (x, y) = inside(lparam);
+                let choice = with_state(|s| row_at(&s.items, x, y)).flatten();
+                let on_list = with_state(|s| (0.0..=W).contains(&x) && (0.0..=rows(&s.items).1).contains(&y)).unwrap_or(false);
+                // A click on the list's own blank parts does nothing; one outside it puts it away.
+                if choice.is_some() || !on_list {
+                    finish(choice);
+                }
+                LRESULT(0)
+            }
+            WM_SETCURSOR => {
+                let mut p = POINT::default();
+                let _ = GetCursorPos(&mut p);
+                let _ = ScreenToClient(hwnd, &mut p);
+                let (x, y) = inside(LPARAM(((p.y as isize) << 16) | (p.x as isize & 0xffff)));
+                let hand = with_state(|s| row_at(&s.items, x, y).is_some()).unwrap_or(false);
+                if let Ok(cursor) = LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }) {
+                    SetCursor(Some(cursor));
+                }
+                LRESULT(1)
+            }
+            WM_CAPTURECHANGED => {
+                finish(None);
+                LRESULT(0)
+            }
+            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            WM_TIMER => {
+                // The window never takes the keyboard, so the keys are read here.
+                let down = |vk: VIRTUAL_KEY| GetAsyncKeyState(i32::from(vk.0)) < 0;
+                let now = [down(VK_ESCAPE), down(VK_UP), down(VK_DOWN), down(VK_RETURN)];
+                let pressed = with_state(|s| {
+                    let fresh: Vec<bool> = now.iter().zip(s.keys).map(|(n, was)| *n && !was).collect();
+                    s.keys = now;
+                    fresh
+                })
+                .unwrap_or_default();
+                if pressed.first() == Some(&true) {
+                    finish(None);
+                }
+                for (i, step) in [(1, -1i32), (2, 1)] {
+                    if pressed.get(i) == Some(&true) {
+                        with_state(|s| {
+                            let n = s.items.len() as i32;
+                            let mut at = s.hover.map_or(if step > 0 { -1 } else { n }, |h| h as i32);
+                            for _ in 0..n {
+                                at = (at + step).rem_euclid(n);
+                                if s.items[at as usize].enabled {
+                                    s.hover = Some(at as usize);
+                                    break;
+                                }
+                            }
+                        });
+                    }
+                }
+                if pressed.get(3) == Some(&true) {
+                    let hover = with_state(|s| s.hover).flatten();
+                    finish(hover);
+                }
+                draw();
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+}
+
+/// Shows `items` at the pointer and returns the index of the one picked.
+pub fn choose(title: &str, items: Vec<Item>) -> Option<usize> {
+    unsafe {
+        let hinstance: HINSTANCE = GetModuleHandleW(None).ok()?.into();
+        let class_name = w!("LumiPicker");
+        let class = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(proc), hInstance: hinstance, lpszClassName: class_name, ..Default::default() };
+        // Fails harmlessly once the class exists.
+        RegisterClassExW(&class);
+
+        let mut cursor = POINT::default();
+        GetCursorPos(&mut cursor).ok()?;
+        let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return None;
+        }
+        let (mut dpi, mut _y) = (96u32, 96u32);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut _y).ok()?;
+        let scale = dpi as f32 / 96.0;
+
+        let height = rows(&items).1;
+        let px = |v: f32| (v * scale).round() as i32;
+        let (w, h) = (px(W + 2.0 * SHADOW), px(height + 2.0 * SHADOW));
+        let work = info.rcWork;
+        let mut x = cursor.x - px(SHADOW);
+        let mut y = cursor.y - px(SHADOW);
+        // Keep the list on the screen: slid left at the right edge, opened upward at the bottom.
+        x = x.min(work.right - w + px(SHADOW)).max(work.left - px(SHADOW));
+        if y + h - px(SHADOW) > work.bottom {
+            y = (cursor.y - h + px(SHADOW)).max(work.top - px(SHADOW));
+        }
+
+        let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class_name, w!("Lumi list"), WS_POPUP, x, y, w, h, None, None, Some(hinstance), None).ok()?;
+        let Ok(mut gfx) = Gfx::new(Some(hwnd), w as u32, h as u32, scale) else {
+            let _ = DestroyWindow(hwnd);
+            return None;
+        };
+        gfx.set_look(crate::theme::look(crate::settings::get().theme));
+        STATE.with(|s| {
+            *s.borrow_mut() = Some(State { gfx, title: title.to_string(), items, hover: None, scale, started: Instant::now(), done: None, keys: [true; 4] });
+        });
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetCapture(hwnd);
+        SetTimer(Some(hwnd), TIMER, 16, None);
+        draw();
+
+        let mut msg = MSG::default();
+        while with_state(|s| s.done.is_none()).unwrap_or(false) {
+            if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
+                // A quit message belongs to the main loop.
+                PostQuitMessage(msg.wParam.0 as i32);
+                break;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        let _ = ReleaseCapture();
+        let _ = KillTimer(Some(hwnd), TIMER);
+        let state = STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.take()));
+        let _ = DestroyWindow(hwnd);
+        state.and_then(|s| s.done.flatten())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Vec<Item> {
+        vec![Item::new("Chrome", Mark::Check, true), Item::new("Fixed", Mark::Check, false), Item::rule(), Item::new("Add", Mark::Plus, true)]
+    }
+
+    #[test]
+    fn rows_stack_under_the_title_and_the_rule_is_thin() {
+        let (spots, height) = rows(&sample());
+        assert_eq!(spots[0], (PAD + TITLE_H, ROW_H));
+        assert_eq!(spots[2].1, RULE_H);
+        assert_eq!(height, spots[3].0 + ROW_H + PAD);
+    }
+
+    #[test]
+    fn only_enabled_rows_can_be_picked() {
+        let items = sample();
+        let (spots, _) = rows(&items);
+        let middle = |i: usize| spots[i].0 + spots[i].1 / 2.0;
+        assert_eq!(row_at(&items, 100.0, middle(0)), Some(0));
+        assert_eq!(row_at(&items, 100.0, middle(1)), None, "a fixed row is not a choice");
+        assert_eq!(row_at(&items, 100.0, middle(2)), None, "nor is the line");
+        assert_eq!(row_at(&items, 100.0, middle(3)), Some(3));
+        assert_eq!(row_at(&items, 2.0, middle(0)), None, "the margin is not a row");
+    }
+}

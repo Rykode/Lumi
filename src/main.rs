@@ -25,8 +25,10 @@ mod json;
 mod live;
 mod privacy;
 mod media;
+mod mirror;
 mod motion;
 mod notes;
+mod picker;
 mod notifications;
 mod settings;
 mod spectrum;
@@ -122,7 +124,9 @@ fn main() -> Result<()> {
     let mut flow = download_flow::Flow::new(Instant::now());
     let mut alerts = alerts::Alerts::default();
     let mut monitor_was = settings::get().monitor;
-    let mut keys = (false, false);
+    let mut keys: (Option<u8>, bool) = (None, false);
+    let mut mirrors = mirror::Mirrors::default();
+    let mut mirror_key = (false, false, 0isize, 0usize, 0i32);
     let mut volume_seen = live::volume().2;
     let mut usage = privacy::Usage::default();
     let mut usage_seen = 0;
@@ -156,10 +160,26 @@ fn main() -> Result<()> {
                 last = Instant::now(); // don't count idle time as animation time
             }
 
-            let want = (settings::get().hotkey, with_island(|i| i.expanded()) && !window::typing());
+            let cfg = settings::get();
+            let want = (cfg.hotkey.then_some(cfg.hotkey_combo), cfg.esc_closes && with_island(|i| i.expanded()) && !window::typing());
             if want != keys {
                 keys = want;
                 window::sync_hotkeys(hwnd, want.0, want.1);
+            }
+
+            // Pointing at the island's copy on another screen brings it there; it goes back once put away.
+            let hover = mirror::HOVERED.replace(HWND::default());
+            if !hover.0.is_null()
+                && let Some(screen) = mirrors.monitor_of(hover)
+            {
+                window::bring_to(Some(screen));
+                window::arm_return_timer(hwnd);
+                RELAYOUT.set(true);
+            }
+            if window::brought() && with_island(|i| !i.expanded() && !i.hovered && !i.pinned) && !window::pointer_on(hwnd) {
+                window::bring_to(None);
+                window::disarm_return_timer(hwnd);
+                RELAYOUT.set(true);
             }
 
             let mut redraw = first;
@@ -188,7 +208,9 @@ fn main() -> Result<()> {
                 if with_island(|i| i.top_margin()) != margin || with_island(|i| i.style) != now.style || std::mem::replace(&mut monitor_was, now.monitor) != now.monitor {
                     RELAYOUT.set(true);
                 }
-                gfx.set_look(Look { corner: now.appearance().corner, ..theme::look(now.theme) });
+                let look = Look { corner: now.appearance().corner, ..theme::look(now.theme) };
+                gfx.set_look(look);
+                mirrors.set_look(look);
                 downloads::set_enabled(now.pop_download);
                 // Turning the history off also forgets what it held.
                 if !settings::get().clipboard && clipboard::count() > 0 {
@@ -388,6 +410,22 @@ fn main() -> Result<()> {
                 reshape = true;
             }
 
+            {
+                let open = with_island(|i| i.expanded());
+                let screens = window::monitors();
+                let here = window::chosen_monitor();
+                let key = (settings::get().all_monitors, !open, here.0 as isize, screens.len(), (top_margin() * 4.0) as i32);
+                if key != mirror_key {
+                    mirror_key = key;
+                    if key.0 {
+                        mirrors.sync(&screens, here, key.1, top_margin());
+                        redraw = true;
+                    } else if mirrors.any() {
+                        mirrors.sync(&[], here, false, 0.0);
+                    }
+                }
+            }
+
             let now = Instant::now();
             let dt = (now - last).as_secs_f32();
             last = now;
@@ -538,7 +576,11 @@ fn main() -> Result<()> {
                 if animating || reshape {
                     update_region(hwnd, scale);
                 }
-                with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: dragdrop::OVER.get(), typing: typing.as_ref(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+                with_island(|i| {
+                    let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: dragdrop::OVER.get(), typing: typing.as_ref(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 };
+                    mirrors.draw(&scene);
+                    gfx.draw(&scene, scale)
+                })?;
             }
         }
     }

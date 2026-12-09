@@ -451,7 +451,7 @@ pub fn create() -> Result<HWND> {
 
 /// Puts the canvas top-centre on the primary monitor. Returns (width_px, height_px, scale).
 /// The screens the island can sit on: the main one first, then the others from left to right.
-fn monitors() -> Vec<HMONITOR> {
+pub fn monitors() -> Vec<HMONITOR> {
     unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, rect: *mut RECT, list: LPARAM) -> BOOL {
         let list = unsafe { &mut *(list.0 as *mut Vec<(HMONITOR, i32)>) };
         list.push((monitor, unsafe { (*rect).left }));
@@ -473,10 +473,50 @@ pub fn monitor_count() -> usize {
     monitors().len()
 }
 
-/// The screen the settings pick, or the main one when that screen is not there.
-fn chosen_monitor() -> HMONITOR {
+thread_local! {
+    /// The screen the island was brought to by pointing at its copy there, until it is put away.
+    static BROUGHT_TO: Cell<Option<HMONITOR>> = const { Cell::new(None) };
+}
+
+const RETURN_TIMER: usize = 91;
+
+/// Wakes the loop now and then while the island is away from its own screen, to see whether it can go back.
+pub fn arm_return_timer(hwnd: HWND) {
+    unsafe {
+        SetTimer(Some(hwnd), RETURN_TIMER, 700, None);
+    }
+}
+
+pub fn disarm_return_timer(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), RETURN_TIMER);
+    }
+}
+
+/// Whether the pointer is over `hwnd`'s visible shape.
+pub fn pointer_on(hwnd: HWND) -> bool {
+    unsafe {
+        let mut p = POINT::default();
+        GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == hwnd
+    }
+}
+
+pub fn bring_to(monitor: Option<HMONITOR>) {
+    BROUGHT_TO.set(monitor);
+}
+
+pub fn brought() -> bool {
+    BROUGHT_TO.get().is_some()
+}
+
+/// The screen the island is on: the one it was brought to, else the one the settings pick, else the main one.
+pub fn chosen_monitor() -> HMONITOR {
     let list = monitors();
-    list.get(usize::from(crate::settings::get().monitor)).copied().unwrap_or(list[0])
+    BROUGHT_TO
+        .get()
+        .filter(|m| list.contains(m))
+        .or_else(|| list.get(usize::from(crate::settings::get().monitor)).copied())
+        .unwrap_or(list[0])
 }
 
 pub fn layout(hwnd: HWND, top_margin: f32) -> Result<(u32, u32, f32)> {
@@ -530,14 +570,20 @@ pub fn apply_region(hwnd: HWND, shapes: &[Vec<(f32, f32)>]) {
 const HOTKEY_TOGGLE: i32 = 1;
 const HOTKEY_ESC: i32 = 2;
 
-/// Ctrl+Alt+Space opens or folds the island from anywhere; Esc folds it, but is only claimed while the
+/// A chosen key combination (Ctrl+Alt+Space at first) opens or folds the island from anywhere; Esc folds it, but is only claimed while the
 /// island is open so it keeps working everywhere else.
-pub fn sync_hotkeys(hwnd: HWND, toggle: bool, esc: bool) {
+pub fn sync_hotkeys(hwnd: HWND, toggle: Option<u8>, esc: bool) {
     unsafe {
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_TOGGLE);
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ESC);
-        if toggle {
-            let _ = RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32);
+        if let Some(combo) = toggle {
+            let (mods, key) = match combo {
+                1 => (MOD_CONTROL | MOD_SHIFT, VK_SPACE.0 as u32),
+                2 => (MOD_CONTROL | MOD_ALT, u32::from(b'L')),
+                3 => (MOD_CONTROL | MOD_ALT, u32::from(b'I')),
+                _ => (MOD_CONTROL | MOD_ALT, VK_SPACE.0 as u32),
+            };
+            let _ = RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE, mods | MOD_NOREPEAT, key);
         }
         if esc {
             let _ = RegisterHotKey(Some(hwnd), HOTKEY_ESC, MOD_NOREPEAT, VK_ESCAPE.0 as u32);

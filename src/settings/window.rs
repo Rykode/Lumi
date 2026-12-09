@@ -15,7 +15,7 @@ use windows::{
 };
 
 use super::edit::TextEdit;
-use super::ui::{Control, Layout, Motion, Tab, View, W};
+use super::ui::{Control, Layout, Motion, Tab, View};
 use super::startup;
 use crate::gfx::{Gfx, SettingsScene};
 use crate::island::Style;
@@ -77,7 +77,13 @@ fn dpi_scale() -> Result<(f32, RECT)> {
 }
 
 fn pixels(layout: &Layout, scale: f32) -> (i32, i32) {
-    ((W * scale).round() as i32, (layout.height * scale).round() as i32)
+    let (w, h) = super::ui::frame(layout, scale);
+    (w as i32, h as i32)
+}
+
+/// A client pixel position as DIPs inside the window proper, past the shadow's margin.
+fn inner(x: i32, y: i32, scale: f32) -> (f32, f32) {
+    (x as f32 / scale - super::ui::SHADOW, y as f32 / scale - super::ui::SHADOW)
 }
 
 unsafe fn create() -> Result<()> {
@@ -182,7 +188,7 @@ fn draw(hwnd: HWND) {
 
 fn dip(lparam: LPARAM) -> (f32, f32) {
     let scale = with_ui(|ui| ui.scale).unwrap_or(1.0);
-    ((lparam.0 as i16 as i32) as f32 / scale, ((lparam.0 >> 16) as i16 as i32) as f32 / scale)
+    inner(lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32, scale)
 }
 
 fn control_at(lparam: LPARAM) -> Option<Control> {
@@ -283,6 +289,9 @@ fn activate(hwnd: HWND, control: Control) {
         Control::PopLimits => super::update(|s| s.pop_limits = !s.pop_limits),
         Control::PasteClick => super::update(|s| s.paste_click = !s.paste_click),
         Control::Hotkey => super::update(|s| s.hotkey = !s.hotkey),
+        Control::EscCloses => super::update(|s| s.esc_closes = !s.esc_closes),
+        Control::AllMonitors => super::update(|s| s.all_monitors = !s.all_monitors),
+        Control::HotkeyCombo => super::update(|s| s.hotkey_combo = (s.hotkey_combo + 1) % super::HOTKEYS.len() as u8),
         Control::Monitor => {
             let count = crate::window::monitor_count().max(1);
             super::update(|s| s.monitor = ((usize::from(s.monitor) + 1) % count) as u8);
@@ -356,7 +365,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let mut p = POINT { x: lparam.0 as i16 as i32, y: (lparam.0 >> 16) as i16 as i32 };
                 let _ = ScreenToClient(hwnd, &mut p);
                 let scale = with_ui(|ui| ui.scale).unwrap_or(1.0);
-                let drags = with_ui(|ui| ui.layout.drags(p.x as f32 / scale, p.y as f32 / scale)).unwrap_or(false);
+                let drags = with_ui(|ui| { let (x, y) = inner(p.x, p.y, scale); ui.layout.drags(x, y) }).unwrap_or(false);
                 LRESULT(if drags { HTCAPTION as isize } else { HTCLIENT as isize })
             }
             WM_MOUSEMOVE => {
@@ -428,7 +437,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let mut p = POINT::default();
                 if GetCursorPos(&mut p).is_ok() && ScreenToClient(hwnd, &mut p).as_bool() {
                     let (hit, over_field) = with_ui(|ui| {
-                        let (x, y) = (p.x as f32 / ui.scale, p.y as f32 / ui.scale);
+                        let (x, y) = inner(p.x, p.y, ui.scale);
                         (ui.layout.hit(x, y, ui.view.edit.is_some()), ui.view.edit.is_some() && ui.layout.city_edit().0.contains(x, y))
                     })
                     .unwrap_or((None, false));
@@ -551,7 +560,8 @@ mod tests {
             (x, y, ui.scale)
         })
         .unwrap();
-        let at = LPARAM((((y * scale) as isize) << 16) | ((x * scale) as isize & 0xffff));
+        let shadow = super::super::ui::SHADOW;
+        let at = LPARAM(((((y + shadow) * scale) as isize) << 16) | (((x + shadow) * scale) as isize & 0xffff));
         unsafe {
             SendMessageW(window, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(at));
             SendMessageW(window, WM_LBUTTONUP, Some(WPARAM(0)), Some(at));

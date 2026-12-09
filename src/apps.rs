@@ -210,32 +210,20 @@ pub fn hiding_front_app(own: &[HWND]) -> bool {
 }
 
 /// Shows the list of apps at the pointer; picking one chooses it or lets it go. Returns whether the list changed.
-pub fn choose(owner: HWND, own: &[HWND]) -> bool {
+pub fn choose(_owner: HWND, own: &[HWND]) -> bool {
+    use crate::picker::{self, Item, Mark};
     let list = entries(&selected(), &running(own));
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return false;
-        };
-        for (i, (app, on)) in list.iter().enumerate() {
-            let text = HSTRING::from(friendly(app));
-            let _ = AppendMenuW(menu, if *on { MF_STRING | MF_CHECKED } else { MF_STRING }, i + 1, &text);
+    let items: Vec<Item> = if list.is_empty() {
+        vec![Item::new("No open apps found", Mark::None, false)]
+    } else {
+        list.iter().map(|(app, on)| Item::new(friendly(app), if *on { Mark::Check } else { Mark::None }, true)).collect()
+    };
+    match picker::choose("Hide behind these apps", items).and_then(|i| list.get(i)) {
+        Some((app, _)) => {
+            toggle(app);
+            true
         }
-        if list.is_empty() {
-            let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("No open apps found"));
-        }
-        let mut at = POINT::default();
-        let _ = GetCursorPos(&mut at);
-        let _ = SetForegroundWindow(owner);
-        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, owner, None);
-        let _ = PostMessageW(Some(owner), WM_NULL, windows::Win32::Foundation::WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-        match (chosen.0 as usize).checked_sub(1).and_then(|i| list.get(i)) {
-            Some((app, _)) => {
-                toggle(app);
-                true
-            }
-            None => false,
-        }
+        None => false,
     }
 }
 

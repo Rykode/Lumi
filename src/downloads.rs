@@ -610,41 +610,23 @@ fn browse(owner: HWND) -> Option<PathBuf> {
 /// Shows the watched folders at the pointer: Downloads (always), the added ones to take off again, and
 /// "Add a folder". Returns whether the list changed.
 pub fn choose_folders(owner: HWND) -> bool {
-    use windows::{
-        Win32::{
-            Foundation::POINT,
-            UI::WindowsAndMessaging::{AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu},
-        },
-        core::{HSTRING, w},
-    };
+    use crate::picker::{self, Item, Mark};
     let extra = extra_folders();
-    let chosen = unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return false;
-        };
-        let downloads = downloads_folder().map_or_else(|| "Downloads".to_string(), |d| d.display().to_string());
-        let _ = AppendMenuW(menu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, &HSTRING::from(downloads));
-        for dir in auto_folders() {
-            let _ = AppendMenuW(menu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, &HSTRING::from(format!("{} (found)", dir.display())));
-        }
-        for (i, dir) in extra.iter().enumerate() {
-            let _ = AppendMenuW(menu, MF_STRING | MF_CHECKED, 100 + i, &HSTRING::from(dir.display().to_string()));
-        }
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Add a folder\u{2026}"));
-        let mut at = POINT::default();
-        let _ = GetCursorPos(&mut at);
-        let _ = SetForegroundWindow(owner);
-        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, owner, None);
-        let _ = DestroyMenu(menu);
-        chosen.0 as usize
-    };
+    let downloads = downloads_folder().map_or_else(|| "Downloads".to_string(), |d| d.display().to_string());
+    let mut items = vec![Item::new(downloads, Mark::Check, false)];
+    items.extend(auto_folders().into_iter().map(|dir| Item::new(format!("{} (found)", dir.display()), Mark::Check, false)));
+    let first_extra = items.len();
+    items.extend(extra.iter().map(|dir| Item::new(dir.display().to_string(), Mark::Check, true)));
+    items.push(Item::rule());
+    items.push(Item::new("Add a folder…", Mark::Plus, true));
+    let add = items.len() - 1;
+    let chosen = picker::choose("Folders watched for downloads", items);
     match chosen {
-        1 => browse(owner).is_some_and(|dir| {
+        Some(n) if n == add => browse(owner).is_some_and(|dir| {
             toggle_folder(&dir);
             true
         }),
-        n if n >= 100 => extra.get(n - 100).is_some_and(|dir| {
+        Some(n) if n >= first_extra => extra.get(n - first_extra).is_some_and(|dir| {
             toggle_folder(dir);
             true
         }),

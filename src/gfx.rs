@@ -60,6 +60,8 @@ pub struct Gfx {
     _dcomp_device: IDCompositionDevice,
     _dcomp_target: Option<IDCompositionTarget>,
     _dcomp_visual: IDCompositionVisual,
+    /// Where the drawing starts, in pixels; the settings window keeps a margin for its shadow.
+    origin: std::cell::Cell<(f32, f32)>,
 }
 
 thread_local! {
@@ -154,6 +156,7 @@ impl Gfx {
                 _dcomp_device: dcomp_device,
                 _dcomp_target: dcomp_target,
                 _dcomp_visual: dcomp_visual,
+                origin: std::cell::Cell::new((0.0, 0.0)),
             };
             gfx.bind_target()?;
             Ok(gfx)
@@ -251,7 +254,8 @@ impl Gfx {
     }
 
     fn clear_pose(&self) {
-        let identity = Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: 0.0, m32: 0.0 };
+        let (ox, oy) = self.origin.get();
+        let identity = Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: ox, m32: oy };
         unsafe { self.ctx.SetTransform(&identity) };
     }
 
@@ -373,6 +377,8 @@ impl Gfx {
     }
 
     fn set_matrix(&self, m: Matrix3x2) {
+        let (ox, oy) = self.origin.get();
+        let m = Matrix3x2 { m31: m.m31 + ox, m32: m.m32 + oy, ..m };
         unsafe { self.ctx.SetTransform(&m) };
     }
 
@@ -1472,10 +1478,28 @@ mod preview {
             motion.step(1.0 / 120.0);
         }
         view.hover = hover;
-        let (w, h) = ((crate::settings::ui::W * scale) as u32, (layout.height * scale) as u32);
+        let (w, h) = crate::settings::ui::frame(&layout, scale);
         let mut gfx = Gfx::new(None, w, h, scale).expect("gfx");
         gfx.set_look(crate::theme::look(theme));
         gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion }, scale).expect("render");
+        (w, h, gfx.snapshot(w, h).expect("snapshot"))
+    }
+
+    /// The list of choices (the apps to hide behind), with one row under the pointer.
+    pub fn render_picker(scale: f32, hover: Option<usize>) -> (u32, u32, Vec<u8>) {
+        use crate::picker::{Item, Mark, Scene as PickerScene, SHADOW, W, rows};
+        let items = vec![
+            Item::new("Bitchord", Mark::None, true),
+            Item::new("Chrome", Mark::Check, true),
+            Item::new("Discord", Mark::None, true),
+            Item::new("Windowsterminal", Mark::None, true),
+            Item::rule(),
+            Item::new("Add a folder…", Mark::Plus, true),
+        ];
+        let height = rows(&items).1;
+        let (w, h) = (((W + 2.0 * SHADOW) * scale) as u32, ((height + 2.0 * SHADOW) * scale) as u32);
+        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.render_picker(&PickerScene { title: "Hide behind these apps", items: &items, hover, open: 1.0 }, scale).expect("render");
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
 
@@ -1492,7 +1516,7 @@ mod preview {
         for _ in 0..240 {
             motion.step(1.0 / 120.0);
         }
-        let (w, h) = ((crate::settings::ui::W * scale) as u32, (layout.height * scale) as u32);
+        let (w, h) = crate::settings::ui::frame(&layout, scale);
         let gfx = Gfx::new(None, w, h, scale).expect("gfx");
         gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion }, scale).expect("render");
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
@@ -1689,6 +1713,7 @@ mod preview {
             shots.push(("press_player", render_pointer(2.0, Some(Target::Player), Some(Target::Player), 240)));
         }
         shots.push(("settings", render_settings(2.0, None)));
+        shots.push(("picker", render_picker(2.0, Some(2))));
         for (name, tab, theme) in [("settings_look", crate::settings::ui::Tab::Look, 0), ("settings_look_sunset", crate::settings::ui::Tab::Look, 3), ("settings_behavior", crate::settings::ui::Tab::Behavior, 0), ("settings_popups", crate::settings::ui::Tab::Popups, 5), ("settings_widgets", crate::settings::ui::Tab::Widgets, 0)] {
             shots.push((name, render_settings_tab(2.0, None, tab, theme)));
         }

@@ -7,6 +7,13 @@ use crate::island::Style;
 use crate::spring::Spring;
 
 pub const W: f32 = 760.0;
+/// Room around the window that holds its shadow.
+pub const SHADOW: f32 = 32.0;
+
+/// The window's size in pixels, shadow included.
+pub fn frame(layout: &Layout, scale: f32) -> (u32, u32) {
+    (((W + 2.0 * SHADOW) * scale).round() as u32, ((layout.height + 2.0 * SHADOW) * scale).round() as u32)
+}
 /// The strip along the top of the window that drags it and holds its two buttons.
 pub const TITLE_H: f32 = 56.0;
 /// The rail of tab buttons down the left side.
@@ -65,6 +72,10 @@ pub enum Control {
     PopLimits,
     PasteClick,
     Hotkey,
+    /// Steps through the key combinations for the hotkey.
+    HotkeyCombo,
+    EscCloses,
+    AllMonitors,
     /// Steps through the screens the island can sit on.
     Monitor,
     ClearHistory,
@@ -194,7 +205,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 62] = [
+    pub const ALL: [Control; 65] = [
         Control::TabLook,
         Control::TabBehavior,
         Control::TabPopups,
@@ -244,6 +255,9 @@ impl Control {
         Control::PopLimits,
         Control::PasteClick,
         Control::Hotkey,
+        Control::HotkeyCombo,
+        Control::EscCloses,
+        Control::AllMonitors,
         Control::Monitor,
         Control::ClearHistory,
         Control::City,
@@ -286,6 +300,8 @@ impl Control {
             | Control::PopLimits
             | Control::PasteClick
             | Control::Hotkey
+            | Control::EscCloses
+            | Control::AllMonitors
             | Control::AgentClaude
             | Control::AgentOpenCode
             | Control::AgentCodex
@@ -368,7 +384,11 @@ const BEHAVIOR: &[Band] = &[&[
             "Closed island",
             &[("Date and weather when closed", Widget::Toggle(Control::Flanks)), ("Music when closed", Widget::Toggle(Control::Music)), ("Music waves", Widget::Slider(Control::Wave))],
         ),
-        ("Windows", &[("Start with Windows", Widget::Toggle(Control::Startup)), ("Hotkey Ctrl+Alt+Space", Widget::Toggle(Control::Hotkey))]),
+        ("Windows", &[("Start with Windows", Widget::Toggle(Control::Startup))]),
+        (
+            "Hotkeys",
+            &[("Open or fold anywhere", Widget::Toggle(Control::Hotkey)), ("Keys", Widget::Button(Control::HotkeyCombo, "Change")), ("Esc folds the island", Widget::Toggle(Control::EscCloses))],
+        ),
     ],
     &[(
         "Visibility",
@@ -377,6 +397,7 @@ const BEHAVIOR: &[Band] = &[&[
             ("Hide over full-screen apps", Widget::Toggle(Control::HideFullscreen)),
             ("Hide behind these apps", Widget::Button(Control::ChooseApps, "Choose")),
             ("Screen", Widget::Button(Control::Monitor, "Change")),
+            ("Show on every screen", Widget::Toggle(Control::AllMonitors)),
         ],
     )],
 ]];
@@ -679,6 +700,8 @@ impl View {
             Control::PopLimits => s.pop_limits,
             Control::PasteClick => s.paste_click,
             Control::Hotkey => s.hotkey,
+            Control::EscCloses => s.esc_closes,
+            Control::AllMonitors => s.all_monitors,
             Control::AgentClaude => s.agent_claude,
             Control::AgentOpenCode => s.agent_opencode,
             Control::AgentCodex => s.agent_codex,
@@ -694,7 +717,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 24],
+    toggles: [Spring; 26],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on, from 0 at the top of the rail.
@@ -702,7 +725,9 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 24] = [
+const TOGGLES: [Control; 26] = [
+    Control::EscCloses,
+    Control::AllMonitors,
     Control::PopEvent,
     Control::PopRain,
     Control::PopLimits,

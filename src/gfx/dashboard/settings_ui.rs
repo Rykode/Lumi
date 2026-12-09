@@ -120,7 +120,15 @@ impl Gfx {
             self.ctx.BeginDraw();
             self.ctx.Clear(Some(&TRANSPARENT));
         }
+        let m = crate::settings::ui::SHADOW * scale;
+        self.origin.set((m, m));
+        self.clear_pose();
         let (w, h) = (crate::settings::ui::W, layout.height);
+        // A soft shadow from rings that grow fainter outward, a little lower than the window.
+        for k in (1..=15).rev() {
+            let g = k as f32 * 2.0;
+            self.fill_round(at(-g, -g + 5.0), at(w + 2.0 * g, h + 2.0 * g), p(20.0 + g), (0.0, 0.0, 0.0), 0.045);
+        }
         self.fill_round((0.0, 0.0), at(w, h), p(20.0), BODY, 1.0);
         self.color(self.look.track, 0.7);
         let rim = D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: 0.5, top: 0.5, right: p(w) - 0.5, bottom: p(h) - 0.5 }, radiusX: p(20.0), radiusY: p(20.0) };
@@ -243,6 +251,10 @@ impl Gfx {
                             let screen = usize::from(view.settings.monitor);
                             let name = if screen == 0 { "Main".to_string() } else { format!("Screen {}", screen + 1) };
                             self.text_at(&utf16(&name), &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
+                        }
+                        if control == Control::HotkeyCombo {
+                            let name = crate::settings::HOTKEYS[usize::from(view.settings.hotkey_combo).min(crate::settings::HOTKEYS.len() - 1)];
+                            self.text_at(&utf16(name), &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
                         }
                         if control == Control::CalendarPaste {
                             use crate::calendar::Status;

@@ -6,6 +6,7 @@ mod notes_ui;
 mod clipboard;
 mod glances;
 pub mod settings_ui;
+mod picker_ui;
 
 use crate::dashboard::{self as layout, Card};
 use crate::media::Art;
