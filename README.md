@@ -66,7 +66,7 @@ ote.txt` (the first line of an older `quicknotes.txt` seeds it), so it survives 
 - `agents.rs`, `json.rs`, `sqlite.rs`: AI tool usage from their logs, a small JSON reader, and OpenCode's database through the SQLite that ships with Windows
 - `motion.rs`: the bouncy clock animation
 - `weather.rs`: Open-Meteo weather on a background thread (WinHTTP)
-- `gfx/icons.rs`: draws the solid icons (weather, buttons, speaker) from `gfx/icons_data.rs`, which `tools/gen_icons.py` generates from [Phosphor](https://phosphoricons.com) fill SVGs (MIT licence, notice in the file)
+- `gfx/icons.rs`: draws the solid, rounded icons (weather, buttons, speaker, tabs) from `gfx/icons_data.rs`, which `tools/gen_icons.py` generates from the bold set of the [Solar Icon Set](https://www.figma.com/community/file/1166831539721848736) by 480 Design (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), read from Iconify's `solar` collection and flattened to polylines, so the app needs no SVG parser
 - `spring.rs`: the spring behind every animation
 
 ## Not done yet
@@ -76,3 +76,7 @@ ote.txt` (the first line of an older `quicknotes.txt` seeds it), so it survives 
 - Doesn't re-assert topmost when another topmost window covers it
 - No recovery after a GPU reset
 - Copied pictures are kept as 24 or 32 bit bitmaps only (at most 6 at a time, up to 64 MB each); other picture formats are not read
+
+## Credits
+
+Icons: Solar Icon Set (bold) by 480 Design, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), converted to polylines without other changes.

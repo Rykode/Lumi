@@ -1,9 +1,10 @@
-"""Turns Phosphor "fill" SVG icons into src/gfx/icons_data.rs: every shape flattened to a closed
-polyline on a 24x24 grid, so the app needs no SVG parser.
+"""Turns Solar "bold" SVG icons into src/gfx/icons_data.rs: every shape flattened to a closed polyline on
+a 24x24 grid, so the app needs no SVG parser.
 
     python -I tools/gen_icons.py <folder with the .svg files> <output .rs>
 
-Phosphor Icons is MIT licensed (https://phosphoricons.com); the notice is copied into the output.
+The SVGs come from https://api.iconify.design/solar/<name>.svg (Solar Icon Set by 480 Design,
+CC BY 4.0, https://www.figma.com/community/file/1166831539721848736); the credit is copied into the output.
 """
 
 import math
@@ -14,14 +15,19 @@ from pathlib import Path
 
 # file name (without .svg) -> constant name
 ICONS = {
-    "squares-four": "GRID", "clipboard-text": "CLIPBOARD", "gear": "GEAR", "skip-back": "SKIP_BACK",
-    "skip-forward": "SKIP_FORWARD", "play": "PLAY", "pause": "PAUSE", "speaker-x": "SPEAKER_X",
-    "speaker-low": "SPEAKER_LOW", "speaker-high": "SPEAKER_HIGH",
-    "caret-down": "CARET_DOWN", "caret-up": "CARET_UP", "music-note": "MUSIC_NOTE", "sun": "SUN",
-    "moon": "MOON", "cloud-sun": "CLOUD_SUN", "cloud-moon": "CLOUD_MOON", "cloud": "CLOUD",
-    "cloud-fog": "CLOUD_FOG", "cloud-rain": "CLOUD_RAIN", "cloud-snow": "CLOUD_SNOW",
-    "cloud-lightning": "CLOUD_LIGHTNING", "check-circle": "CHECK_CIRCLE", "arrow-fat-line-up": "CAPS", "microphone": "MICROPHONE", "video-camera": "CAMERA", "map-pin": "LOCATION", "cursor-text": "CURSOR_TEXT", "robot": "ROBOT", "calendar-blank": "CALENDAR", "note-pencil": "NOTE", "folder": "FOLDER", "bell": "BELL", "file": "FILE",
-    "download-simple": "DOWNLOAD", "arrow-clockwise": "REFRESH", "folder-open": "FOLDER_OPEN", "copy": "COPY", "caret-left": "CARET_LEFT", "caret-right": "CARET_RIGHT", "push-pin": "PIN", "magnifying-glass": "SEARCH", "image": "IMAGE",
+    "widget-bold": "GRID", "clipboard-text-bold": "CLIPBOARD", "settings-bold": "GEAR",
+    "skip-previous-bold": "SKIP_BACK", "skip-next-bold": "SKIP_FORWARD", "play-bold": "PLAY", "pause-bold": "PAUSE",
+    "volume-off-bold": "SPEAKER_X", "volume-small-bold": "SPEAKER_LOW", "volume-loud-bold": "SPEAKER_HIGH",
+    "alt-arrow-down-bold": "CARET_DOWN", "alt-arrow-up-bold": "CARET_UP", "music-note-bold": "MUSIC_NOTE",
+    "sun-2-bold": "SUN", "moon-bold": "MOON", "cloud-sun-bold": "CLOUD_SUN", "cloudy-moon-bold": "CLOUD_MOON",
+    "cloud-bold": "CLOUD", "fog-bold": "CLOUD_FOG", "cloud-rain-bold": "CLOUD_RAIN",
+    "cloud-snowfall-bold": "CLOUD_SNOW", "cloud-bolt-bold": "CLOUD_LIGHTNING", "check-circle-bold": "CHECK_CIRCLE",
+    "square-arrow-up-bold": "CAPS", "microphone-3-bold": "MICROPHONE", "videocamera-record-bold": "CAMERA",
+    "map-point-bold": "LOCATION", "text-field-bold": "CURSOR_TEXT", "bot-bold": "ROBOT", "calendar-bold": "CALENDAR",
+    "pen-new-square-bold": "NOTE", "folder-bold": "FOLDER", "bell-bold": "BELL", "file-bold": "FILE",
+    "download-square-bold": "DOWNLOAD", "refresh-bold": "REFRESH", "folder-open-bold": "FOLDER_OPEN",
+    "copy-bold": "COPY", "alt-arrow-left-bold": "CARET_LEFT", "alt-arrow-right-bold": "CARET_RIGHT",
+    "pin-bold": "PIN", "magnifer-bold": "SEARCH", "gallery-bold": "IMAGE",
 }
 
 
@@ -218,13 +224,10 @@ def convert(svg):
 def main():
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
     lines = [
-        "//! Icons from Phosphor Icons, fill weight (https://phosphoricons.com), flattened to closed",
-        "//! polylines on a 24x24 grid by tools/gen_icons.py. Fill them with the even-odd rule.",
-        "//!",
-        "//! MIT License. Copyright (c) 2023 Phosphor Icons. Permission is hereby granted, free of charge,",
-        "//! to any person obtaining a copy of this software and associated documentation files, to deal",
-        "//! in the software without restriction, subject to this notice being included in all copies or",
-        "//! substantial portions. THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND.",
+        "//! Icons from the Solar Icon Set, bold (https://www.figma.com/community/file/1166831539721848736),",
+        "//! by 480 Design, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), flattened to",
+        "//! closed polylines on a 24x24 grid by tools/gen_icons.py. Fill them with the even-odd rule.",
+        "//! The icons are used as they are, only converted to polylines.",
         "",
         "#![allow(clippy::approx_constant)]",
         "",
