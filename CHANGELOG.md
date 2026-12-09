@@ -5,6 +5,8 @@ GitHub release says.
 
 ## [Unreleased]
 
+- Lumi is released under the MIT License
+
 ## [1.1.0] - 2026-12-09
 
 ### Fixed

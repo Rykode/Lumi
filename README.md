@@ -109,6 +109,10 @@ To make a release:
 - No recovery after a GPU reset
 - Copied pictures are kept as 24 or 32 bit bitmaps only (at most 6 at a time, up to 64 MB each); other picture formats are not read
 
+## License
+
+Lumi is released under the [MIT License](LICENSE). The icons it draws are under CC BY 4.0, see Credits.
+
 ## Credits
 
 Icons: Solar Icon Set (bold) by 480 Design, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), converted to polylines without other changes.
