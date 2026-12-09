@@ -157,7 +157,7 @@ unsafe fn create() -> Result<()> {
         let motion = Motion::new(&view);
         let preview = {
             let settings = super::get();
-            let mut island = crate::island::Island::with_look(settings.style, settings.appearance());
+            let mut island = crate::island::Island::preview(settings.style, settings.appearance());
             island.retarget();
             island.w.snap();
             island.h.snap();

@@ -1649,7 +1649,7 @@ mod preview {
         let (w, h) = crate::settings::ui::frame(&layout, scale);
         let mut gfx = Gfx::new(None, w, h, scale).expect("gfx");
         gfx.set_look(crate::theme::look(theme, view.settings.hue));
-        let mut island = Island::with_look(view.settings.style, view.settings.appearance());
+        let mut island = Island::preview(view.settings.style, view.settings.appearance());
         island.retarget();
         island.w.snap();
         island.h.snap();
@@ -1701,7 +1701,7 @@ mod preview {
         }
         let (w, h) = crate::settings::ui::frame(&layout, scale);
         let gfx = Gfx::new(None, w, h, scale).expect("gfx");
-        let mut island = Island::with_look(view.settings.style, view.settings.appearance());
+        let mut island = Island::preview(view.settings.style, view.settings.appearance());
         island.retarget();
         island.w.snap();
         island.h.snap();

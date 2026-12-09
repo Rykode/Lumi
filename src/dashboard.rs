@@ -16,16 +16,19 @@ pub const GAP: f32 = 8.0;
 /// The width of the open body, which the user can change, and what is laid out inside it.
 pub const DEFAULT_OPEN_W: f32 = 520.0;
 pub const OPEN_W_RANGE: (f32, f32) = (480.0, 570.0);
-static OPEN_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(DEFAULT_OPEN_W.to_bits());
+// Per thread: everything that lays the island out runs on the interface thread, and tests stay apart.
+thread_local! {
+    static OPEN_W: std::cell::Cell<f32> = const { std::cell::Cell::new(DEFAULT_OPEN_W) };
+}
 
 /// Sets the width of the open body (held to its range).
 pub fn set_open_width(w: f32) {
-    OPEN_W.store(w.clamp(OPEN_W_RANGE.0, OPEN_W_RANGE.1).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    OPEN_W.set(w.clamp(OPEN_W_RANGE.0, OPEN_W_RANGE.1));
 }
 
 /// The width of the open body.
 pub fn open_width() -> f32 {
-    f32::from_bits(OPEN_W.load(std::sync::atomic::Ordering::Relaxed))
+    OPEN_W.get()
 }
 
 /// Half the width of what is laid out inside the open body: 248 at the default width.

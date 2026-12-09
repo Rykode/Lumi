@@ -137,6 +137,8 @@ pub struct Island {
     /// The colour of the AI tool that is working, and whether its wave still needs room round the notch.
     pub agent_color: (f32, f32, f32),
     pub agent_room: bool,
+    /// Whether `set_look` also sets the open width shared by the dashboard's layout.
+    sets_open_width: bool,
     /// A newer version is waiting: the update button shows under the gear.
     pub update_ready: bool,
     pub live_index: usize,
@@ -176,12 +178,22 @@ impl Island {
 
     pub fn with_look(style: Style, look: Appearance) -> Self {
         dashboard::set_open_width(look.open_w);
+        Self::build(style, look, true)
+    }
+
+    /// An island that is only drawn (the settings preview): it never changes the open width the real ones use.
+    pub fn preview(style: Style, look: Appearance) -> Self {
+        Self::build(style, look, false)
+    }
+
+    fn build(style: Style, look: Appearance, sets_open_width: bool) -> Self {
         let (w, h) = style.collapsed_size(&look);
         let damping = look.damping();
         // Slightly under-damped so it overshoots a little.
         Self {
             style,
             look,
+            sets_open_width,
             w: Spring::new(w, 380.0, damping),
             h: Spring::new(h, 380.0, damping),
             hovered: false,
@@ -416,7 +428,9 @@ impl Island {
     /// Applies new sizes and springiness; the body animates to them.
     pub fn set_look(&mut self, look: Appearance) {
         self.look = look;
-        dashboard::set_open_width(look.open_w);
+        if self.sets_open_width {
+            dashboard::set_open_width(look.open_w);
+        }
         let damping = look.damping();
         self.w.damping = damping;
         self.h.damping = damping;
