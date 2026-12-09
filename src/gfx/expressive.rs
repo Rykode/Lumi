@@ -11,8 +11,9 @@ const ICON: f32 = 22.0;
 const NEAR: f32 = 6.0;
 /// The room between the weekday's dot and the date number.
 const DOT_GAP: f32 = 1.0;
-/// The room between the date and the time, and between the time and the weather.
+/// The room between the time and the weather, and the smaller one between the date and the time.
 const GAP: f32 = 10.0;
+const DATE_GAP: f32 = 4.0;
 
 type Rgb = (f32, f32, f32);
 
@@ -78,13 +79,15 @@ impl Gfx {
 
         // The groups close together in a row in the middle, drawn at one size and scaled to fit the notch.
         let widths: Vec<f32> = if sides { [Some(date_w), Some(time_w), weather.as_ref().map(|w| w.2)].into_iter().flatten().collect() } else { vec![time_w] };
-        let total = widths.iter().sum::<f32>() + GAP * (widths.len() as f32 - 1.0);
+        let gaps = if sides { vec![DATE_GAP, GAP] } else { vec![] };
+        let total = widths.iter().sum::<f32>() + gaps.iter().take(widths.len() - 1).sum::<f32>();
         let k = (h / crate::island::EXPRESSIVE_HEIGHT).min(w / (total + 16.0));
         let pose = Pose { scale: pose.scale * k, ..pose };
         let mut x = mid - total / 2.0;
+        let mut after = gaps.into_iter();
         let mut place = |width: f32| {
             let at = x;
-            x += width + GAP;
+            x += width + after.next().unwrap_or(0.0);
             at
         };
 
