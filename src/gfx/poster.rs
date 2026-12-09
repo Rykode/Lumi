@@ -7,6 +7,8 @@ use super::*;
 const SLANT: f32 = 0.2;
 /// The weather icon's size in DIPs.
 const ICON: f32 = 24.0;
+/// How far the date and the weather reach in behind the time, in DIPs.
+const TUCK: f32 = 5.0;
 
 impl Gfx {
     /// `mid` and `top` are the notch's middle and top edge in DIPs, `pose` the clock's appear animation.
@@ -25,7 +27,7 @@ impl Gfx {
         let centre = (mid * scale, cy * scale);
         // Drawn for a notch of one size and scaled to the one it is.
         let k = crate::island::poster_scale(false, (w, h));
-        let (w, pose) = (w / k, Pose { scale: pose.scale * k, ..pose });
+        let pose = Pose { scale: pose.scale * k, ..pose };
         let wide = |text: &[u16], font: &Font| self.measure(text, font) / scale;
 
         // The three groups, measured: the date, the time and the weather.
@@ -51,48 +53,31 @@ impl Gfx {
             _ => None,
         };
 
-        // Equal room between the groups and at both ends.
-        let widths: Vec<f32> = if sides { [Some(date_w), Some(time_w), weather.as_ref().map(|w| w.2)].into_iter().flatten().collect() } else { vec![time_w] };
-        let gap = (w - widths.iter().sum::<f32>()) / (widths.len() as f32 + 1.0);
-        let mut x = mid - w / 2.0 + gap;
-        let mut place = |width: f32| {
-            let at = x;
-            x += width + gap;
-            at
-        };
+        // The time sits in the middle; the date and the weather tuck in behind its sides, drawn first.
+        let time_x = mid - time_w / 2.0;
+        if sides {
+            self.set_pose_at(centre, pose);
+            // The weekday over the date, both white, centred on each other.
+            let date_mid = (time_x + TUCK - date_w / 2.0) * scale;
+            self.text_at(&name, &fonts.poster_day, look.hour, alpha, (date_mid, (cy - 2.5) * scale), Align::Center);
+            self.text_at(&number, &fonts.poster_num, look.hour, alpha, (date_mid, (cy + 12.5) * scale), Align::Center);
 
-        let (date_x, time_x) = if sides {
-            let d = place(date_w);
-            (d, place(time_w))
-        } else {
-            (0.0, place(time_w))
-        };
+            // The weather in the accent colour behind the temperature, which is drawn over its left part.
+            if let Some((report, temp, group)) = weather {
+                let left = time_x + time_w - TUCK;
+                let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
+                self.glyph(glyph, ((left + group - ICON / 2.0) * scale, (cy + 0.5) * scale), ICON * scale, Ink::new(look.accent, alpha));
+                self.text_at(&temp, &fonts.poster_temp, look.hour, alpha, (left * scale, (cy + 7.5) * scale), Align::Left);
+            }
+            self.clear_pose();
+        }
 
         // The time: hour in white, the minutes in the accent colour on top of it.
         let cap = 0.72 * fonts.poster_time.px / scale;
         let pitch = 0.43 * fonts.poster_time.px / scale;
         let first = cy - (cap + pitch) / 2.0 + cap;
-        let time_mid = time_x + time_w / 2.0;
-        self.slanted(&hours, &fonts.poster_time, look.hour, alpha, (time_mid, first), centre, pose, scale);
-        self.slanted(&minutes, &fonts.poster_time, look.minute, alpha, (time_mid, first + pitch), centre, pose, scale);
-        if !sides {
-            return;
-        }
-
-        self.set_pose_at(centre, pose);
-        // The weekday over the date, both white, centred on each other.
-        let date_mid = (date_x + date_w / 2.0) * scale;
-        self.text_at(&name, &fonts.poster_day, look.hour, alpha, (date_mid, (cy - 2.5) * scale), Align::Center);
-        self.text_at(&number, &fonts.poster_num, look.hour, alpha, (date_mid, (cy + 12.5) * scale), Align::Center);
-
-        // The weather in the accent colour behind the temperature, which is drawn over its left part.
-        if let Some((report, temp, group)) = weather {
-            let left = place(group);
-            let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
-            self.glyph(glyph, ((left + group - ICON / 2.0) * scale, (cy + 0.5) * scale), ICON * scale, Ink::new(look.accent, alpha));
-            self.text_at(&temp, &fonts.poster_temp, look.hour, alpha, (left * scale, (cy + 7.5) * scale), Align::Left);
-        }
-        self.clear_pose();
+        self.slanted(&hours, &fonts.poster_time, look.hour, alpha, (mid, first), centre, pose, scale);
+        self.slanted(&minutes, &fonts.poster_time, look.minute, alpha, (mid, first + pitch), centre, pose, scale);
     }
 
     /// The wide look: one row, with the day and date in grey, a big hour over the minutes, and the
@@ -105,7 +90,7 @@ impl Gfx {
         let fonts = &self.fonts;
         let centre = (mid * scale, cy * scale);
         let k = crate::island::poster_scale(true, (w, h));
-        let (w, h, pose) = (w / k, h / k, Pose { scale: pose.scale * k, ..pose });
+        let (h, pose) = (h / k, Pose { scale: pose.scale * k, ..pose });
         let wide = |text: &[u16], font: &Font| self.measure(text, font) / scale;
         let grey = (0.55, 0.55, 0.58);
         let dim = (look.accent.0 * 0.42, look.accent.1 * 0.42, look.accent.2 * 0.42);
@@ -136,40 +121,28 @@ impl Gfx {
             _ => None,
         };
 
-        let widths: Vec<f32> = if sides { [Some(date_w), Some(time_w), weather.as_ref().map(|w| w.4)].into_iter().flatten().collect() } else { vec![time_w] };
-        let gap = (w - widths.iter().sum::<f32>()) / (widths.len() as f32 + 1.0);
-        let mut x = mid - w / 2.0 + gap;
-        let mut place = |width: f32| {
-            let at = x;
-            x += width + gap;
-            at
-        };
-        let date_x = if sides { place(date_w) } else { 0.0 };
-        let time_x = place(time_w);
+        let time_x = mid - time_w / 2.0;
+        if sides {
+            self.set_pose_at(centre, pose);
+            let date_x = time_x + TUCK - date_w;
+            let side_base = (cy + 0.36 * fonts.wide_side.px / scale) * scale;
+            self.text_at(&number, &fonts.wide_side, dim, alpha, ((date_x + name_w - tuck) * scale, side_base), Align::Left);
+            self.text_at(&name, &fonts.wide_side, grey, alpha, (date_x * scale, side_base), Align::Left);
+
+            if let Some((report, temp, _, icon, group)) = weather {
+                let left = time_x + time_w - TUCK;
+                let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
+                self.glyph(glyph, ((left + group - icon / 2.0) * scale, (cy + 0.5) * scale), icon * scale, Ink::new(dim, alpha));
+                self.text_at(&temp, &fonts.wide_temp, grey, alpha, (left * scale, (cy + 0.36 * fonts.wide_temp.px / scale) * scale), Align::Left);
+            }
+            self.clear_pose();
+        }
 
         let cap = 0.72 * fonts.wide_time.px / scale;
         let pitch = 0.87 * cap;
         let first = cy - (cap + pitch) / 2.0 + cap;
-        let time_mid = time_x + time_w / 2.0;
-        self.slanted(&hours, &fonts.wide_time, look.hour, alpha, (time_mid, first), centre, pose, scale);
-        self.slanted(&minutes, &fonts.wide_time, look.minute, alpha, (time_mid, first + pitch), centre, pose, scale);
-        if !sides {
-            return;
-        }
-
-        self.set_pose_at(centre, pose);
-        let side_base = (cy + 0.36 * fonts.wide_side.px / scale) * scale;
-        self.text_at(&number, &fonts.wide_side, dim, alpha, ((date_x + name_w - tuck) * scale, side_base), Align::Left);
-        self.text_at(&name, &fonts.wide_side, grey, alpha, (date_x * scale, side_base), Align::Left);
-
-        if let Some((report, temp, temp_w, icon, group)) = weather {
-            let left = place(group);
-            let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
-            self.glyph(glyph, ((left + group - icon / 2.0) * scale, (cy + 0.5) * scale), icon * scale, Ink::new(dim, alpha));
-            let _ = temp_w;
-            self.text_at(&temp, &fonts.wide_temp, grey, alpha, (left * scale, (cy + 0.36 * fonts.wide_temp.px / scale) * scale), Align::Left);
-        }
-        self.clear_pose();
+        self.slanted(&hours, &fonts.wide_time, look.hour, alpha, (mid, first), centre, pose, scale);
+        self.slanted(&minutes, &fonts.wide_time, look.minute, alpha, (mid, first + pitch), centre, pose, scale);
     }
 
     /// One line of heavy digits leaning to the right, centred on `at.0` with its baseline on `at.1` (DIPs).

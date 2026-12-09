@@ -1789,8 +1789,8 @@ mod preview {
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
-        shots.push(("poster", render_look(false, 3.0, crate::island::Appearance { poster: true, ..Default::default() })));
-        shots.push(("poster_wide", render_look(false, 3.0, crate::island::Appearance { poster: true, wide: true, ..Default::default() })));
+        shots.push(("poster", render_look(false, 3.0, crate::island::Appearance { notch: (300.0, 56.0), poster: true, ..Default::default() })));
+        shots.push(("poster_wide", render_look(false, 3.0, crate::island::Appearance { notch: (330.0, 66.0), poster: true, wide: true, ..Default::default() })));
         shots.push(("poster_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), poster: true, ..Default::default() })));
         shots.push(("poster_wide_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), poster: true, wide: true, ..Default::default() })));
         shots.push(("nudge", render_look(false, 3.0, crate::island::Appearance { autohide: true, ..Default::default() })));
