@@ -1,5 +1,5 @@
-//! The closed notch: the date, the time and the weather in one quiet row. The time is in the monospaced face
-//! so it does not shift as it changes; the date and the weather are secondary text.
+//! The closed notch: the date, the time and the weather in one quiet row. The time is in Rubik with tabular
+//! digits so it does not shift as it changes; the date and the weather are secondary text.
 
 use super::*;
 use super::design::ds;
@@ -33,9 +33,8 @@ impl Gfx {
         let (hours, minutes, colon) = (two(hours), two(minutes), utf16(":"));
         let time_font = &fonts.closed_time;
         let (hours_w, minutes_w) = (wide(&hours, time_font), wide(&minutes, time_font));
-        // The colon of a monospaced face has a whole digit's room; it keeps half and sits in the middle of it.
         let colon_full = wide(&colon, time_font);
-        let colon_w = colon_full * 0.5;
+        let colon_w = colon_full;
         let time_w = hours_w + colon_w + minutes_w;
 
         let sides = look.flanks && crate::settings::get().flanks;

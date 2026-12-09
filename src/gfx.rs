@@ -236,6 +236,12 @@ impl Gfx {
     fn layout(&self, text: &[u16], font: &Font, weight: Option<f32>) -> Option<(IDWriteTextLayout, f32, f32)> {
         unsafe {
             let layout = self.dwrite.CreateTextLayout(text, &font.format, 4000.0, 400.0).ok()?;
+            // Figures are tabular: every digit is as wide as the others, so numbers do not shift as they change.
+            if let Ok(typography) = self.dwrite.CreateTypography()
+                && typography.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 }).is_ok()
+            {
+                let _ = layout.SetTypography(&typography, DWRITE_TEXT_RANGE { startPosition: 0, length: text.len() as u32 });
+            }
             if let Some(weight) = weight {
                 let axis = [DWRITE_FONT_AXIS_VALUE { axisTag: DWRITE_FONT_AXIS_TAG_WEIGHT, value: weight }];
                 let range = DWRITE_TEXT_RANGE { startPosition: 0, length: text.len() as u32 };
@@ -323,7 +329,7 @@ impl Gfx {
                 Part::Minute => look.minute,
                 Part::Suffix => look.suffix,
             };
-            // The colon of a monospaced face has a whole digit's room; it takes less, centred in what it keeps.
+            // The colon may take less than its natural width (it takes all of it in Rubik), centred in what it keeps.
             let advance = if part == Part::Colon { width * COLON_SHARE } else { width };
             cells.push((layout, advance, (advance - width) / 2.0, baseline, rgb, hop * fonts.hour.px));
         }
@@ -894,10 +900,16 @@ impl TimeFonts {
 impl Fonts {
     fn new(dwrite: &IDWriteFactory, scale: f32, look: &Look) -> Result<Self> {
         let f6: IDWriteFactory6 = dwrite.cast()?;
-        // Figures are in a monospaced face, so they do not shift as they change; words are in the system's text face.
-        let numerals = |weight: f32, dip: f32| font(&f6, w!("Cascadia Mono"), weight, dip * scale);
-        let words = |weight: f32, dip: f32| font(&f6, w!("Segoe UI Variable Text"), weight, dip * scale);
-        let display = |weight: f32, dip: f32| font(&f6, w!("Segoe UI Variable Display"), weight, dip * scale);
+        // Everything is in Rubik, which is built into the program (its weights run from 300 to 900); if it
+        // cannot be loaded the system's own faces stand in. Figures are set tabular, so they do not shift.
+        let collection = rubik(dwrite);
+        let face = |weight: f32, dip: f32, backup: PCWSTR| match &collection {
+            Some(c) => font(&f6, w!("Rubik"), Some(c), weight, dip * scale),
+            None => font(&f6, backup, None, weight, dip * scale),
+        };
+        let numerals = |weight: f32, dip: f32| face(weight, dip, w!("Cascadia Mono"));
+        let words = |weight: f32, dip: f32| face(weight, dip, w!("Segoe UI Variable Text"));
+        let display = |weight: f32, dip: f32| face(weight, dip, w!("Segoe UI Variable Display"));
         Ok(Self {
             idle: TimeFonts {
                 hour: numerals(look.idle.0, 14.0)?,
@@ -905,26 +917,62 @@ impl Fonts {
                 minute: numerals(look.idle.2, 14.0)?,
                 suffix: words(500.0, 10.0)?,
             },
-            big: TimeFonts { hour: numerals(400.0, 44.0)?, colon: numerals(400.0, 44.0)?, minute: numerals(400.0, 44.0)?, suffix: words(500.0, 14.0)? },
+            big: TimeFonts { hour: numerals(300.0, 44.0)?, colon: numerals(300.0, 44.0)?, minute: numerals(300.0, 44.0)?, suffix: words(400.0, 14.0)? },
             date: words(400.0, 13.0)?,
             temp: display(400.0, 30.0)?,
             side_text: words(500.0, 11.0)?,
             side_num: numerals(500.0, 12.0)?,
-            closed_time: numerals(500.0, 30.0)?,
-            closed_date: words(500.0, 13.0)?,
-            closed_temp: display(400.0, 24.0)?,
+            closed_time: numerals(500.0, 28.0)?,
+            closed_date: words(400.0, 13.0)?,
+            closed_temp: display(400.0, 22.0)?,
             greeting: words(500.0, 12.0)?,
             label: words(400.0, 12.0)?,
             track: words(500.0, 13.0)?,
-            display: display(500.0, 20.0)?,
+            display: display(600.0, 20.0)?,
         })
     }
 }
 
-fn font(f6: &IDWriteFactory6, family: PCWSTR, weight: f32, px: f32) -> Result<Font> {
+/// The file of the Rubik font (Google Fonts, SIL Open Font License, see assets/fonts/OFL.txt): one variable
+/// font with every weight from 300 to 900.
+static RUBIK: &[u8] = include_bytes!("../assets/fonts/Rubik[wght].ttf");
+
+/// What keeps the built-in font alive while text uses it.
+struct Loaded {
+    collection: IDWriteFontCollection,
+    _loader: IDWriteInMemoryFontFileLoader,
+}
+
+thread_local! {
+    static LOADED: std::cell::RefCell<Option<Option<Loaded>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The collection that holds Rubik, made once; `None` when it cannot be loaded.
+fn rubik(dwrite: &IDWriteFactory) -> Option<IDWriteFontCollection> {
+    LOADED.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        cell.get_or_insert_with(|| load_rubik(dwrite)).as_ref().map(|l| l.collection.clone())
+    })
+}
+
+fn load_rubik(dwrite: &IDWriteFactory) -> Option<Loaded> {
+    unsafe {
+        let f5: IDWriteFactory5 = dwrite.cast().ok()?;
+        let loader = f5.CreateInMemoryFontFileLoader().ok()?;
+        f5.RegisterFontFileLoader(&loader).ok()?;
+        let file = loader.CreateInMemoryFontFileReference(&f5, RUBIK.as_ptr() as *const _, RUBIK.len() as u32, None::<&windows::core::IUnknown>).ok()?;
+        let builder = f5.CreateFontSetBuilder().ok()?;
+        builder.AddFontFile(&file).ok()?;
+        let set = builder.CreateFontSet().ok()?;
+        let collection = f5.CreateFontCollectionFromFontSet(&set).ok()?.cast::<IDWriteFontCollection>().ok()?;
+        Some(Loaded { collection, _loader: loader })
+    }
+}
+
+fn font(f6: &IDWriteFactory6, family: PCWSTR, collection: Option<&IDWriteFontCollection>, weight: f32, px: f32) -> Result<Font> {
     unsafe {
         let axis = [DWRITE_FONT_AXIS_VALUE { axisTag: DWRITE_FONT_AXIS_TAG_WEIGHT, value: weight }];
-        let format = f6.CreateTextFormat(family, None::<&IDWriteFontCollection>, &axis, px, w!("en-us"))?;
+        let format = f6.CreateTextFormat(family, collection, &axis, px, w!("en-us"))?;
         let format: IDWriteTextFormat = format.cast()?;
         format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         Ok(Font { format, px, weight })
@@ -945,8 +993,9 @@ fn spin() -> f32 {
     ms as f32 / 1000.0 * std::f32::consts::TAU
 }
 
-/// How much of a digit's width the colon between the hour and the minutes takes.
-const COLON_SHARE: f32 = 0.5;
+/// How much of its natural width the colon between the hour and the minutes takes (all of it in a proportional
+/// face; a monospaced one gives it a whole digit's room).
+const COLON_SHARE: f32 = 1.0;
 
 /// Which part of the time each UTF-16 unit belongs to: "12:44 PM" -> hour, hour, colon, minute, minute, suffix...
 fn parts(text: &[u16]) -> Vec<Part> {
@@ -968,6 +1017,21 @@ fn parts(text: &[u16]) -> Vec<Part> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_text_is_in_rubik_and_its_digits_are_tabular() {
+        let gfx = Gfx::new(None, 8, 8, 1.0).expect("gfx");
+        assert!(rubik(&gfx.dwrite).is_some(), "the built-in font loads");
+        let width = |text: &str, font: &Font| gfx.measure(&text.encode_utf16().collect::<Vec<u16>>(), font);
+        for font in [&gfx.fonts.big.hour, &gfx.fonts.label, &gfx.fonts.side_num] {
+            let (ones, zeros) = (width("1111", font), width("0000", font));
+            assert!((ones - zeros).abs() < 0.5, "{ones} vs {zeros}: digits differ in width");
+        }
+        // A heavier weight is a heavier face: bold text is wider than light text.
+        let light = font(&gfx.dwrite.cast::<IDWriteFactory6>().unwrap(), w!("Rubik"), rubik(&gfx.dwrite).as_ref(), 300.0, 20.0).unwrap();
+        let heavy = font(&gfx.dwrite.cast::<IDWriteFactory6>().unwrap(), w!("Rubik"), rubik(&gfx.dwrite).as_ref(), 800.0, 20.0).unwrap();
+        assert!(width("Weights", &heavy) > width("Weights", &light) + 1.0);
+    }
 
     fn kinds(text: &str) -> Vec<Part> {
         parts(&text.encode_utf16().collect::<Vec<_>>())

@@ -9,7 +9,7 @@ GitHub release says.
 
 ### Changed
 - A new look across the whole app, professional and minimal: one neutral graphite ramp without outlines, a single accent
-  (the theme only changes the accent), figures in a monospaced face, solid icons, small rounded controls, no glows and no
+  (the theme only changes the accent), Rubik (built into the program, in several weights) as the one typeface, solid icons, small rounded controls, no glows and no
   bounce. This replaces the earlier Material 3 Expressive look
 - Every icon button answers the pointer, with no bounce: icons grow a little and fade to a brighter colour, and most do a small move of their own. The settings gear turns, the previous, next and calendar arrows lean the way they point, the refresh icons turn (and keep turning while reading), the pin tilts, the close cross turns a quarter, the minimise line sinks, the volume list's arrow flips over as the list opens, and the tab icons grow. This covers the island, the clipboard, files and calendar pages, the Settings window and the installer
 - The theme colours are now named by their accent (Blue, Teal, Green, Orange, Pink, Violet, Yellow, Silver)
