@@ -1047,7 +1047,7 @@ impl Fonts {
             poster_day: font(&f6, w!("Segoe UI Black"), 900.0, 14.0 * scale)?,
             poster_num: font(&f6, w!("Segoe UI Black"), 900.0, 17.0 * scale)?,
             poster_temp: font(&f6, w!("Segoe UI Black"), 900.0, 19.0 * scale)?,
-            m3_time: font(&f6, w!("Segoe UI Black"), 900.0, 28.0 * scale)?,
+            m3_time: font(&f6, w!("Segoe UI Black"), 900.0, 34.0 * scale)?,
             m3_date: font(&f6, w!("Segoe UI Black"), 900.0, 20.0 * scale)?,
             wide_time: font(&f6, w!("Segoe UI Black"), 900.0, 40.0 * scale)?,
             wide_side: font(&f6, w!("Segoe UI Black"), 900.0, 18.0 * scale)?,
