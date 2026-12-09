@@ -940,7 +940,6 @@ struct Fonts {
     temp: Font,
     side_text: Font,
     side_num: Font,
-    m3_temp: Font,
     m3_time: Font,
     m3_date: Font,
     greeting: Font,
@@ -981,9 +980,8 @@ impl Fonts {
             temp: numerals(300.0, 34.0)?,
             side_text: words(500.0, 11.0)?,
             side_num: numerals(500.0, 12.0)?,
-            m3_temp: font(&f6, w!("Segoe UI Black"), 900.0, 14.0 * scale)?,
-            m3_time: font(&f6, w!("Segoe UI Black"), 900.0, 34.0 * scale)?,
-            m3_date: font(&f6, w!("Segoe UI Black"), 900.0, 20.0 * scale)?,
+            m3_time: font(&f6, w!("Segoe UI Black"), 900.0, 36.0 * scale)?,
+            m3_date: font(&f6, w!("Segoe UI Black"), 900.0, 22.0 * scale)?,
             greeting: words(500.0, 12.0)?,
             label: words(400.0, 12.0)?,
             track: words(500.0, 14.0)?,
@@ -1727,7 +1725,6 @@ mod preview {
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
         shots.push(("expressive", render_look(false, 3.0, crate::island::Appearance { notch: (240.0, 56.0), ..Default::default() })));
-        shots.push(("expressive_round", render_look(false, 3.0, crate::island::Appearance { notch: (220.0, 56.0), corner: 3.0, ..Default::default() })));
         shots.push(("open_round", render_look(true, 2.0, crate::island::Appearance { corner: 3.0, ..Default::default() })));
         shots.push(("expressive_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), ..Default::default() })));
         shots.push(("nudge", render_look(false, 3.0, crate::island::Appearance { autohide: true, ..Default::default() })));
