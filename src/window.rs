@@ -415,10 +415,146 @@ pub fn with_island<R>(f: impl FnOnce(&mut Island) -> R) -> R {
     ISLAND.with(|i| f(&mut i.borrow_mut()))
 }
 
+/// The state that belongs to one window: with an island on every screen, each window has its own.
+/// While a window's message is handled its state is swapped into the statics the handler reads
+/// (`ISLAND`, `SCALE`, ...), and swapped out again after, so the handler need not know which window it is.
+struct Extra {
+    island: Island,
+    scale: f32,
+    tracking: bool,
+    pointer: Option<(i32, i32)>,
+    pressed: Option<Target>,
+}
+
+thread_local! {
+    /// The islands on the other screens, in the order of `EXTRA_WINDOWS`.
+    static EXTRAS: RefCell<Vec<Extra>> = const { RefCell::new(Vec::new()) };
+    static EXTRA_WINDOWS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    /// Which extra's state is in the statics now (none: the main island's).
+    static ACTIVE: Cell<Option<usize>> = const { Cell::new(None) };
+    /// The window the pointer last acted on: 0 is the main island, then the extras.
+    static LAST_SLOT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Makes the window `hwnd` (made by `create_extra`) an island of its own, with `island` as its state.
+pub fn add_extra(hwnd: HWND, island: Island, scale: f32) {
+    EXTRAS.with(|e| e.borrow_mut().push(Extra { island, scale, tracking: false, pointer: None, pressed: None }));
+    EXTRA_WINDOWS.with(|w| w.borrow_mut().push(hwnd.0 as isize));
+}
+
+pub fn remove_extra(hwnd: HWND) {
+    let Some(k) = EXTRA_WINDOWS.with(|w| w.borrow().iter().position(|&h| h == hwnd.0 as isize)) else { return };
+    EXTRA_WINDOWS.with(|w| w.borrow_mut().remove(k));
+    EXTRAS.with(|e| e.borrow_mut().remove(k));
+}
+
+/// Reads or changes the state of extra window number `k`.
+pub fn with_extra<R>(k: usize, f: impl FnOnce(&mut Island, &mut f32) -> R) -> Option<R> {
+    EXTRAS.with(|e| e.borrow_mut().get_mut(k).map(|x| f(&mut x.island, &mut x.scale)))
+}
+
+/// What the pointer is over and pressing in extra window `k`.
+pub fn extra_targets(k: usize) -> (Option<Target>, Option<Target>) {
+    // What is under the pointer is worked out from that window's own island, so its state is brought in for it.
+    if !activate(Some(k)) {
+        return (None, None);
+    }
+    let targets = pointer_targets();
+    activate(None);
+    targets
+}
+
+/// Runs `f` on the island the pointer acted on last (a click on a chip is handled by the main loop).
+pub fn with_last<R>(f: impl FnOnce(&mut Island) -> R) -> R {
+    match LAST_SLOT.get() {
+        0 => with_island(f),
+        k => EXTRAS.with(|e| match e.borrow_mut().get_mut(k - 1) {
+            Some(x) => f(&mut x.island),
+            None => with_island(f),
+        }),
+    }
+}
+
+/// Swaps the state of extra `k` with the statics; false when it cannot be reached just now.
+fn swap_extra(k: usize) -> bool {
+    EXTRAS.with(|e| {
+        let Ok(mut e) = e.try_borrow_mut() else { return false };
+        let Some(x) = e.get_mut(k) else { return false };
+        ISLAND.with(|i| {
+            let Ok(mut i) = i.try_borrow_mut() else { return false };
+            std::mem::swap(&mut *i, &mut x.island);
+            x.scale = SCALE.replace(x.scale);
+            x.tracking = TRACKING_LEAVE.replace(x.tracking);
+            x.pointer = POINTER.replace(x.pointer);
+            x.pressed = PRESSED.replace(x.pressed);
+            true
+        })
+    })
+}
+
+/// Brings `target`'s state into the statics (none: the main island's). False when that was not possible.
+fn activate(target: Option<usize>) -> bool {
+    let now = ACTIVE.get();
+    if now == target {
+        return true;
+    }
+    if let Some(j) = now
+        && !swap_extra(j)
+    {
+        return false;
+    }
+    ACTIVE.set(None);
+    if let Some(k) = target {
+        if !swap_extra(k) {
+            return false;
+        }
+        ACTIVE.set(Some(k));
+    }
+    true
+}
+
+extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let slot = EXTRA_WINDOWS.with(|w| w.try_borrow().ok().and_then(|w| w.iter().position(|&h| h == hwnd.0 as isize)));
+    let Some(k) = slot else {
+        // The main island's window. A message that arrives while an extra's state is in the statics waits for it to be put back.
+        let previous = ACTIVE.get();
+        if previous.is_some() && !activate(None) {
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
+        LAST_SLOT.set(0);
+        let result = wndproc_inner(hwnd, msg, wparam, lparam);
+        if previous.is_some() {
+            activate(previous);
+        }
+        return result;
+    };
+    // An extra window must never end the program.
+    if matches!(msg, WM_CLOSE | WM_DESTROY | WM_NCDESTROY | WM_ENDSESSION | WM_QUERYENDSESSION) {
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    let previous = ACTIVE.get();
+    if !activate(Some(k)) {
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    LAST_SLOT.set(k + 1);
+    let result = wndproc_inner(hwnd, msg, wparam, lparam);
+    activate(previous);
+    result
+}
+
 pub fn create() -> Result<HWND> {
+    create_window(w!("LumiIsland"))
+}
+
+/// A window for the island of another screen. Its own class, so the installer, which looks for the
+/// main island's window to close it, never meets it.
+pub fn create_extra() -> Result<HWND> {
+    create_window(w!("LumiIslandExtra"))
+}
+
+fn create_window(class_name: PCWSTR) -> Result<HWND> {
     unsafe {
         let hinstance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let class_name = w!("LumiIsland");
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
@@ -476,55 +612,19 @@ pub fn monitor_count() -> usize {
     monitors().len()
 }
 
-thread_local! {
-    /// The screen the island was brought to by pointing at its copy there, until it is put away.
-    static BROUGHT_TO: Cell<Option<HMONITOR>> = const { Cell::new(None) };
-}
-
-const RETURN_TIMER: usize = 91;
-
-/// Wakes the loop now and then while the island is away from its own screen, to see whether it can go back.
-pub fn arm_return_timer(hwnd: HWND) {
-    unsafe {
-        SetTimer(Some(hwnd), RETURN_TIMER, 700, None);
-    }
-}
-
-pub fn disarm_return_timer(hwnd: HWND) {
-    unsafe {
-        let _ = KillTimer(Some(hwnd), RETURN_TIMER);
-    }
-}
-
-/// Whether the pointer is over `hwnd`'s visible shape.
-pub fn pointer_on(hwnd: HWND) -> bool {
-    unsafe {
-        let mut p = POINT::default();
-        GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == hwnd
-    }
-}
-
-pub fn bring_to(monitor: Option<HMONITOR>) {
-    BROUGHT_TO.set(monitor);
-}
-
-pub fn brought() -> bool {
-    BROUGHT_TO.get().is_some()
-}
-
-/// The screen the island is on: the one it was brought to, else the one the settings pick, else the main one.
+/// The screen the settings pick, or the main one when that screen is not there.
 pub fn chosen_monitor() -> HMONITOR {
     let list = monitors();
-    BROUGHT_TO
-        .get()
-        .filter(|m| list.contains(m))
-        .or_else(|| list.get(usize::from(crate::settings::get().monitor)).copied())
-        .unwrap_or(list[0])
+    list.get(usize::from(crate::settings::get().monitor)).copied().unwrap_or(list[0])
 }
 
 pub fn layout(hwnd: HWND, top_margin: f32) -> Result<(u32, u32, f32)> {
+    layout_on(hwnd, chosen_monitor(), top_margin)
+}
+
+/// Puts the canvas top-centre on `monitor`. Returns (width_px, height_px, scale).
+pub fn layout_on(hwnd: HWND, monitor: HMONITOR, top_margin: f32) -> Result<(u32, u32, f32)> {
     unsafe {
-        let monitor = chosen_monitor();
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         GetMonitorInfoW(monitor, &mut info).ok()?;
         let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
@@ -594,7 +694,7 @@ pub fn sync_hotkeys(hwnd: HWND, toggle: Option<u8>, esc: bool) {
     }
 }
 
-extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -1217,6 +1317,43 @@ mod tests {
             SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(LPARAM(0x0014_0000 | 400)));
         }
         assert!(with_island(|i| !i.expanded()));
+    }
+
+    #[test]
+    fn an_island_on_another_screen_has_its_own_state() {
+        let main = create().unwrap();
+        set_scale(1.0);
+        with_island(|i| *i = Island::new(Style::Notch));
+        let extra = create_extra().unwrap();
+        add_extra(extra, Island::new(Style::Notch), 1.0);
+        let at = LPARAM(((CANVAS_W / 2.0) as isize & 0xffff) | (20 << 16));
+        unsafe {
+            SendMessageW(extra, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at));
+        }
+        assert_eq!(with_extra(0, |i, _| i.hovered), Some(true), "the pointer is on the other screen's island");
+        assert!(with_island(|i| !i.hovered), "the main island does not follow it");
+        assert_eq!(ACTIVE.get(), None, "the main island's state is back in place");
+        // A click on the extra opens its settings-style actions on its own island: pin it with a right click.
+        unsafe {
+            SendMessageW(extra, WM_RBUTTONUP, Some(WPARAM(0)), Some(at));
+        }
+        assert_eq!(with_extra(0, |i, _| i.pinned), Some(true));
+        assert!(with_island(|i| !i.pinned));
+        // The main island answers for itself too.
+        unsafe {
+            SendMessageW(main, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at));
+        }
+        assert!(with_island(|i| i.hovered));
+        assert_eq!(with_extra(0, |i, _| i.pinned), Some(true), "and the extra is as it was");
+        // Closing an extra window does not end the program.
+        unsafe {
+            SendMessageW(extra, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
+            let _ = DestroyWindow(extra);
+        }
+        remove_extra(extra);
+        unsafe {
+            let _ = DestroyWindow(main);
+        }
     }
 
     #[test]

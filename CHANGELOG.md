@@ -21,8 +21,8 @@ The first release.
   coming, and a Claude plan limit that is nearly used
 - Click a clipboard entry to paste it into the window you were in; Esc folds the island and
   Ctrl+Alt+Space (or another combination you pick) opens it from anywhere
-- Hide until hovered, hide over full-screen apps or chosen apps, a choice of screen, and a copy of the
-  closed island on every other screen
+- Hide until hovered, hide over full-screen apps or chosen apps, a choice of screen, and an island of its own
+  on every other screen, each with its own open and hover state
 
 ### Settings
 - A wide settings window with a rail of tabs (Look, Behavior, Pop-ups, Widgets, Agents, About), themes,

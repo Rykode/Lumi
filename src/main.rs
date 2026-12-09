@@ -26,7 +26,7 @@ mod live;
 mod privacy;
 mod media;
 mod installer;
-mod mirror;
+mod screens;
 mod setup;
 mod sha256;
 mod update;
@@ -65,7 +65,7 @@ use windows::{
 
 use gfx::{Gfx, Look, Scene};
 use clock::Clock;
-use island::Style;
+use island::{Island, Style};
 use motion::Motion;
 use window::{
     AGENTS_TICK, UPDATE_TICK, CALENDAR_TICK, CLIP_TICK, DOWNLOAD_TICK, NOTES_TICK, NOTICE_TICK, SHELF_TICK, TYPING_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
@@ -150,8 +150,8 @@ fn main() -> Result<()> {
     let mut alerts = alerts::Alerts::default();
     let mut monitor_was = settings::get().monitor;
     let mut keys: (Option<u8>, bool) = (None, false);
-    let mut mirrors = mirror::Mirrors::default();
-    let mut mirror_key = (false, false, 0isize, 0usize, 0i32);
+    let mut screens = screens::Screens::default();
+    let mut screens_key = (false, 0isize, 0usize, 0i32);
     let mut volume_seen = live::volume().2;
     let mut usage = privacy::Usage::default();
     let mut usage_seen = 0;
@@ -170,7 +170,7 @@ fn main() -> Result<()> {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
-            if with_island(|i| i.animating()) || motion.animating() {
+            if with_island(|i| i.animating()) || motion.animating() || screens.animating() {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT {
                         break 'run;
@@ -190,21 +190,6 @@ fn main() -> Result<()> {
             if want != keys {
                 keys = want;
                 window::sync_hotkeys(hwnd, want.0, want.1);
-            }
-
-            // Pointing at the island's copy on another screen brings it there; it goes back once put away.
-            let hover = mirror::HOVERED.replace(HWND::default());
-            if !hover.0.is_null()
-                && let Some(screen) = mirrors.monitor_of(hover)
-            {
-                window::bring_to(Some(screen));
-                window::arm_return_timer(hwnd);
-                RELAYOUT.set(true);
-            }
-            if window::brought() && with_island(|i| !i.expanded() && !i.hovered && !i.pinned) && !window::pointer_on(hwnd) {
-                window::bring_to(None);
-                window::disarm_return_timer(hwnd);
-                RELAYOUT.set(true);
             }
 
             let mut redraw = first;
@@ -235,7 +220,11 @@ fn main() -> Result<()> {
                 }
                 let look = Look { corner: now.appearance().corner, ..theme::look(now.theme) };
                 gfx.set_look(look);
-                mirrors.set_look(look);
+                screens.set_look(look);
+                screens.each_island(|i| {
+                    i.set_style(now.style);
+                    i.set_look(now.appearance());
+                });
                 downloads::set_enabled(now.pop_download);
                 // Turning the history off also forgets what it held.
                 if !settings::get().clipboard && clipboard::count() > 0 {
@@ -253,6 +242,7 @@ fn main() -> Result<()> {
                 }
                 // A chosen app maximized in front keeps the notch behind its nudge.
                 let hide = apps::hiding_front_app(&[hwnd]);
+                screens.each_island(|i| i.app_hide = hide);
                 if with_island(|i| std::mem::replace(&mut i.app_hide, hide)) != hide {
                     redraw = true;
                 }
@@ -274,6 +264,7 @@ fn main() -> Result<()> {
             if want != shown_now {
                 shown_now = want;
                 window::set_visible(hwnd, want);
+                screens.set_visible(want);
                 redraw |= want;
             }
 
@@ -423,6 +414,7 @@ fn main() -> Result<()> {
                 settings::window::redraw();
             }
             let ready = update::available().is_some();
+            screens.each_island(|i| i.update_ready = ready);
             if with_island(|i| std::mem::replace(&mut i.update_ready, ready)) != ready {
                 // The update button comes or goes, and with it a piece of the window's shape.
                 reshape = true;
@@ -432,10 +424,12 @@ fn main() -> Result<()> {
             if CLOCK_TICK.replace(false) {
                 clock = Clock::now();
                 motion.on_time(&clock.time);
+                screens.on_time(&clock.time);
                 redraw = true;
             }
 
-            if RELAYOUT.replace(false)
+            let relaid = RELAYOUT.replace(false);
+            if relaid
                 && let Ok((w, h, s)) = window::layout(hwnd, top_margin())
                 && gfx.resize(w, h, s).is_ok()
             {
@@ -446,18 +440,17 @@ fn main() -> Result<()> {
             }
 
             {
-                let open = with_island(|i| i.expanded());
-                let screens = window::monitors();
+                // One island on every other screen, when asked for.
                 let here = window::chosen_monitor();
-                let key = (settings::get().all_monitors, !open, here.0 as isize, screens.len(), (top_margin() * 4.0) as i32);
-                if key != mirror_key {
-                    mirror_key = key;
-                    if key.0 {
-                        mirrors.sync(&screens, here, key.1, top_margin());
-                        redraw = true;
-                    } else if mirrors.any() {
-                        mirrors.sync(&[], here, false, 0.0);
-                    }
+                let cfg = settings::get();
+                let key = (cfg.all_monitors, here.0 as isize, window::monitor_count(), (top_margin() * 4.0) as i32);
+                if key != screens_key || relaid {
+                    screens_key = key;
+                    screens.sync(cfg.all_monitors, here, cfg.style, cfg.appearance(), &clock.time);
+                    screens.layout(top_margin());
+                    screens.set_visible(shown_now);
+                    redraw = true;
+                    reshape = true;
                 }
             }
 
@@ -512,37 +505,11 @@ fn main() -> Result<()> {
             let showing = live.active(now);
             motion.set_live(showing);
             let sensors = if settings::get().pop_privacy { usage.active() } else { Vec::new() };
-            let animating = with_island(|i| {
-                i.sensors = sensors.len();
-                i.player = media.active;
-                i.live = if showing { live.size(i.closed_size()) } else { None };
-                i.live_count = if showing { live.count(now) } else { 0 };
-                i.live_click = showing && matches!(live.kind(), Some(live::Kind::Downloaded { .. } | live::Kind::Event { .. } | live::Kind::Limit { .. } | live::Kind::Rain { .. }));
-                i.live_downloads = match live.kind() {
-                    Some(live::Kind::Download { count, .. }) if showing => *count,
-                    _ => 0,
-                };
-                i.live_index = live.index(now);
-                i.live_park = showing && live.download_on_show(now);
-                i.restore = live.parked() && !downloads::active().is_empty();
-                i.restore_paused = i.restore && downloads::active().iter().all(|d| d.paused);
-                i.restore_fraction = if i.restore { downloads::active().first().and_then(downloads::Item::fraction) } else { None };
-                if i.side_buttons().is_empty() {
-                    i.arrow_hot = 0;
-                }
-                i.retarget();
-                let was = i.animating();
-                if was {
-                    i.step(dt);
-                    if !i.animating() {
-                        i.w.snap();
-                        i.h.snap();
-                    }
-                }
-                was
-            });
+            let animating = with_island(|i| sync_island(i, &live, &media, sensors.len(), showing, now, dt));
 
             let expanded = with_island(|i| i.expanded());
+            // Open on any screen: the numbers and waves keep going for it.
+            let open_anywhere = expanded || screens.any_island(Island::expanded);
             motion.set_open(expanded);
             let page = with_island(|i| i.page);
             motion.set_page(page);
@@ -553,18 +520,18 @@ fn main() -> Result<()> {
                 i.agent
             });
             motion.set_agent(agent);
-            agents::set_watching(expanded && page == dashboard::Page::Agents);
+            agents::set_watching((expanded && page == dashboard::Page::Agents) || screens.any_island(|i| i.expanded() && i.page == dashboard::Page::Agents));
             let (hover, pressed) = window::pointer_targets();
             motion.bubbles.aim(hover, pressed);
-            if expanded != stats_on {
-                stats_on = expanded;
-                set_stats_timer(hwnd, expanded);
+            if open_anywhere != stats_on {
+                stats_on = open_anywhere;
+                set_stats_timer(hwnd, open_anywhere);
                 // Sampling on both edges keeps a CPU baseline, so it never opens at a made-up 0%.
-                if expanded {
+                if open_anywhere {
                     sampler.reopen();
                 }
                 stats = sampler.sample();
-                redraw = expanded || redraw;
+                redraw = open_anywhere || redraw;
             }
             // The wave moves only while it is on screen and music is playing.
             let playing = media.active && media.playing;
@@ -607,13 +574,50 @@ fn main() -> Result<()> {
             }
 
             let typing = window::typing_snapshot();
+            let (updating, wave_time) = (animating || moving || redraw, (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32);
+            // The islands on the other screens, each as far along as its own state is.
+            for k in 0..screens.list.len() {
+                let busy = window::with_extra(k, |i, _| sync_island(i, &live, &media, sensors.len(), showing, now, dt)).unwrap_or(false);
+                let (open, page, agent) = window::with_extra(k, |i, _| (i.expanded(), i.page, i.agent.min(tools.saturating_sub(1)))).unwrap_or((false, dashboard::Page::Dashboard, 0));
+                let (hover, pressed) = window::extra_targets(k);
+                let screen = &mut screens.list[k];
+                screen.motion.set_live(showing);
+                screen.motion.set_open(open);
+                screen.motion.set_page(page);
+                screen.motion.set_agent(agent);
+                screen.motion.bubbles.aim(hover, pressed);
+                screen.motion.set_music(playing && settings::get().music);
+                if stats_on {
+                    screen.motion.set_playing(playing);
+                } else {
+                    screen.motion.park_wave();
+                }
+                let moving = screen.motion.animating();
+                if moving {
+                    screen.motion.step(dt);
+                }
+                if busy || moving || updating || screen.dirty {
+                    let hwnd_k = screen.hwnd;
+                    let scale_k = screen.scale;
+                    if (busy || reshape || screen.dirty)
+                        && let Some(shapes) = window::with_extra(k, |i, _| region_of(i, scale_k))
+                    {
+                        apply_region(hwnd_k, &shapes);
+                    }
+                    let screen = &screens.list[k];
+                    window::with_extra(k, |i, _| {
+                        let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &screen.motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: false, typing: None, time: wave_time };
+                        let _ = screen.gfx.draw(&scene, scale_k);
+                    });
+                    screens.list[k].dirty = false;
+                }
+            }
             if animating || moving || redraw {
                 if animating || reshape {
                     update_region(hwnd, scale);
                 }
                 with_island(|i| {
                     let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: dragdrop::OVER.get(), typing: typing.as_ref(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 };
-                    mirrors.draw(&scene);
                     gfx.draw(&scene, scale)
                 })?;
             }
@@ -639,7 +643,9 @@ fn single_instance() -> Option<windows::Win32::Foundation::HANDLE> {
     };
     for _ in 0..15 {
         unsafe {
-            let mutex = CreateMutexW(None, false, w!("Local\\LumiIsland")).ok()?;
+            // A second name lets a test copy run beside the real one (LUMI_INSTANCE=test).
+            let name = windows::core::HSTRING::from(format!("Local\\LumiIsland{}", std::env::var("LUMI_INSTANCE").unwrap_or_default()));
+            let mutex = CreateMutexW(None, false, &name).ok()?;
             if GetLastError() != ERROR_ALREADY_EXISTS {
                 return Some(mutex);
             }
@@ -656,17 +662,51 @@ fn top_margin() -> f32 {
 
 /// Builds the outline first so SetWindowRgn runs outside the borrow; it re-enters the window procedure.
 fn update_region(hwnd: HWND, scale: f32) {
-    let shapes = with_island(|i| {
-        // A little extra room under the body so its rippling bottom edge is not cut off.
-        let mut shapes = vec![i.outline(scale, 2.0 + island::WAVE_ROOM * i.look.wave.max(1.0) * scale)];
-        shapes.extend(i.hot_zone(scale));
-        shapes.extend(i.live_arrow_region(scale, 2.0));
-        if i.floating() > 0.0 {
-            shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0, i.update_ready));
-        }
-        shapes
-    });
+    let shapes = with_island(|i| region_of(i, scale));
     apply_region(hwnd, &shapes);
+}
+
+/// The outline of what is clickable in an island's window.
+fn region_of(i: &Island, scale: f32) -> Vec<Vec<(f32, f32)>> {
+    // A little extra room under the body so its rippling bottom edge is not cut off.
+    let mut shapes = vec![i.outline(scale, 2.0 + island::WAVE_ROOM * i.look.wave.max(1.0) * scale)];
+    shapes.extend(i.hot_zone(scale));
+    shapes.extend(i.live_arrow_region(scale, 2.0));
+    if i.floating() > 0.0 {
+        shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0, i.update_ready));
+    }
+    shapes
+}
+
+/// Brings an island up to date with what is going on, and moves it a step. Returns whether it was moving.
+fn sync_island(i: &mut Island, live: &live::Live, media: &media::Media, sensors: usize, showing: bool, now: Instant, dt: f32) -> bool {
+    i.sensors = sensors;
+    i.player = media.active;
+    i.live = if showing { live.size(i.closed_size()) } else { None };
+    i.live_count = if showing { live.count(now) } else { 0 };
+    i.live_click = showing && matches!(live.kind(), Some(live::Kind::Downloaded { .. } | live::Kind::Event { .. } | live::Kind::Limit { .. } | live::Kind::Rain { .. }));
+    i.live_downloads = match live.kind() {
+        Some(live::Kind::Download { count, .. }) if showing => *count,
+        _ => 0,
+    };
+    i.live_index = live.index(now);
+    i.live_park = showing && live.download_on_show(now);
+    i.restore = live.parked() && !downloads::active().is_empty();
+    i.restore_paused = i.restore && downloads::active().iter().all(|d| d.paused);
+    i.restore_fraction = if i.restore { downloads::active().first().and_then(downloads::Item::fraction) } else { None };
+    if i.side_buttons().is_empty() {
+        i.arrow_hot = 0;
+    }
+    i.retarget();
+    let was = i.animating();
+    if was {
+        i.step(dt);
+        if !i.animating() {
+            i.w.snap();
+            i.h.snap();
+        }
+    }
+    was
 }
 
 /// Shows a chip now and sets the timer that ends it.
@@ -686,7 +726,8 @@ fn reveal(path: &str) {
 
 /// Opens the island on a page.
 fn open_page(page: dashboard::Page) {
-    with_island(|i| {
+    // On the screen whose chip was clicked.
+    window::with_last(|i| {
         i.page = page;
         i.hovered = true;
         i.hover_lock = false;

@@ -1,0 +1,112 @@
+//! The island on the other screens. With "Show on every screen" each of them has an island of its own, with
+//! its own window, hover, open and pinned state, motion and scale; what they show (the time, the music, the
+//! clipboard, the parked files...) is the same data the main island draws. Their state lives in `window.rs`,
+//! which swaps it in while one of their messages is handled; the rest of what an island needs is kept here.
+
+use windows::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
+
+use crate::gfx::{Gfx, Look};
+use crate::island::{Appearance, Island, Style};
+use crate::motion::Motion;
+use crate::window;
+
+pub struct Screen {
+    pub hwnd: HWND,
+    pub monitor: HMONITOR,
+    pub gfx: Gfx,
+    pub motion: Motion,
+    pub scale: f32,
+    /// The window has to be drawn again (it was just made or moved).
+    pub dirty: bool,
+}
+
+#[derive(Default)]
+pub struct Screens {
+    pub list: Vec<Screen>,
+    look: Option<Look>,
+}
+
+impl Screens {
+    pub fn set_look(&mut self, look: Look) {
+        for s in &mut self.list {
+            s.gfx.set_look(look);
+            s.dirty = true;
+        }
+        self.look = Some(look);
+    }
+
+    /// Keeps an island on each screen but `skip` (the main island's), or none when `enabled` is off.
+    pub fn sync(&mut self, enabled: bool, skip: HMONITOR, style: Style, appearance: Appearance, clock_text: &[u16]) {
+        let wanted: Vec<HMONITOR> = if enabled { window::monitors().into_iter().filter(|&m| m != skip).collect() } else { Vec::new() };
+        let mut k = 0;
+        while k < self.list.len() {
+            if wanted.contains(&self.list[k].monitor) {
+                k += 1;
+            } else {
+                let gone = self.list.remove(k);
+                window::remove_extra(gone.hwnd);
+                unsafe {
+                    let _ = DestroyWindow(gone.hwnd);
+                }
+            }
+        }
+        for monitor in wanted {
+            if self.list.iter().any(|s| s.monitor == monitor) {
+                continue;
+            }
+            let Ok(hwnd) = window::create_extra() else { continue };
+            let Ok(mut gfx) = Gfx::new(Some(hwnd), 8, 8, 1.0) else {
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+                continue;
+            };
+            if let Some(look) = self.look {
+                gfx.set_look(look);
+            }
+            window::add_extra(hwnd, Island::with_look(style, appearance), 1.0);
+            let mut motion = Motion::new();
+            motion.on_time(clock_text);
+            self.list.push(Screen { hwnd, monitor, gfx, motion, scale: 1.0, dirty: true });
+        }
+    }
+
+    /// Puts each window on its screen, at that screen's scale and under the same gap as the main one.
+    pub fn layout(&mut self, top_margin: f32) {
+        for (k, s) in self.list.iter_mut().enumerate() {
+            let Ok((w, h, scale)) = window::layout_on(s.hwnd, s.monitor, top_margin) else { continue };
+            if s.gfx.resize(w, h, scale).is_ok() {
+                s.scale = scale;
+                window::with_extra(k, |_, own| *own = scale);
+                s.dirty = true;
+            }
+        }
+    }
+
+    pub fn set_visible(&self, on: bool) {
+        for s in &self.list {
+            window::set_visible(s.hwnd, on);
+        }
+    }
+
+    pub fn on_time(&mut self, text: &[u16]) {
+        for s in &mut self.list {
+            s.motion.on_time(text);
+        }
+    }
+
+    /// Changes every island here: `f` gets the island and its number.
+    pub fn each_island(&self, mut f: impl FnMut(&mut Island)) {
+        for k in 0..self.list.len() {
+            window::with_extra(k, |i, _| f(i));
+        }
+    }
+
+    pub fn any_island(&self, f: impl Fn(&Island) -> bool) -> bool {
+        (0..self.list.len()).any(|k| window::with_extra(k, |i, _| f(i)).unwrap_or(false))
+    }
+
+    pub fn animating(&self) -> bool {
+        self.list.iter().any(|s| s.motion.animating()) || self.any_island(Island::animating)
+    }
+}
