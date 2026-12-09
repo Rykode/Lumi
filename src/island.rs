@@ -68,10 +68,16 @@ pub struct Appearance {
     pub wide: bool,
 }
 
-/// The least size of the closed notch in the stacked look.
-pub const POSTER_MIN: (f32, f32) = (300.0, 56.0);
+/// The size the stacked look is drawn for; a smaller or bigger notch scales it.
+pub const POSTER_SIZE: (f32, f32) = (300.0, 56.0);
 /// The same for the wide look.
-pub const WIDE_MIN: (f32, f32) = (330.0, 66.0);
+pub const WIDE_SIZE: (f32, f32) = (330.0, 66.0);
+
+/// How much the poster look is scaled to fit a closed notch of this size.
+pub fn poster_scale(wide: bool, (w, h): (f32, f32)) -> f32 {
+    let reference = if wide { WIDE_SIZE } else { POSTER_SIZE };
+    (h / reference.1).min(1.3 * w / reference.0)
+}
 
 impl Default for Appearance {
     fn default() -> Self {
@@ -104,10 +110,6 @@ impl Style {
 
     pub fn collapsed_size(self, a: &Appearance) -> (f32, f32) {
         match self {
-            Style::Notch if a.poster => {
-                let least = if a.wide { WIDE_MIN } else { POSTER_MIN };
-                (a.notch.0.max(least.0), a.notch.1.max(least.1))
-            }
             Style::Notch => a.notch,
             Style::Pill => a.pill,
         }

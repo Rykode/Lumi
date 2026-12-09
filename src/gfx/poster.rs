@@ -23,6 +23,9 @@ impl Gfx {
         let look = &self.look;
         let fonts = &self.fonts;
         let centre = (mid * scale, cy * scale);
+        // Drawn for a notch of one size and scaled to the one it is.
+        let k = crate::island::poster_scale(false, (w, h));
+        let (w, pose) = (w / k, Pose { scale: pose.scale * k, ..pose });
         let wide = |text: &[u16], font: &Font| self.measure(text, font) / scale;
 
         // The three groups, measured: the date, the time and the weather.
@@ -101,6 +104,8 @@ impl Gfx {
         let look = &self.look;
         let fonts = &self.fonts;
         let centre = (mid * scale, cy * scale);
+        let k = crate::island::poster_scale(true, (w, h));
+        let (w, h, pose) = (w / k, h / k, Pose { scale: pose.scale * k, ..pose });
         let wide = |text: &[u16], font: &Font| self.measure(text, font) / scale;
         let grey = (0.55, 0.55, 0.58);
         let dim = (look.accent.0 * 0.42, look.accent.1 * 0.42, look.accent.2 * 0.42);

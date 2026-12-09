@@ -15,8 +15,8 @@ pub use window::{open, open_city};
 
 /// Allowed values (inclusive) of the number settings.
 pub mod range {
-    pub const NOTCH_W: (u16, u16) = (140, 260);
-    pub const NOTCH_H: (u16, u16) = (24, 44);
+    pub const NOTCH_W: (u16, u16) = (140, 360);
+    pub const NOTCH_H: (u16, u16) = (24, 80);
     pub const PILL_W: (u16, u16) = (110, 240);
     pub const PILL_H: (u16, u16) = (28, 52);
     pub const MARGIN: (u16, u16) = (0, 48);
@@ -98,8 +98,8 @@ impl Default for Settings {
             claude_limits: false,
             hide_fullscreen: true,
             autohide: false,
-            notch_w: 180,
-            notch_h: 30,
+            notch_w: 300,
+            notch_h: 56,
             pill_w: 140,
             pill_h: 36,
             pill_margin: 8,
@@ -373,7 +373,7 @@ mod tests {
         assert_eq!(a.notch.0, 200.0);
         assert_eq!(a.corner, 0.5);
         assert_eq!(a.bounce, 1.0);
-        assert_eq!(Settings::default().appearance(), crate::island::Appearance { poster: true, ..Default::default() });
+        assert_eq!(Settings::default().appearance(), crate::island::Appearance { notch: (300.0, 56.0), poster: true, ..Default::default() });
     }
 
     #[test]

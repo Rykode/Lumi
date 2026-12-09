@@ -1791,6 +1791,8 @@ mod preview {
         }
         shots.push(("poster", render_look(false, 3.0, crate::island::Appearance { poster: true, ..Default::default() })));
         shots.push(("poster_wide", render_look(false, 3.0, crate::island::Appearance { poster: true, wide: true, ..Default::default() })));
+        shots.push(("poster_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), poster: true, ..Default::default() })));
+        shots.push(("poster_wide_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), poster: true, wide: true, ..Default::default() })));
         shots.push(("nudge", render_look(false, 3.0, crate::island::Appearance { autohide: true, ..Default::default() })));
         shots.push(("slide_dip", render_slide_dip(2.0, 6.0, 1.0)));
         shots.push(("slide_dip_round", render_slide_dip(2.0, 6.0, 1.5)));

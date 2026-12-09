@@ -589,7 +589,7 @@ mod tests {
         assert_eq!(super::super::get().theme, 3);
         click(Control::NotchW);
         let width = super::super::get().notch_w;
-        assert!(width > 170 && width < 230, "a click in the middle of the track: {width}");
+        assert!(width > 220 && width < 280, "a click in the middle of the track: {width}");
         assert_eq!(super::super::load().notch_w, width, "saved");
         click(Control::TabGeneral);
 
