@@ -45,7 +45,8 @@ impl Gfx {
         let mut letters = name.trim_end_matches('.').chars();
         let name: Vec<u16> = letters.next().map(|c| c.to_uppercase().chain(letters.flat_map(char::to_lowercase)).collect::<String>()).unwrap_or_default().encode_utf16().collect();
         let number: Vec<u16> = number.encode_utf16().collect();
-        let date_w = wide(&name, &fonts.side_text).max(wide(&number, &fonts.m3_date));
+        let (name_w, number_w) = (wide(&name, &fonts.m3_date), wide(&number, &fonts.m3_date));
+        let date_w = name_w + NEAR + number_w;
         let weather = match scene.report {
             Report::Ready(report) if sides => {
                 let temp: Vec<u16> = format!("{}\u{b0}", crate::settings::temp(report.temp)).encode_utf16().collect();
@@ -73,11 +74,10 @@ impl Gfx {
         // number and the temperature stand on the same line.
         let base = cy + cap(time_font) / 2.0;
         if sides {
-            // The weekday over the date number.
+            // The weekday in grey and the date number after it, in one line.
             let left = place(date_w);
-            let mid_x = px(left + date_w / 2.0);
-            self.text_at(&name, &fonts.side_text, LABEL, alpha, (mid_x, px(base - cap(&fonts.m3_date) - NEAR / 2.0)), Align::Center);
-            self.text_at(&number, &fonts.m3_date, TEXT, alpha, (mid_x, px(base)), Align::Center);
+            self.text_at(&name, &fonts.m3_date, LABEL, alpha, (px(left), px(base)), Align::Left);
+            self.text_at(&number, &fonts.m3_date, TEXT, alpha, (px(left + name_w + NEAR), px(base)), Align::Left);
         }
 
         // The hour, a colon and the minutes, centred on the middle line by the height of the digits.
