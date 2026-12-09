@@ -5,6 +5,8 @@ GitHub release says.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-09
+
 ### Fixed
 - Turning "Show on every screen" off no longer quits the whole app: closing an island on another screen was
   taken for closing the main one
@@ -47,5 +49,6 @@ The first release.
   island; it downloads the installer, checks it against its published SHA-256, closes Lumi, installs it
   and opens it again
 
-[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Rykode/Lumi/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Rykode/Lumi/releases/tag/v1.0.0
