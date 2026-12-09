@@ -21,6 +21,18 @@ type Rgb = (f32, f32, f32);
 const LABEL: Rgb = (0.66, 0.69, 0.76);
 const TEXT: Rgb = (0.96, 0.97, 1.0);
 
+/// The short form of a weekday: its first letter, or its first two when another day of the week starts with
+/// the same letter, in capitals: `W`, `TU`, `TH`.
+fn day_tag(name: &str, initials: &[String]) -> String {
+    let name = name.trim_end_matches('.');
+    let Some(first) = name.chars().next() else {
+        return String::new();
+    };
+    let first: String = first.to_uppercase().collect();
+    let same = initials.iter().filter(|i| i.to_uppercase() == first).count();
+    if same > 1 { name.chars().take(2).flat_map(char::to_uppercase).collect() } else { first }
+}
+
 impl Gfx {
     /// `mid` and `top` are the notch's middle and top edge in DIPs, `pose` the clock's appear animation.
     pub(super) fn expressive_idle(&self, scene: &Scene, alpha: f32, (mid, top): (f32, f32), pose: Pose, scale: f32) {
@@ -48,8 +60,8 @@ impl Gfx {
         let sides = look.flanks && crate::settings::get().flanks;
         let day = String::from_utf16_lossy(&clock.day);
         let (name, number) = day.split_once(' ').unwrap_or((day.as_str(), ""));
-        // The weekday's first letter and a dot, then the date with two digits: W.09
-        let name: Vec<u16> = name.chars().next().map(|c| format!("{}.", c.to_uppercase())).unwrap_or_default().encode_utf16().collect();
+        // The weekday's first letter (two when another day starts with the same one) and a dot, then the date with two digits: W.09, TH.13
+        let name: Vec<u16> = format!("{}.", day_tag(name, &clock.initials)).encode_utf16().collect();
         let number: Vec<u16> = format!("{number:0>2}").encode_utf16().collect();
         let (name_w, number_w) = (wide(&name, &fonts.m3_date), wide(&number, &fonts.m3_date));
         // The date reads upwards, so it is as wide as its letters are tall; if it is too long for the height it shrinks.
@@ -110,5 +122,22 @@ impl Gfx {
             self.text_at(&temp, &fonts.m3_temp, TEXT, alpha, (px(left + ICON + NEAR), px(base)), Align::Left);
         }
         self.clear_pose();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::day_tag;
+
+    #[test]
+    fn days_that_share_an_initial_get_two_letters() {
+        let initials: Vec<String> = "MTWTFSS".chars().map(String::from).collect();
+        let tag = |name: &str| day_tag(name, &initials);
+        assert_eq!([tag("Mon"), tag("Wed"), tag("Fri")], ["M", "W", "F"]);
+        assert_eq!([tag("Tue"), tag("Thu"), tag("Sat"), tag("Sun")], ["TU", "TH", "SA", "SU"]);
+        assert_eq!(tag("wed."), "W", "a trailing dot or lower case does not matter");
+        assert_eq!(tag(""), "");
+        // Without the week's initials nothing can clash.
+        assert_eq!(day_tag("Tue", &[]), "T");
     }
 }
