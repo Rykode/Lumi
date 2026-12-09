@@ -33,7 +33,7 @@ impl Gfx {
     /// The corner of a card, one step inside the open body's own (26 x roundness) by the edge gap, so the
     /// two curves run parallel at any roundness.
     pub(super) fn r_card(&self) -> f32 {
-        (26.0 * self.look.corner - layout::EDGE).max(0.0)
+        (26.0 * self.look.corner.min(1.5) - layout::EDGE).max(0.0)
     }
 
     /// The corner of a row or chip inside a card.
@@ -98,7 +98,7 @@ impl Gfx {
     /// like the body itself. Returns whether a mask was pushed (pop it with `PopLayer`).
     fn push_body_mask(&self, mid: f32, half: f32, top: f32, height: f32, scale: f32) -> bool {
         let inset = 6.0;
-        let radius = ((26.0 * self.look.corner - inset).max(0.0)) * scale;
+        let radius = ((26.0 * self.look.corner.min(1.5) - inset).max(0.0)) * scale;
         let rect = D2D_RECT_F {
             left: (mid - half + inset) * scale,
             top: (top - 40.0) * scale,
@@ -227,7 +227,7 @@ impl Gfx {
         let left = c.x + 72.0;
 
         // Cover art, or a placeholder when nothing is playing or the app sends none.
-        self.draw_art(media.art.as_deref(), o.at(c.x + 10.0, c.y + 8.0), 50.0 * s, self.r_row().max(4.0 * self.look.corner) * s, a);
+        self.draw_art(media.art.as_deref(), o.at(c.x + 10.0, c.y + 8.0), 50.0 * s, self.r_row().max(4.0 * self.look.corner.min(1.5)) * s, a);
 
         let (title, artist) = match (media.active, media.title.as_str(), media.artist.as_str()) {
             (false, _, _) => ("Nothing playing", "Start music in any app"),

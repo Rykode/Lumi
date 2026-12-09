@@ -470,7 +470,11 @@ impl Island {
     fn corners(&self) -> (f32, f32) {
         let p = self.progress();
         match self.style {
-            Style::Notch => ((10.0 + 16.0 * p) * self.look.corner, (8.0 + 6.0 * p) * self.look.corner),
+            // The closed notch takes the whole roundness; the open one stops at 150% so its cards still fit.
+            Style::Notch => {
+                let (c, open) = (self.look.corner, self.look.corner.min(1.5));
+                (10.0 * c * (1.0 - p) + 26.0 * open * p, 8.0 * c * (1.0 - p) + 14.0 * open * p)
+            }
             Style::Pill => ((self.h.value / 2.0).min(34.0) * self.look.corner.min(1.0), 0.0),
         }
     }

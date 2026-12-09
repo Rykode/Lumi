@@ -16,7 +16,9 @@ const RING: f32 = 3.0;
 const TIME_H: f32 = 48.0;
 const DATE_D: f32 = 48.0;
 const WEATHER_D: f32 = 50.0;
-const ICON: f32 = 18.0;
+/// Every shape's content sits between lines this far above and below the middle.
+const HALF: f32 = 13.0;
+const ICON: f32 = 14.0;
 
 type Rgb = (f32, f32, f32);
 
@@ -92,8 +94,8 @@ impl Gfx {
             self.squircle((px(c.0), px(c.1)), px(DATE_D / 2.0), 3.4, -0.14, tone.0, alpha);
             // Centred on the part that shows.
             let shown = px(c.0 - (OVERLAP + RING) / 2.0);
-            self.text_at(&name, &fonts.side_text, LABEL, alpha, (shown, px(cy - 4.5)), Align::Center);
-            self.text_at(&number, &fonts.m3_date, look.hour, alpha, (shown, px(cy + 12.5)), Align::Center);
+            self.text_at(&name, &fonts.side_text, LABEL, alpha, (shown, px(cy - HALF + 8.0)), Align::Center);
+            self.text_at(&number, &fonts.m3_date, look.hour, alpha, (shown, px(cy + HALF)), Align::Center);
 
             if let Some((report, temp)) = &weather {
                 let (fill, ink) = weather_tones(look.accent);
@@ -101,8 +103,8 @@ impl Gfx {
                 self.scalloped((px(c.0), px(c.1)), px(WEATHER_D / 2.0), 9.0, 0.06, -std::f32::consts::FRAC_PI_2, fill, alpha);
                 let shown = px(c.0 + (OVERLAP + RING) / 2.0);
                 let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
-                self.glyph(glyph, (shown, px(cy - 8.0)), px(ICON), Ink::new(ink, alpha));
-                self.text_at(temp, &fonts.m3_temp, look.hour, alpha, (shown, px(cy + 15.0)), Align::Center);
+                self.glyph(glyph, (shown, px(cy - HALF + ICON / 2.0)), px(ICON), Ink::new(ink, alpha));
+                self.text_at(temp, &fonts.m3_temp, look.hour, alpha, (shown, px(cy + HALF)), Align::Center);
             }
         }
 
@@ -110,7 +112,7 @@ impl Gfx {
         // and the minutes in the accent.
         self.fill_round((px(time_left - RING), px(cy - TIME_H / 2.0 - RING)), (px(time_w + 2.0 * RING), px(TIME_H + 2.0 * RING)), px((TIME_H + 2.0 * RING) / 2.0), (0.0, 0.0, 0.0), alpha);
         self.fill_round((px(time_left), px(cy - TIME_H / 2.0)), (px(time_w), px(TIME_H)), px(TIME_H / 2.0), tone.1, alpha);
-        let (at, base) = (time_left + PAD, cy + 0.36 * time_font.px / scale);
+        let (at, base) = (time_left + PAD, cy + HALF - (2.0 * HALF - 0.72 * time_font.px / scale) / 2.0);
         self.text_at(&hours, time_font, (0.96, 0.97, 1.0), alpha, (px(at), px(base)), Align::Left);
         for dy in [-5.0, 5.0] {
             self.fill_round((px(at + hours_w + COLON / 2.0 - 2.0), px(cy + dy - 2.0)), (px(4.0), px(4.0)), px(2.0), LABEL, alpha);

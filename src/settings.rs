@@ -21,7 +21,7 @@ pub mod range {
     pub const PILL_H: (u16, u16) = (28, 80);
     pub const MARGIN: (u16, u16) = (0, 48);
     /// Percent of the default corner radius.
-    pub const CORNER: (u16, u16) = (0, 150);
+    pub const CORNER: (u16, u16) = (0, 300);
     /// Percent.
     pub const BOUNCE: (u16, u16) = (0, 100);
     pub const WAVE: (u16, u16) = (0, 200);
