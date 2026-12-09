@@ -117,7 +117,7 @@ To make a release:
 
 **Not tested enough**
 - Mostly covered by automated tests and spot checks, not by long use on a variety of machines; one and two screens are the only layouts tried
-- The installer, updater and uninstaller are tested in scratch folders and with a real installer window, but a full real update from one published version to the next has not been run on a clean machine
+- The installer, updater and uninstaller are covered by tests in scratch folders, and a real update from one published version to the next has been run by hand; other machines and Windows versions are untried
 - The release workflow on GitHub's own machines (a tag push drafting the release) is untested until the first tag is pushed
 
 **Planned**
