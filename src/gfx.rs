@@ -1451,7 +1451,7 @@ mod preview {
         use crate::installer::{H, SHADOW, W};
         let (w, h) = (((W + 2.0 * SHADOW) * scale) as u32, ((H + 2.0 * SHADOW) * scale) as u32);
         let gfx = Gfx::new(None, w, h, scale).expect("gfx");
-        gfx.render_setup(&SetupScene { model, hover, pressed: None, time: 1.3 }, scale).expect("render");
+        gfx.render_setup(&SetupScene { model, hover, pressed: None, time: 1.3, close_level: if hover == Some(crate::installer::Btn::Close) { 1.0 } else { 0.0 } }, scale).expect("render");
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
 

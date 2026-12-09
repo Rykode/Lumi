@@ -3,7 +3,7 @@ mod agents_ui;
 mod calendar_ui;
 mod files_ui;
 mod notes_ui;
-mod clipboard;
+pub(super) mod clipboard;
 mod glances;
 pub mod settings_ui;
 mod picker_ui;

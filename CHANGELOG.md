@@ -11,7 +11,7 @@ GitHub release says.
 - A new look across the whole app, professional and minimal: one neutral graphite ramp without outlines, a single accent
   (the theme only changes the accent), figures in a monospaced face, solid icons, small rounded controls, no glows and no
   bounce. This replaces the earlier Material 3 Expressive look
-- Small touches on icons and icon buttons, with no bounce: the settings gear turns a sixth of a turn when the pointer is on it, the previous and next icons lean the way they point, the volume list's arrow turns over as the list opens, the refresh icon spins while limits or the calendar are being read, and icons, tabs and Settings buttons fade between their resting and hovered colours
+- Every icon button answers the pointer, with no bounce: icons grow a little and fade to a brighter colour, and most do a small move of their own. The settings gear turns, the previous, next and calendar arrows lean the way they point, the refresh icons turn (and keep turning while reading), the pin tilts, the close cross turns a quarter, the minimise line sinks, the volume list's arrow flips over as the list opens, and the tab icons grow. This covers the island, the clipboard, files and calendar pages, the Settings window and the installer
 - The theme colours are now named by their accent (Blue, Teal, Green, Orange, Pink, Violet, Yellow, Silver)
 - "Bounciness" and "Wavy download bar" are off by default (still in Settings); a settings file from the old look is reset to that once, and keeps everything else
 - While music plays, the closed island shows a thin line in the cover's colour that follows the sound, without the glow and the

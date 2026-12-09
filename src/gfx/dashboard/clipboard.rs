@@ -2,7 +2,17 @@ use super::*;
 use super::super::icons_data;
 use super::super::design::ds;
 use crate::clipboard;
-use crate::dashboard::{Floating, Page, Target};
+use crate::dashboard::{Floating, Page, RowTool, Target};
+
+/// What an icon does on hover besides growing and brightening.
+#[derive(Clone, Copy)]
+pub(super) enum IconMove {
+    Still,
+    /// Turns this many radians.
+    Turn(f32),
+    /// Leans this many DIPs sideways.
+    Lean(f32),
+}
 
 impl Gfx {
     pub(super) fn disc(&self, (x, y): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
@@ -19,6 +29,21 @@ impl Gfx {
             return 0.0;
         }
         ((scene.motion.bubbles.scale(target) - 1.0).abs() / full).clamp(0.0, 1.0)
+    }
+
+    /// An icon button's icon: it grows a little and fades to the hover colour as the pointer comes on it,
+    /// does its own small move (`mv`), and shrinks a little while pressed.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn tool_glyph(&self, scene: &Scene, target: Target, icon: icons_data::Icon, centre: (f32, f32), size: f32, rest: (f32, f32, f32), alpha: f32, mv: IconMove) {
+        let level = Self::hover_of(scene, target);
+        let scale = scene.motion.bubbles.scale(target);
+        let ink = Ink::new(Self::mix3(rest, ds::TEXT, level), alpha);
+        let (lean, angle) = match mv {
+            IconMove::Still => (0.0, 0.0),
+            IconMove::Turn(a) => (0.0, level * a),
+            IconMove::Lean(d) => (level * d, 0.0),
+        };
+        self.glyph_turned(icon, (centre.0 + lean, centre.1), size * scale, ink, angle);
     }
 
     /// The page tabs across the top of the open notch and the settings gear beside it.
@@ -82,11 +107,13 @@ impl Gfx {
             let (label, glyph) = (page.label(), glyphs[page.index()]);
             let weight = (1.0 - (t - page.index() as f32).abs()).clamp(0.0, 1.0);
             let centre = about(&layout::tab(page));
-            let (icon, gap) = (16.0 * o.scale, 8.0 * o.scale);
+            let hot = Self::hover_of(scene, Target::Floating(Floating::Page(page)));
+            // The icon of the tab under the pointer grows a little.
+            let (icon, gap) = (16.0 * (1.0 + 0.12 * hot) * o.scale, 8.0 * o.scale);
             let text = utf16(label);
             let width = icon + gap + self.measure(&text, &fonts.side_text);
             let left = centre.0 - width / 2.0;
-            let rgb = Self::mix3(ds::TEXT_2, ds::TEXT, weight.max(Self::hover_of(scene, Target::Floating(Floating::Page(page)))));
+            let rgb = Self::mix3(ds::TEXT_2, ds::TEXT, weight.max(hot));
             self.glyph(glyph, (left + icon / 2.0, centre.1), icon, Ink::new(rgb, a));
             self.text_at(&text, &fonts.side_text, rgb, a, (left + icon + gap, centre.1 + 4.0 * o.scale), Align::Left);
         }
@@ -146,7 +173,7 @@ impl Gfx {
             let at = o.at(row.x + row.w / 2.0, row.y + row.h / 2.0);
             self.set_matrix(then(pose_matrix(at, Pose { scale: bubble.max(0.2), dy: (1.0 - came) * 6.0 * o.scale }), m));
             // A quiet step up under the pointer; the row just copied is selected for a moment.
-            let lit = ((bubble - 1.0).abs() / 0.001).clamp(0.0, 1.0);
+            let lit = ((bubble - 1.0).abs() / 0.001).clamp(0.0, 1.0).max(Self::hover_of(scene, Target::RowTool(RowTool::Pin, i)));
             let flash = copied && first == 0 && i == 0;
             let rgb = if flash { ds::SURFACE_SEL } else { ds::SURFACE_UP };
             let strength = if flash { 1.0 } else { lit };
@@ -173,7 +200,8 @@ impl Gfx {
             // Pin: lit when pinned, faint otherwise and clearer under the pointer.
             let pin = (row.x + row.w - 24.0, row.y + row.h / 2.0);
             let (pin_rgb, pin_a) = if clip.pinned { (accent, 1.0) } else { (ds::TEXT_3, 0.4 + 0.6 * lit) };
-            self.glyph(icons_data::PIN, o.at(pin.0, pin.1), 16.0 * scale, Ink::new(pin_rgb, a * pin_a));
+            // The pin tilts a little when the pointer is on it.
+            self.tool_glyph(scene, Target::RowTool(RowTool::Pin, i), icons_data::PIN, o.at(pin.0, pin.1), 16.0 * scale, pin_rgb, a * pin_a, IconMove::Turn(0.5));
 
             let age = utf16(&clipboard::ago(clip.at.elapsed().as_secs()));
             self.text_at(&age, &fonts.side_num, ds::TEXT_3, a, o.at(row.x + row.w - 44.0, ink_y), Align::Right);

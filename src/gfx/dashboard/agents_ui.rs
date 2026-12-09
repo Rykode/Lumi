@@ -71,7 +71,13 @@ impl Gfx {
         if row.provider == crate::agents::Provider::ClaudeCode && row.limits.is_some() {
             let b = layout::agent_reload();
             let busy = crate::agents::fetching();
-            self.glyph_turned(icons_data::REFRESH, o.at(b.x + b.w / 2.0, b.y + b.h / 2.0), 16.0 * scale, Ink::new(if busy { accent } else { ds::TEXT_2 }, a), if busy { super::super::spin() } else { 0.0 });
+            // It turns a third of a turn as the pointer comes on it, and keeps turning while the limits are read.
+            let at = o.at(b.x + b.w / 2.0, b.y + b.h / 2.0);
+            if busy {
+                self.glyph_turned(icons_data::REFRESH, at, 16.0 * scale, Ink::new(accent, a), super::super::spin());
+            } else {
+                self.tool_glyph(scene, layout::Target::Tool(layout::Tool::AgentReload), icons_data::REFRESH, at, 16.0 * scale, ds::TEXT_2, a, super::clipboard::IconMove::Turn(2.1));
+            }
         }
 
         // Which tool this is of how many.

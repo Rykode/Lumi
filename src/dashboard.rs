@@ -238,13 +238,47 @@ pub enum Target {
     ClipClear,
     AgentCard,
     NoteCard,
+    /// An icon button that has no row to belong to.
+    Tool(Tool),
+    /// An icon button on row `i` of a list.
+    RowTool(RowTool, usize),
+}
+
+/// The icon buttons of the calendar page and the Agents page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tool {
+    CalendarPrev,
+    CalendarNext,
+    CalendarRefresh,
+    AgentReload,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 4] = [Tool::CalendarPrev, Tool::CalendarNext, Tool::CalendarRefresh, Tool::AgentReload];
+}
+
+/// The icon buttons on the rows of the clipboard history and the file shelf.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RowTool {
+    Pin,
+    Reveal,
+    Copy,
+    Delete,
+}
+
+impl RowTool {
+    pub const ALL: [RowTool; 4] = [RowTool::Pin, RowTool::Reveal, RowTool::Copy, RowTool::Delete];
+
+    fn slot(self) -> usize {
+        self as usize
+    }
 }
 
 /// Rows of any list that take a highlight on hover.
 const ROW_SLOTS: usize = 6;
 
 impl Target {
-    pub const COUNT: usize = 26 + ROW_SLOTS;
+    pub const COUNT: usize = 26 + ROW_SLOTS + Tool::ALL.len() + RowTool::ALL.len() * ROW_SLOTS;
 
     pub fn index(self) -> usize {
         match self {
@@ -270,6 +304,8 @@ impl Target {
             Target::NoteCard => 24 + ROW_SLOTS,
             Target::ClipRow(i) => 20 + i.min(ROW_SLOTS - 1),
             Target::Floating(Floating::Page(Page::Agents)) => 20 + ROW_SLOTS,
+            Target::Tool(t) => 26 + ROW_SLOTS + t as usize,
+            Target::RowTool(t, i) => 26 + ROW_SLOTS + Tool::ALL.len() + t.slot() * ROW_SLOTS + i.min(ROW_SLOTS - 1),
         }
     }
 
@@ -280,6 +316,8 @@ impl Target {
             .chain(Floating::ALL.into_iter().map(Target::Floating))
             .chain([Target::ClipClear, Target::AgentCard, Target::NoteCard])
             .chain((0..ROW_SLOTS).map(Target::ClipRow))
+            .chain(Tool::ALL.into_iter().map(Target::Tool))
+            .chain(RowTool::ALL.into_iter().flat_map(|t| (0..ROW_SLOTS).map(move |i| Target::RowTool(t, i))))
     }
 
     /// How much bigger it gets while the pointer is over it (0.1 = 10 %).
@@ -294,6 +332,8 @@ impl Target {
             Target::ClipClear => 0.001,
             Target::AgentCard | Target::NoteCard => 0.001,
             Target::ClipRow(_) => 0.001,
+            // Icon buttons grow a little and take their hover colour and motion.
+            Target::Tool(_) | Target::RowTool(..) => 0.12,
         }
     }
 
@@ -309,6 +349,7 @@ impl Target {
             Target::ClipClear => -0.03,
             Target::AgentCard | Target::NoteCard => -0.01,
             Target::ClipRow(_) => -0.01,
+            Target::Tool(_) | Target::RowTool(..) => -0.1,
         }
     }
 
@@ -324,14 +365,19 @@ impl Target {
             Hit::Floating(f) => Target::Floating(f),
             Hit::ClipRow(i) => Target::ClipRow(i),
             Hit::ClipClear => Target::ClipClear,
-            Hit::ClipPin(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
+            Hit::ClipPin(i) => Target::RowTool(RowTool::Pin, i),
             Hit::ClipSearch => Target::AgentCard,
             Hit::AgentNext => Target::AgentCard,
-            Hit::AgentReload => Target::ClipClear,
+            Hit::AgentReload => Target::Tool(Tool::AgentReload),
+            Hit::CalendarPrev => Target::Tool(Tool::CalendarPrev),
+            Hit::CalendarNext => Target::Tool(Tool::CalendarNext),
+            Hit::CalendarRefresh => Target::Tool(Tool::CalendarRefresh),
             Hit::NoteField => Target::NoteCard,
             Hit::CalendarDay(_) => Target::AgentCard,
-            Hit::ShelfDelete(_) | Hit::CalendarOpen | Hit::CalendarPaste | Hit::CalendarPrev | Hit::CalendarNext | Hit::CalendarToday | Hit::CalendarRefresh | Hit::ShelfClear => Target::ClipClear,
-            Hit::ShelfReveal(i) | Hit::ShelfCopy(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
+            Hit::CalendarOpen | Hit::CalendarPaste | Hit::CalendarToday | Hit::ShelfClear => Target::ClipClear,
+            Hit::ShelfDelete(i) => Target::RowTool(RowTool::Delete, i),
+            Hit::ShelfReveal(i) => Target::RowTool(RowTool::Reveal, i),
+            Hit::ShelfCopy(i) => Target::RowTool(RowTool::Copy, i),
             Hit::ShelfItem(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
         }
     }
@@ -854,6 +900,21 @@ mod tests {
         assert_eq!(Target::from_hit(Hit::Source(2)).index(), 12);
         // Buttons squash when pressed; slider thumbs swell.
         assert!(Target::Button(Button::PlayPause).press() < 0.0 && Target::Volume.press() > 0.0);
+    }
+
+    #[test]
+    fn every_target_has_a_slot_of_its_own() {
+        let mut seen = std::collections::HashSet::new();
+        for t in Target::all() {
+            assert!(t.index() < Target::COUNT, "{t:?} is out of range");
+            // The clipboard and shelf rows share the same slots by design, as do a card and the player.
+            if !matches!(t, Target::Player) {
+                assert!(seen.insert(t.index()), "{t:?} shares a slot");
+            }
+        }
+        assert_eq!(Target::from_hit(Hit::ClipPin(2)), Target::RowTool(RowTool::Pin, 2));
+        assert_eq!(Target::from_hit(Hit::CalendarRefresh), Target::Tool(Tool::CalendarRefresh));
+        assert_eq!(Target::from_hit(Hit::ShelfDelete(1)), Target::RowTool(RowTool::Delete, 1));
     }
 
     #[test]

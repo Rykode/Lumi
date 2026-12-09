@@ -1,5 +1,4 @@
 use super::*;
-use super::super::icons_data::Icon;
 use crate::calendar::{self, Status};
 use crate::dashboard::{CAL_CELL, CAL_GRID_Y, cal_grid_x, cal_next, cal_open, cal_paste, cal_prev, cal_refresh, cal_today};
 use crate::ics::Moment;
@@ -31,15 +30,18 @@ impl Gfx {
         // Header: month, arrows, Refresh and Today.
         let title = format!("{} {}", calendar::month_name(view_month), view_year);
         self.text_at(&utf16(&title), &fonts.greeting, ds::TEXT, a, o.at(c.x + 16.0, c.y + 26.5), Align::Left);
-        let icon_button = |card: &crate::dashboard::Card, icon: Icon, rgb: (f32, f32, f32), angle: f32| {
-            self.glyph_turned(icon, o.at(card.x + card.w / 2.0, card.y + card.h / 2.0), 16.0 * scale, Ink::new(rgb, a), angle);
-        };
-        icon_button(&cal_prev(), icons_data::CARET_LEFT, ds::TEXT_2, 0.0);
-        icon_button(&cal_next(), icons_data::CARET_RIGHT, ds::TEXT_2, 0.0);
+        use super::clipboard::IconMove;
+        use crate::dashboard::{Target, Tool};
+        let middle = |card: &crate::dashboard::Card| o.at(card.x + card.w / 2.0, card.y + card.h / 2.0);
+        // The arrows lean the way they point; the refresh icon turns on hover and keeps turning while it reads.
+        self.tool_glyph(scene, Target::Tool(Tool::CalendarPrev), icons_data::CARET_LEFT, middle(&cal_prev()), 16.0 * scale, ds::TEXT_2, a, IconMove::Lean(-2.0 * scale));
+        self.tool_glyph(scene, Target::Tool(Tool::CalendarNext), icons_data::CARET_RIGHT, middle(&cal_next()), 16.0 * scale, ds::TEXT_2, a, IconMove::Lean(2.0 * scale));
         if !matches!(status, None | Some(Status::NoLink)) {
-            // While the calendar is being read the arrows turn.
-            let loading = matches!(status, Some(Status::Loading));
-            icon_button(&cal_refresh(), icons_data::REFRESH, if loading { accent } else { ds::TEXT_2 }, if loading { super::super::spin() } else { 0.0 });
+            if matches!(status, Some(Status::Loading)) {
+                self.glyph_turned(icons_data::REFRESH, middle(&cal_refresh()), 16.0 * scale, Ink::new(accent, a), super::super::spin());
+            } else {
+                self.tool_glyph(scene, Target::Tool(Tool::CalendarRefresh), icons_data::REFRESH, middle(&cal_refresh()), 16.0 * scale, ds::TEXT_2, a, IconMove::Turn(2.1));
+            }
         }
         let pill = cal_today();
         self.fill_round(o.at(pill.x, pill.y), (pill.w * scale, pill.h * scale), ds::R_CONTROL * scale, ds::SURFACE_UP, a);

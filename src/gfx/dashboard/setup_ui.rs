@@ -12,6 +12,8 @@ pub struct SetupScene<'a> {
     pub hover: Option<Btn>,
     pub pressed: Option<Btn>,
     pub time: f32,
+    /// How much the pointer is on the close button, from 0 to 1, easing in and out.
+    pub close_level: f32,
 }
 
 impl Gfx {
@@ -21,7 +23,7 @@ impl Gfx {
     }
 
     pub fn render_setup(&self, scene: &SetupScene, scale: f32) -> Result<()> {
-        let SetupScene { model, hover, pressed, time } = *scene;
+        let SetupScene { model, hover, pressed, time, .. } = *scene;
         let (look, fonts) = (&self.look, &self.fonts);
         let accent = look.accent;
         let p = |v: f32| v * scale;
@@ -100,11 +102,12 @@ impl Gfx {
 
         if let Some(r) = model.corner_rect() {
             let c = r.centre();
-            let lit = hover == Some(Btn::Close);
-            if lit {
-                self.fill_round(at(r.x, r.y), at(r.w, r.h), p(ds::R_CONTROL), ds::SURFACE_UP, 1.0);
+            let level = scene.close_level;
+            if level > 0.0 {
+                self.fill_round(at(r.x, r.y), at(r.w, r.h), p(ds::R_CONTROL), ds::SURFACE_UP, level);
             }
-            self.cross_mark(at(c.0, c.1), p(16.0), p(1.5), if lit { ds::TEXT } else { ds::TEXT_2 }, 1.0);
+            // The cross turns a quarter as the pointer comes on it.
+            self.cross_turned(at(c.0, c.1), p(16.0), p(1.5), mix(ds::TEXT_2, ds::TEXT, level), 1.0, level * std::f32::consts::FRAC_PI_2);
         }
         self.clear_pose();
         unsafe { self.ctx.EndDraw(None, None) }

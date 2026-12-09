@@ -1,6 +1,6 @@
 use super::*;
-use super::super::icons_data::Icon;
-use crate::dashboard::{SHELF_ROWS, shelf_row};
+use crate::dashboard::{RowTool, SHELF_ROWS, shelf_row};
+use super::clipboard::IconMove;
 
 impl Gfx {
     /// The Files page: parked files and folders in rows. Drop files here to park them, drag a row
@@ -52,7 +52,8 @@ impl Gfx {
             let row = shelf_row(i);
             let came = Self::stagger(arrive, i);
             let a = a * came;
-            let hover = Self::hover_of(scene, layout::Target::ClipRow(i));
+            let tools = |t: RowTool| Self::hover_of(scene, layout::Target::RowTool(t, i));
+            let hover = Self::hover_of(scene, layout::Target::ClipRow(i)).max(tools(RowTool::Reveal)).max(tools(RowTool::Copy)).max(tools(RowTool::Delete));
             self.set_matrix(then(pose_matrix(o.at(row.x + row.w / 2.0, row.y + row.h / 2.0), Pose { scale: 1.0, dy: (1.0 - came) * 8.0 * scale }), m));
             if hover > 0.0 {
                 self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), ds::R_CONTROL * scale, ds::SURFACE_UP, a * hover);
@@ -70,21 +71,22 @@ impl Gfx {
             let place = self.fit_text(&parent, &fonts.side_text, 104.0, scale);
             self.text_at(&place, &fonts.side_text, ds::TEXT_3, a, o.at(row.x + row.w - 110.0, ink_y), Align::Right);
             // Show in folder, copy the path, and take off the shelf.
-            let ink = Self::mix3(ds::TEXT_3, ds::TEXT_2, hover);
-            let button = |dx: f32, icon: Option<Icon>| {
-                let at = o.at(row.x + row.w + dx, centre);
-                match icon {
-                    Some(icon) => self.glyph(icon, at, 16.0 * scale, Ink::new(ink, a)),
-                    None => {
-                        for (sx, sy) in [(1.0, 1.0), (1.0, -1.0)] {
-                            self.stroke_path(&[(at.0 - 3.5 * scale * sx, at.1 - 3.5 * scale * sy), (at.0 + 3.5 * scale * sx, at.1 + 3.5 * scale * sy)], 1.25 * scale, ink, a);
-                        }
-                    }
-                }
-            };
-            button(-82.0, Some(icons_data::FOLDER_OPEN));
-            button(-52.0, Some(icons_data::COPY));
-            button(-22.0, None);
+            let rest = Self::mix3(ds::TEXT_3, ds::TEXT_2, hover);
+            let (reveal, copy) = (layout::Target::RowTool(RowTool::Reveal, i), layout::Target::RowTool(RowTool::Copy, i));
+            self.tool_glyph(scene, reveal, icons_data::FOLDER_OPEN, o.at(row.x + row.w - 82.0, centre), 16.0 * scale, rest, a, IconMove::Still);
+            self.tool_glyph(scene, copy, icons_data::COPY, o.at(row.x + row.w - 52.0, centre), 16.0 * scale, rest, a, IconMove::Still);
+            // The cross turns a quarter as the pointer comes on it.
+            let cross = layout::Target::RowTool(RowTool::Delete, i);
+            let (level, grow) = (Self::hover_of(scene, cross), scene.motion.bubbles.scale(cross));
+            let at = o.at(row.x + row.w - 22.0, centre);
+            let (sin, cos) = (level * std::f32::consts::FRAC_PI_2).sin_cos();
+            let arm = 3.5 * scale * grow;
+            let ink = Self::mix3(rest, ds::TEXT, level);
+            for (sx, sy) in [(1.0, 1.0), (1.0, -1.0)] {
+                let (dx, dy) = (arm * sx, arm * sy);
+                let (rx, ry) = (dx * cos - dy * sin, dx * sin + dy * cos);
+                self.stroke_path(&[(at.0 - rx, at.1 - ry), (at.0 + rx, at.1 + ry)], 1.25 * scale, ink, a);
+            }
         }
         if scene.shelf.len() > SHELF_ROWS {
             self.clear_pose();

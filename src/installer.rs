@@ -208,6 +208,7 @@ struct Ui {
     born: Instant,
     /// The island is opened again once an update from it is in.
     reopen: bool,
+    close_level: f32,
 }
 
 thread_local! {
@@ -226,7 +227,13 @@ fn inner(lparam: LPARAM, scale: f32) -> (f32, f32) {
 fn redraw() {
     with_ui(|ui| {
         pull(ui);
-        let scene = crate::gfx::SetupScene { model: &ui.model, hover: ui.hover, pressed: ui.pressed, time: ui.born.elapsed().as_secs_f32() };
+        // The close button's hover eases in and out over a few frames.
+        let target = if ui.hover == Some(Btn::Close) { 1.0 } else { 0.0 };
+        ui.close_level += (target - ui.close_level) * 0.3;
+        if (target - ui.close_level).abs() < 0.01 {
+            ui.close_level = target;
+        }
+        let scene = crate::gfx::SetupScene { model: &ui.model, hover: ui.hover, pressed: ui.pressed, time: ui.born.elapsed().as_secs_f32(), close_level: ui.close_level };
         let _ = ui.gfx.draw_setup(&scene, ui.scale);
     });
 }
@@ -454,7 +461,7 @@ pub fn run(mode: Mode) -> Result<()> {
         if mode == Mode::Uninstall {
             model.screen = Screen::ConfirmRemove;
         }
-        UI.with(|ui| *ui.borrow_mut() = Some(Ui { gfx, model, scale, target, shared: Arc::new(Mutex::new(Shared::default())), hover: None, pressed: None, born: Instant::now(), reopen: false }));
+        UI.with(|ui| *ui.borrow_mut() = Some(Ui { gfx, model, scale, target, shared: Arc::new(Mutex::new(Shared::default())), hover: None, pressed: None, born: Instant::now(), reopen: false, close_level: 0.0 }));
         if let Some(job) = job {
             with_ui(|ui| {
                 ui.reopen = true;

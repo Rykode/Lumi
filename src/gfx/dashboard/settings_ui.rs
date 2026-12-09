@@ -49,9 +49,18 @@ impl Gfx {
     }
 
     pub(super) fn cross_mark(&self, c: (f32, f32), size: f32, width: f32, rgb: Rgb, alpha: f32) {
+        self.cross_turned(c, size, width, rgb, alpha, 0.0);
+    }
+
+    /// The cross turned `angle` radians about its middle.
+    pub(super) fn cross_turned(&self, c: (f32, f32), size: f32, width: f32, rgb: Rgb, alpha: f32, angle: f32) {
         let h = size * 0.3;
-        self.stroke_path(&[(c.0 - h, c.1 - h), (c.0 + h, c.1 + h)], width, rgb, alpha);
-        self.stroke_path(&[(c.0 + h, c.1 - h), (c.0 - h, c.1 + h)], width, rgb, alpha);
+        let (sin, cos) = angle.sin_cos();
+        for (sx, sy) in [(1.0, 1.0), (1.0, -1.0)] {
+            let (dx, dy) = (h * sx, h * sy);
+            let (rx, ry) = (dx * cos - dy * sin, dx * sin + dy * cos);
+            self.stroke_path(&[(c.0 - rx, c.1 - ry), (c.0 + rx, c.1 + ry)], width, rgb, alpha);
+        }
     }
 
     pub(super) fn plus_mark(&self, c: (f32, f32), size: f32, width: f32, rgb: Rgb, alpha: f32) {
@@ -178,7 +187,8 @@ impl Gfx {
             let r = layout.tabs[i];
             let rgb = mix(ds::TEXT_2, ds::TEXT, near.max(motion.level(tab.control())));
             pose(&r, tab.control());
-            self.glyph(icons[i], at(r.x + 20.0, r.y + r.h / 2.0), p(16.0), Ink::new(rgb, 1.0));
+            // The icon of the page under the pointer grows a little.
+            self.glyph(icons[i], at(r.x + 20.0, r.y + r.h / 2.0), p(16.0 * (1.0 + 0.12 * motion.level(tab.control()))), Ink::new(rgb, 1.0));
             self.text_at(&utf16(tab.label()), &fonts.date, rgb, 1.0, at(r.x + 40.0, r.y + r.h / 2.0 + 4.5), Align::Left);
             self.clear_pose();
         }
@@ -195,9 +205,11 @@ impl Gfx {
             let (cx, cy) = r.centre();
             let ink = mix(ds::TEXT_2, ds::TEXT, hot);
             if control == Control::Minimize {
-                self.stroke_path(&[at(cx - 5.0, cy), at(cx + 5.0, cy)], p(1.5), ink, 1.0);
+                // The line sinks a pixel or two, towards where the window goes.
+                self.stroke_path(&[at(cx - 5.0, cy + 2.0 * hot), at(cx + 5.0, cy + 2.0 * hot)], p(1.5), ink, 1.0);
             } else {
-                self.cross_mark(at(cx, cy), p(16.0), p(1.5), ink, 1.0);
+                // The cross turns a quarter.
+                self.cross_turned(at(cx, cy), p(16.0), p(1.5), ink, 1.0, hot * std::f32::consts::FRAC_PI_2);
             }
             self.clear_pose();
         }
