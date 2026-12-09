@@ -170,7 +170,7 @@ impl Gfx {
         let (media, accent) = (scene.media, self.look.accent);
         let c = layout::media();
         let s = o.scale;
-        let (x0, x1, cy) = (c.x + 72.0, c.x + 292.0, c.y + 52.0);
+        let (x0, x1, cy) = (c.x + 72.0, c.x + 72.0 + layout::media_text_w(), c.y + 52.0);
         let height = 3.0 * s;
         self.fill_round(o.at(x0, cy - 1.5), ((x1 - x0) * s, height), height / 2.0, ds::SURFACE_SEL, a);
         let Some(done) = media.progress().filter(|_| media.active) else {

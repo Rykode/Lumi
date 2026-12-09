@@ -13,6 +13,9 @@ use crate::island::Style;
 
 pub use window::{open, open_city};
 
+/// Which look a settings file was written for (2 is the minimal look).
+const LOOK_VERSION: u16 = 2;
+
 /// The key combinations that can open and close the island.
 pub const HOTKEYS: [&str; 4] = ["Ctrl+Alt+Space", "Ctrl+Shift+Space", "Ctrl+Alt+L", "Ctrl+Alt+I"];
 
@@ -150,6 +153,9 @@ impl Settings {
     /// held to their allowed range.
     pub fn parse(text: &str) -> Self {
         let mut s = Self::default();
+        // The look the file was written for: files from before the minimal look keep their colours and sizes,
+        // but not the bounce and the wavy bar, which belonged to the old one.
+        let mut look = 0u16;
         for line in text.lines() {
             let Some((key, value)) = line.trim().trim_start_matches('\u{feff}').split_once('=') else {
                 continue;
@@ -200,8 +206,13 @@ impl Settings {
                 "bounce" => s.bounce = number(range::BOUNCE, s.bounce),
                 "wave" => s.wave = number(range::WAVE, s.wave),
                 "theme" => s.theme = number(range::THEME, s.theme),
+                "look" => look = number((0, 99), 0),
                 _ => {}
             }
+        }
+        if look < LOOK_VERSION {
+            s.bounce = 0;
+            s.wavy_download = false;
         }
         s
     }
@@ -209,7 +220,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
+            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -359,6 +370,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_file_from_the_old_look_loses_its_bounce_and_wavy_bar_once() {
+        let old = Settings::parse("corner=120
+bounce=50
+wavy_download=true
+theme=3");
+        assert_eq!((old.bounce, old.wavy_download, old.corner, old.theme), (0, false, 120, 3));
+        let new = Settings::parse("look=2
+bounce=40
+wavy_download=true");
+        assert_eq!((new.bounce, new.wavy_download), (40, true), "a file of the new look keeps what it says");
+        assert!(Settings { bounce: 40, ..Settings::default() }.to_text().starts_with("look=2
+"));
+    }
+
+    #[test]
     fn defaults_when_the_file_is_missing_or_junk() {
         assert_eq!(Settings::parse(""), Settings::default());
         assert_eq!(Settings::parse("nonsense\n=\nstyle"), Settings::default());
@@ -421,7 +447,8 @@ mod tests {
 
     #[test]
     fn numbers_are_held_to_their_range_and_bad_ones_keep_the_default() {
-        let s = Settings::parse("notch_w=9999\nnotch_h=1\npill_margin=abc\ncorner=-5\ntheme=99\nbounce=40");
+        let s = Settings::parse("look=2
+notch_w=9999\nnotch_h=1\npill_margin=abc\ncorner=-5\ntheme=99\nbounce=40");
         assert_eq!(s.notch_w, range::NOTCH_W.1);
         assert_eq!(s.notch_h, range::NOTCH_H.0);
         assert_eq!(s.pill_margin, Settings::default().pill_margin);

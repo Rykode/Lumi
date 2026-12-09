@@ -13,7 +13,7 @@ impl Gfx {
 
     /// How much the pointer is on `target`, from 0 to 1 (its hover spring is a hair above rest, so nothing swells).
     pub(super) fn hover_of(scene: &Scene, target: Target) -> f32 {
-        ((scene.motion.bubbles.scale(target) - 1.0) / 0.001).clamp(0.0, 1.0)
+        ((scene.motion.bubbles.scale(target) - 1.0).abs() / 0.001).clamp(0.0, 1.0)
     }
 
     /// The page tabs across the top of the open notch and the settings gear beside it.
@@ -144,7 +144,7 @@ impl Gfx {
             let at = o.at(row.x + row.w / 2.0, row.y + row.h / 2.0);
             self.set_matrix(then(pose_matrix(at, Pose { scale: bubble.max(0.2), dy: (1.0 - came) * 6.0 * o.scale }), m));
             // A quiet step up under the pointer; the row just copied is selected for a moment.
-            let lit = ((bubble - 1.0) / 0.001).clamp(0.0, 1.0);
+            let lit = ((bubble - 1.0).abs() / 0.001).clamp(0.0, 1.0);
             let flash = copied && first == 0 && i == 0;
             let rgb = if flash { ds::SURFACE_SEL } else { ds::SURFACE_UP };
             let strength = if flash { 1.0 } else { lit };

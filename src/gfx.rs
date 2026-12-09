@@ -943,10 +943,10 @@ enum Part {
     Suffix,
 }
 
-/// Which part of the time each UTF-16 unit belongs to: "12:44 PM" -> hour, hour, colon, minute, minute, suffix...
 /// How much of a digit's width the colon between the hour and the minutes takes.
 const COLON_SHARE: f32 = 0.5;
 
+/// Which part of the time each UTF-16 unit belongs to: "12:44 PM" -> hour, hour, colon, minute, minute, suffix...
 fn parts(text: &[u16]) -> Vec<Part> {
     let colon = text.iter().position(|&u| u == u16::from(b':'));
     let mut in_suffix = false;

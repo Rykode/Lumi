@@ -32,7 +32,7 @@ pub struct Bubbles {
 
 impl Bubbles {
     fn new() -> Self {
-        Self { springs: std::array::from_fn(|_| Spring::new(0.0, 520.0, 46.0).with_epsilon(0.002, 0.05)) }
+        Self { springs: std::array::from_fn(|_| Spring::new(0.0, 520.0, 46.0).with_epsilon(0.0002, 0.01)) }
     }
 
     /// Points each spring at where it should be for what the pointer is doing.
@@ -209,6 +209,30 @@ mod tests {
             m.step(1.0 / 120.0);
         }
         assert!(!m.animating() && m.bubbles.scale(target) == 1.0, "it settles when the pointer leaves");
+    }
+
+    /// The main loop only steps the springs while `animating()`, so a hover that is a hair above rest must
+    /// still count as moving, or the highlight would never arrive.
+    #[test]
+    fn a_hover_highlight_arrives_and_leaves_in_the_real_loop() {
+        let target = Target::ClipRow(0);
+        let mut m = Motion::new();
+        m.bubbles.aim(Some(target), None);
+        assert!(m.animating(), "the hover has somewhere to go");
+        for _ in 0..240 {
+            if m.animating() {
+                m.step(1.0 / 120.0);
+            }
+        }
+        assert!((m.bubbles.scale(target) - 1.001).abs() < 0.0003, "hover level {}", m.bubbles.scale(target));
+        m.bubbles.aim(None, None);
+        assert!(m.animating(), "and it has to leave again");
+        for _ in 0..240 {
+            if m.animating() {
+                m.step(1.0 / 120.0);
+            }
+        }
+        assert_eq!(m.bubbles.scale(target), 1.0);
     }
 
     #[test]
