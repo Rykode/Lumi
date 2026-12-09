@@ -17,8 +17,8 @@ pub use window::{open, open_city};
 pub mod range {
     pub const NOTCH_W: (u16, u16) = (140, 360);
     pub const NOTCH_H: (u16, u16) = (24, 80);
-    pub const PILL_W: (u16, u16) = (110, 240);
-    pub const PILL_H: (u16, u16) = (28, 52);
+    pub const PILL_W: (u16, u16) = (110, 360);
+    pub const PILL_H: (u16, u16) = (28, 80);
     pub const MARGIN: (u16, u16) = (0, 48);
     /// Percent of the default corner radius.
     pub const CORNER: (u16, u16) = (0, 150);
@@ -26,7 +26,6 @@ pub mod range {
     pub const BOUNCE: (u16, u16) = (0, 100);
     pub const WAVE: (u16, u16) = (0, 200);
     pub const THEME: (u16, u16) = (0, 7);
-    pub const CLOCK_LOOK: (u16, u16) = (0, 2);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,8 +34,6 @@ pub struct Settings {
     pub fahrenheit: bool,
     /// The date and the weather beside the time in the closed notch.
     pub flanks: bool,
-    /// The closed notch's look: 0 expressive, 1 stacked poster, 2 wide poster.
-    pub clock_look: u8,
     /// The cover and bars in the closed notch while music plays.
     pub music: bool,
     /// Whether copies are added to the clipboard history.
@@ -81,7 +78,6 @@ impl Default for Settings {
             style: Style::Notch,
             fahrenheit: false,
             flanks: true,
-            clock_look: 0,
             music: true,
             clipboard: true,
             pop_volume: true,
@@ -99,10 +95,10 @@ impl Default for Settings {
             claude_limits: false,
             hide_fullscreen: true,
             autohide: false,
-            notch_w: 300,
+            notch_w: 220,
             notch_h: 56,
-            pill_w: 140,
-            pill_h: 36,
+            pill_w: 220,
+            pill_h: 52,
             pill_margin: 8,
             corner: 100,
             bounce: 50,
@@ -130,7 +126,6 @@ impl Settings {
                 }
                 "fahrenheit" => s.fahrenheit = on(value),
                 "flanks" => s.flanks = on(value),
-                "clock_look" => s.clock_look = number(range::CLOCK_LOOK, s.clock_look as u16) as u8,
                 "music" => s.music = on(value),
                 "clipboard" => s.clipboard = on(value),
                 "pop_volume" => s.pop_volume = on(value),
@@ -166,10 +161,9 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nclock_look={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
-            self.clock_look,
             self.music,
             self.clipboard,
             self.pop_volume,
@@ -218,9 +212,6 @@ impl Settings {
             bounce: self.bounce as f32 / 100.0,
             wave: self.wave as f32 / 100.0,
             autohide: self.autohide,
-            poster: true,
-            wide: self.clock_look == 2,
-            expressive: self.clock_look == 0,
         }
     }
 }
@@ -319,7 +310,6 @@ mod tests {
             style: Style::Pill,
             fahrenheit: true,
             flanks: false,
-            clock_look: 0,
             music: false,
             clipboard: false,
             pop_volume: false,
@@ -375,7 +365,7 @@ mod tests {
         assert_eq!(a.notch.0, 200.0);
         assert_eq!(a.corner, 0.5);
         assert_eq!(a.bounce, 1.0);
-        assert_eq!(Settings::default().appearance(), crate::island::Appearance { notch: (300.0, 56.0), poster: true, expressive: true, ..Default::default() });
+        assert_eq!(Settings::default().appearance(), crate::island::Appearance { notch: (220.0, 56.0), pill: (220.0, 52.0), ..Default::default() });
     }
 
     #[test]

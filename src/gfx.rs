@@ -21,12 +21,11 @@ pub use dashboard::settings_ui::SettingsScene;
 mod icons;
 mod live_ui;
 mod expressive;
-mod poster;
 use icons::Ink;
 mod icons_data;
 
 use crate::clock::Clock;
-use crate::island::{Island, Style};
+use crate::island::Island;
 use crate::weather::{self, Report};
 use crate::motion::Motion;
 use crate::media::{Art, Media};
@@ -245,11 +244,6 @@ impl Gfx {
         }
     }
 
-    /// Scales about a point just above the baseline and shifts down by `dy` pixels.
-    fn set_pose(&self, at: (f32, f32), size: f32, pose: Pose) {
-        self.set_pose_at((at.0, at.1 - 0.35 * size), pose);
-    }
-
     /// Scales about `center` and shifts down by `dy` pixels.
     fn set_pose_at(&self, center: (f32, f32), pose: Pose) {
         self.set_matrix(pose_matrix(center, pose));
@@ -262,16 +256,6 @@ impl Gfx {
 
     fn color(&self, rgb: (f32, f32, f32), alpha: f32) {
         unsafe { self.brush.SetColor(&D2D1_COLOR_F { r: rgb.0, g: rgb.1, b: rgb.2, a: alpha.clamp(0.0, 1.0) }) };
-    }
-
-    /// One line of text, centred on `at.0` with its baseline on `at.1` (pixels).
-    fn text_line(&self, text: &[u16], font: &Font, rgb: (f32, f32, f32), alpha: f32, at: (f32, f32), pose: Pose) {
-        if alpha <= 0.0 {
-            return;
-        }
-        self.set_pose(at, font.px, pose);
-        self.text_at(text, font, rgb, alpha, at, Align::Center);
-        self.clear_pose();
     }
 
     /// Text with its baseline on `at.1`, aligned to `at.0`. Draws under the current transform.
@@ -303,15 +287,6 @@ impl Gfx {
             .zip(text)
             .map(|(part, ch)| self.measure(std::slice::from_ref(ch), fonts.of(part)))
             .sum()
-    }
-
-    fn time(&self, text: &[u16], fonts: &TimeFonts, alpha: f32, at: (f32, f32), pose: Pose, hops: &[f32]) {
-        if alpha <= 0.0 {
-            return;
-        }
-        self.set_pose(at, fonts.hour.px, pose);
-        self.time_raw(text, fonts, alpha, at, hops);
-        self.clear_pose();
     }
 
     /// The time, one character at a time so hours, colon, minutes and AM/PM get their own
@@ -679,7 +654,7 @@ impl Gfx {
     }
 
     pub fn render(&self, scene: &Scene, scale: f32) -> Result<()> {
-        let Scene { island, clock, report, motion, media, time, .. } = *scene;
+        let Scene { island, clock, motion, media, time, .. } = *scene;
         unsafe {
             let (l, t, r, b) = island.rect();
 
@@ -704,17 +679,13 @@ impl Gfx {
 
             let p = island.progress();
             let (mid, top) = ((l + r) / 2.0, t);
-            let px = |v: f32| v * scale;
             let height = b - t;
             let half = (r - l) / 2.0;
 
-            let hops: Vec<f32> = motion.hops.iter().map(|s| s.value).collect();
             // dy is given in DIPs.
             let pose = |size: f32, dy: f32| Pose { scale: size.max(0.2), dy: dy * scale };
-            let wide = |text: &[u16], font: &Font| self.measure(text, font) / scale;
 
             let idle_pose = pose(0.6 + 0.4 * motion.closed_time.value, 0.0);
-            let idle_base = top + island.collapsed_height() / 2.0 + 5.3;
             // A live activity takes the closed notch over, so the clock and the rest step aside.
             let live_a = motion.live.value.clamp(0.0, 1.0);
             let idle_alpha = (1.0 - p * 3.0) * (1.0 - live_a) * island.revealed();
@@ -725,34 +696,7 @@ impl Gfx {
                 // short of the bottom of the notch.
                 self.now_playing(media, music * idle_alpha, (mid, top - 7.0), top, 2.0 * (island.collapsed_height().min(40.0) - 2.0), scale, idle_pose);
             }
-            let poster = island.look.poster && island.style == Style::Notch;
-            if poster {
-                self.poster_idle(scene, idle_alpha, (mid, top), idle_pose, scale);
-            } else {
-                self.time(&clock.time, &self.fonts.idle, idle_alpha, (px(mid), px(idle_base)), idle_pose, &hops);
-            }
-            // Fully bright at rest, fading only if the body is narrower than that.
-            let fade_side = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
-            // Only the notch is wide enough; the pill keeps just the time.
-            if let (false, true, true, Style::Notch, Report::Ready(w)) = (poster, self.look.flanks && crate::settings::get().flanks, true, island.style, report) {
-                // The date and weather keep their place relative to the notch's width.
-                let (base, offset) = (idle_base - 0.3, (58.0 + (island.collapsed_size().0 - 180.0) * 0.5).max(52.0));
-                let dim = idle_alpha * 0.9;
-                let day_w = wide(&clock.day, &self.fonts.side_text);
-                let a = dim.min(fade_side(-offset, day_w));
-                self.text_line(&clock.day, &self.fonts.side_text, self.look.suffix, a, (px(mid - offset), px(base)), idle_pose);
-
-                // A small icon and the temperature, centred as a pair.
-                let temp: Vec<u16> = format!("{}\u{b0}", crate::settings::temp(w.temp)).encode_utf16().collect();
-                let temp_w = wide(&temp, &self.fonts.side_num);
-                let group = 17.0 + 4.0 + temp_w;
-                let icon_x = offset - group / 2.0 + 8.5;
-                let temp_x = offset + group / 2.0 - temp_w / 2.0;
-                let a = dim.min(fade_side(offset, group));
-                let icon_at = (px(mid + icon_x), px(top + island.collapsed_height() / 2.0 + 1.4));
-                self.weather_icon(weather::kind(w.code), w.is_day, icon_at, px(17.0), a * 0.9, idle_pose);
-                self.text_line(&temp, &self.fonts.side_num, self.look.suffix, a, (px(mid + temp_x), px(base)), idle_pose);
-            }
+            self.expressive_idle(scene, idle_alpha, (mid, top), idle_pose, scale);
 
             if !scene.sensors.is_empty() {
                 let wing = island.wing();
@@ -996,15 +940,9 @@ struct Fonts {
     temp: Font,
     side_text: Font,
     side_num: Font,
-    poster_time: Font,
-    poster_day: Font,
-    poster_num: Font,
-    poster_temp: Font,
+    m3_temp: Font,
     m3_time: Font,
     m3_date: Font,
-    wide_time: Font,
-    wide_side: Font,
-    wide_temp: Font,
     greeting: Font,
     label: Font,
     track: Font,
@@ -1043,15 +981,9 @@ impl Fonts {
             temp: numerals(300.0, 34.0)?,
             side_text: words(500.0, 11.0)?,
             side_num: numerals(500.0, 12.0)?,
-            poster_time: font(&f6, w!("Segoe UI Black"), 900.0, 27.0 * scale)?,
-            poster_day: font(&f6, w!("Segoe UI Black"), 900.0, 14.0 * scale)?,
-            poster_num: font(&f6, w!("Segoe UI Black"), 900.0, 17.0 * scale)?,
-            poster_temp: font(&f6, w!("Segoe UI Black"), 900.0, 19.0 * scale)?,
+            m3_temp: font(&f6, w!("Segoe UI Black"), 900.0, 16.0 * scale)?,
             m3_time: font(&f6, w!("Segoe UI Black"), 900.0, 34.0 * scale)?,
             m3_date: font(&f6, w!("Segoe UI Black"), 900.0, 20.0 * scale)?,
-            wide_time: font(&f6, w!("Segoe UI Black"), 900.0, 40.0 * scale)?,
-            wide_side: font(&f6, w!("Segoe UI Black"), 900.0, 18.0 * scale)?,
-            wide_temp: font(&f6, w!("Segoe UI Black"), 900.0, 24.0 * scale)?,
             greeting: words(500.0, 12.0)?,
             label: words(400.0, 12.0)?,
             track: words(500.0, 14.0)?,
@@ -1794,12 +1726,8 @@ mod preview {
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
-        shots.push(("expressive", render_look(false, 3.0, crate::island::Appearance { notch: (300.0, 56.0), poster: true, expressive: true, ..Default::default() })));
-        shots.push(("expressive_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), poster: true, expressive: true, ..Default::default() })));
-        shots.push(("poster", render_look(false, 3.0, crate::island::Appearance { notch: (300.0, 56.0), poster: true, ..Default::default() })));
-        shots.push(("poster_wide", render_look(false, 3.0, crate::island::Appearance { notch: (330.0, 66.0), poster: true, wide: true, ..Default::default() })));
-        shots.push(("poster_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), poster: true, ..Default::default() })));
-        shots.push(("poster_wide_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), poster: true, wide: true, ..Default::default() })));
+        shots.push(("expressive", render_look(false, 3.0, crate::island::Appearance { notch: (240.0, 56.0), ..Default::default() })));
+        shots.push(("expressive_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), ..Default::default() })));
         shots.push(("nudge", render_look(false, 3.0, crate::island::Appearance { autohide: true, ..Default::default() })));
         shots.push(("slide_dip", render_slide_dip(2.0, 6.0, 1.0)));
         shots.push(("slide_dip_round", render_slide_dip(2.0, 6.0, 1.5)));

@@ -40,7 +40,6 @@ impl Rect {
 pub enum Control {
     Notch,
     Pill,
-    ClockLook,
     Celsius,
     Fahrenheit,
     Flanks,
@@ -175,7 +174,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 55] = [
+    pub const ALL: [Control; 54] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -205,7 +204,6 @@ impl Control {
         Control::Theme7,
         Control::Notch,
         Control::Pill,
-        Control::ClockLook,
         Control::Celsius,
         Control::Fahrenheit,
         Control::Flanks,
@@ -316,7 +314,6 @@ const GENERAL: &[(&str, &[RowSpec])] = &[
         "Island",
         &[
             ("Style", Widget::Segmented(Control::Notch, "Notch", Control::Pill, "Pill")),
-            ("Clock when closed", Widget::Button(Control::ClockLook, "Change")),
             ("Date and weather when closed", Widget::Toggle(Control::Flanks)),
             ("Music when closed", Widget::Toggle(Control::Music)),
             ("Hide until hovered", Widget::Toggle(Control::AutoHide)),
@@ -827,7 +824,7 @@ mod tests {
     #[test]
     fn a_whole_toggle_row_switches_but_a_button_row_only_its_button() {
         let layout = Layout::new();
-        let flanks = layout.groups[0].rows[2].rect;
+        let flanks = layout.groups[0].rows[1].rect;
         assert_eq!(layout.hit(flanks.x + 8.0, flanks.y + 20.0, false), Some(Control::Flanks));
         let city = &layout.groups[1].rows[1];
         assert_eq!(layout.hit(city.rect.x + 8.0, city.rect.y + 20.0, false), None);

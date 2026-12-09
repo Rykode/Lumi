@@ -3,7 +3,7 @@ use windows::{
     Win32::Graphics::Direct2D::Common::*,
 };
 
-use super::{Gfx, Pose, icons_data};
+use super::{Gfx, icons_data};
 use crate::weather::Kind;
 
 const CLOUD: (f32, f32, f32) = (0.82, 0.89, 1.0);
@@ -23,16 +23,6 @@ impl Ink {
 }
 
 impl Gfx {
-    /// Draws a weather icon centred on `at`, `size` pixels across, under its own pose.
-    pub(super) fn weather_icon(&self, kind: Kind, day: bool, at: (f32, f32), size: f32, alpha: f32, pose: Pose) {
-        if alpha <= 0.0 {
-            return;
-        }
-        self.set_pose_at(at, pose);
-        self.draw_icon(kind, day, at, size, alpha);
-        self.clear_pose();
-    }
-
     /// The same under the current transform.
     pub(super) fn draw_icon(&self, kind: Kind, day: bool, at: (f32, f32), size: f32, alpha: f32) {
         let (icon, rgb) = Self::weather_look(kind, day);

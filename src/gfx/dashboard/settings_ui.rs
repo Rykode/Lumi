@@ -223,10 +223,6 @@ impl Gfx {
                             let fitted = self.fit_text(value, &fonts.label, 118.0, scale);
                             self.text_at(&fitted, &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
                         }
-                        if control == Control::ClockLook {
-                            let name = ["Expressive", "Stacked", "Wide"][usize::from(view.settings.clock_look).min(2)];
-                            self.text_at(&utf16(name), &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
-                        }
                         if control == Control::CalendarPaste {
                             use crate::calendar::Status;
                             let snap = crate::calendar::snapshot();
