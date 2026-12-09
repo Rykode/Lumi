@@ -27,6 +27,8 @@ jobs:
 
       - name: This version's changelog
         shell: bash
+        env:
+          PYTHONUTF8: "1"
         run: python tools/changelog.py "${GITHUB_REF_NAME#v}" > notes.md
 
       - uses: dtolnay/rust-toolchain@stable

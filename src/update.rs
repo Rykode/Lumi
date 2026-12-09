@@ -150,7 +150,17 @@ pub fn hash_from(text: &str) -> Option<String> {
 /// Runs the updater in a window of its own, from a copy of this program so the installed one can be replaced.
 pub fn install_now() {
     if available().is_some() {
-        crate::setup::run_from_temp("lumi-updater.exe", "--update");
+        // A name of its own each time, so one still open from before cannot be in the way.
+        crate::setup::run_from_temp(&format!("lumi-updater-{}.exe", std::process::id()), "--update");
+    }
+}
+
+/// Removes what earlier updates left in the temp folder (what is still open stays).
+pub fn tidy() {
+    if let Ok(entries) = std::fs::read_dir(update_dir()) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 

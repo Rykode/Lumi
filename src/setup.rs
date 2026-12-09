@@ -16,7 +16,7 @@ use windows::{
         },
         UI::{Shell::*, WindowsAndMessaging::*},
     },
-    core::{HSTRING, PCWSTR, w},
+    core::{HSTRING, PCWSTR, PWSTR, w},
 };
 
 use crate::update;
@@ -187,11 +187,33 @@ fn make_shortcut(link: &Path, exe: &Path) -> Result<(), String> {
     }
 }
 
-/// Asks running copies of Lumi to close, and ends any that do not. `own` is this process, which is spared.
-pub fn stop_running(own: u32) {
+/// Where the program of process `pid` is, if that can be told.
+fn image_path(pid: u32) -> Option<PathBuf> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buffer = [0u16; 1024];
+        let mut len = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(process);
+        ok.then(|| PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize])))
+    }
+}
+
+fn is_in(path: &Path, dir: &Path) -> bool {
+    path.parent().is_some_and(|p| same_folder(p, dir))
+}
+
+/// Asks the copy of Lumi that is installed in `dir` to close, and ends it if it does not. Any other
+/// `lumi.exe` (a build being developed, another program of that name) is left alone. `own` is this process.
+pub fn stop_running(dir: &Path, own: u32) {
     unsafe {
         for _ in 0..30 {
             let Ok(window) = FindWindowW(w!("LumiIsland"), PCWSTR::null()) else { break };
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(window, Some(&mut pid));
+            if pid == own || !image_path(pid).is_some_and(|p| is_in(&p, dir)) {
+                break;
+            }
             let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
@@ -203,6 +225,7 @@ pub fn stop_running(own: u32) {
             let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
             if name.eq_ignore_ascii_case(EXE_NAME)
                 && entry.th32ProcessID != own
+                && image_path(entry.th32ProcessID).is_some_and(|p| is_in(&p, dir))
                 && let Ok(process) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, entry.th32ProcessID)
             {
                 if WaitForSingleObject(process, 1500) != WAIT_OBJECT_0 {
@@ -235,11 +258,14 @@ fn copy_over(from: &Path, to: &Path) -> Result<(), String> {
 pub fn install(target: &Target, payload: &Path, version: &str, start_with_windows: Option<bool>, report: &mut dyn FnMut(f32, &str)) -> Result<(), String> {
     report(0.05, "Closing Lumi");
     if target.live {
-        stop_running(std::process::id());
+        stop_running(&target.dir, std::process::id());
     }
     report(0.25, "Copying the program");
     std::fs::create_dir_all(&target.dir).map_err(|e| format!("could not make the folder: {e}"))?;
-    copy_over(payload, &target.exe())?;
+    // Repairing from the installed copy itself has nothing to copy.
+    if !same_file(payload, &target.exe()) {
+        copy_over(payload, &target.exe())?;
+    }
     report(0.7, "Registering it with Windows");
     let exe = target.exe();
     let size_kb = std::fs::metadata(&exe).map(|m| (m.len() / 1024) as u32).unwrap_or(0);
@@ -279,13 +305,9 @@ pub fn install(target: &Target, payload: &Path, version: &str, start_with_window
 pub fn uninstall(target: &Target, delete_data: bool, report: &mut dyn FnMut(f32, &str)) -> Result<(), String> {
     report(0.1, "Closing Lumi");
     if target.live {
-        stop_running(std::process::id());
-        crate::settings::startup::set(false);
+        stop_running(&target.dir, std::process::id());
     }
-    report(0.35, "Removing the shortcut");
-    let _ = std::fs::remove_file(&target.shortcut);
-    delete_key(&target.key);
-    report(0.55, "Removing the program");
+    report(0.4, "Removing the program");
     let mut last = String::new();
     for _ in 0..40 {
         match std::fs::remove_dir_all(&target.dir) {
@@ -302,10 +324,17 @@ pub fn uninstall(target: &Target, delete_data: bool, report: &mut dyn FnMut(f32,
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     if !last.is_empty() {
+        // The entry in the app list stays, so that uninstalling can be tried again.
         return Err(format!("could not remove the folder: {last}"));
     }
+    report(0.75, "Removing the shortcut");
+    if target.live {
+        crate::settings::startup::set(false);
+    }
+    let _ = std::fs::remove_file(&target.shortcut);
+    delete_key(&target.key);
     if delete_data && target.live {
-        report(0.85, "Removing your settings");
+        report(0.9, "Removing your settings");
         if let Some(roaming) = std::env::var_os("APPDATA") {
             let _ = std::fs::remove_dir_all(PathBuf::from(roaming).join("Lumi"));
         }
@@ -322,6 +351,10 @@ pub fn launch(target: &Target) {
 /// Whether this program is the one in the install folder.
 pub fn running_from(target: &Target) -> bool {
     std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).is_some_and(|dir| same_folder(&dir, &target.dir))
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 fn same_folder(a: &Path, b: &Path) -> bool {

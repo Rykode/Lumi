@@ -186,6 +186,8 @@ struct Shared {
     progress: f32,
     label: String,
     finished: Option<std::result::Result<String, String>>,
+    /// Lumi was updated, so it is started again.
+    relaunch: bool,
 }
 
 struct Ui {
@@ -237,13 +239,17 @@ fn pull(ui: &mut Ui) {
                 ui.model.message = message;
                 ui.model.progress = 1.0;
                 // An update that was started from the island opens it again without being asked.
-                if ui.model.job == Job::Update && ui.reopen {
+                if ui.model.job == Job::Update && ui.reopen && shared.relaunch {
                     setup::launch(&ui.target);
                 }
             }
             Err(message) => {
                 ui.model.screen = Screen::Failed;
                 ui.model.message = message;
+                // The old version is still there, and was closed to make room for the new one.
+                if matches!(ui.model.job, Job::Update | Job::Repair) && ui.target.exe().is_file() {
+                    setup::launch(&ui.target);
+                }
             }
         }
     }
@@ -264,7 +270,12 @@ fn start_job(ui: &mut Ui, job: Job) {
         let result: std::result::Result<String, String> = match job {
             Job::Install | Job::Repair => std::env::current_exe().map_err(|e| e.to_string()).and_then(|me| setup::install(&target, &me, &mine, (job == Job::Install && fresh).then_some(startup), &mut say).map(|()| String::new())),
             Job::Remove => setup::uninstall(&target, delete_data, &mut say).map(|()| String::new()),
-            Job::Update => run_update(&target, &mut say),
+            Job::Update => run_update(&target, &mut say).map(|installed| {
+                if let Ok(mut s) = shared.lock() {
+                    s.relaunch = installed.is_some();
+                }
+                installed.unwrap_or_else(|| "You already have the newest version.".into())
+            }),
         };
         if let Ok(mut s) = shared.lock() {
             s.finished = Some(result);
@@ -280,10 +291,11 @@ fn report(shared: &Arc<Mutex<Shared>>, fraction: f32, label: &str) {
 }
 
 /// Finds the newest release, downloads it and installs it over the old one.
-fn run_update(target: &Target, say: &mut dyn FnMut(f32, &str)) -> std::result::Result<String, String> {
+/// The message when a new version went in, `None` when there was nothing newer.
+fn run_update(target: &Target, say: &mut dyn FnMut(f32, &str)) -> std::result::Result<Option<String>, String> {
     say(0.02, "Looking for the newest version");
     let Some(release) = update::check()? else {
-        return Ok("You already have the newest version.".into());
+        return Ok(None);
     };
     let version = release.version.clone();
     let label = format!("Downloading Lumi {version}");
@@ -291,7 +303,7 @@ fn run_update(target: &Target, say: &mut dyn FnMut(f32, &str)) -> std::result::R
     let path = update::download(&release, &mut |got, total| say(0.05 + 0.6 * (got as f32 / total.max(1) as f32), &label), &|| true)?;
     setup::install(target, &path, &version, None, &mut |f, l| say(0.65 + 0.35 * f, l))?;
     let _ = std::fs::remove_file(&path);
-    Ok(format!("Lumi {version} is installed and open again."))
+    Ok(Some(format!("Lumi {version} is installed and open again.")))
 }
 
 fn click(hwnd: HWND, btn: Btn) {
@@ -431,7 +443,10 @@ pub fn run(mode: Mode) -> Result<()> {
                 return Err(e);
             }
         };
-        let model = Model::new(situation, mine);
+        let mut model = Model::new(situation, mine);
+        if mode == Mode::Uninstall {
+            model.screen = Screen::ConfirmRemove;
+        }
         UI.with(|ui| *ui.borrow_mut() = Some(Ui { gfx, model, scale, target, shared: Arc::new(Mutex::new(Shared::default())), hover: None, pressed: None, born: Instant::now(), reopen: false }));
         if let Some(job) = job {
             with_ui(|ui| {

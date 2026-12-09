@@ -20,6 +20,7 @@ def section(text: str, version: str) -> str:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     path = pathlib.Path(__file__).resolve().parent.parent / "CHANGELOG.md"

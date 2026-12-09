@@ -88,6 +88,13 @@ fn main() -> Result<()> {
         mode => return installer::run(mode),
     }
 
+    // Only one island at a time. An update that has just closed the old one waits a moment for it to go.
+    let _single = match single_instance() {
+        Some(guard) => guard,
+        None => return Ok(()),
+    };
+    std::thread::spawn(update::tidy);
+
     if std::env::args().any(|a| a == "--pill") {
         settings::set_for_session(|s| s.style = Style::Pill);
     }
@@ -621,6 +628,26 @@ fn dispatch(msg: &MSG) {
         let _ = TranslateMessage(msg);
         DispatchMessageW(msg);
     }
+}
+
+/// Holds a named mutex for as long as the island runs; `None` when another island has it.
+fn single_instance() -> Option<windows::Win32::Foundation::HANDLE> {
+    use std::time::Duration;
+    use windows::Win32::{
+        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError},
+        System::Threading::CreateMutexW,
+    };
+    for _ in 0..15 {
+        unsafe {
+            let mutex = CreateMutexW(None, false, w!("Local\\LumiIsland")).ok()?;
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                return Some(mutex);
+            }
+            let _ = CloseHandle(mutex);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    None
 }
 
 fn top_margin() -> f32 {
