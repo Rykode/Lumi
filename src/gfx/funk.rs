@@ -26,16 +26,16 @@ pub(super) struct Tones {
 impl Tones {
     pub fn of(accent: Rgb) -> Self {
         let turned = (accent.2, accent.0, accent.1);
-        let deep = |c: Rgb, lift: f32| (0.05 + c.0 * 0.3 + lift, 0.06 + c.1 * 0.3 + lift, 0.08 + c.2 * 0.3 + lift);
+        let deep = |c: Rgb, lift: f32| (0.035 + c.0 * 0.2 + lift, 0.04 + c.1 * 0.2 + lift, 0.055 + c.2 * 0.2 + lift);
         Tones {
             primary: deep(accent, 0.0),
-            primary_lit: deep(accent, 0.04),
+            primary_lit: deep(accent, 0.03),
             tertiary: deep(turned, 0.0),
-            tertiary_lit: deep(turned, 0.04),
-            secondary: (0.11 + accent.0 * 0.07, 0.12 + accent.1 * 0.07, 0.15 + accent.2 * 0.08),
-            secondary_lit: (0.14 + accent.0 * 0.06, 0.15 + accent.1 * 0.06, 0.18 + accent.2 * 0.07),
-            on_tertiary: (0.66 + turned.0 * 0.34, 0.66 + turned.1 * 0.34, 0.66 + turned.2 * 0.34),
-            quiet: (0.74 + accent.0 * 0.1, 0.78 + accent.1 * 0.1, 0.86 + accent.2 * 0.1),
+            tertiary_lit: deep(turned, 0.03),
+            secondary: (0.075 + accent.0 * 0.045, 0.082 + accent.1 * 0.045, 0.105 + accent.2 * 0.05),
+            secondary_lit: (0.105 + accent.0 * 0.045, 0.112 + accent.1 * 0.045, 0.14 + accent.2 * 0.05),
+            on_tertiary: (0.6 + turned.0 * 0.34, 0.6 + turned.1 * 0.34, 0.6 + turned.2 * 0.34),
+            quiet: (0.68 + accent.0 * 0.1, 0.72 + accent.1 * 0.1, 0.8 + accent.2 * 0.1),
         }
     }
 }
