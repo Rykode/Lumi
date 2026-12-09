@@ -16,6 +16,9 @@ impl Gfx {
         if alpha <= 0.0 {
             return;
         }
+        if scene.island.look.expressive {
+            return self.expressive_idle(scene, alpha, (mid, top), pose, scale);
+        }
         if scene.island.look.wide {
             return self.poster_wide(scene, alpha, (mid, top), pose, scale);
         }
@@ -26,7 +29,7 @@ impl Gfx {
         let fonts = &self.fonts;
         let centre = (mid * scale, cy * scale);
         // Drawn for a notch of one size and scaled to the one it is.
-        let k = crate::island::poster_scale(false, (w, h));
+        let k = crate::island::poster_scale(crate::island::POSTER_SIZE, (w, h));
         let pose = Pose { scale: pose.scale * k, ..pose };
         let wide = |text: &[u16], font: &Font| self.measure(text, font) / scale;
 
@@ -89,7 +92,7 @@ impl Gfx {
         let look = &self.look;
         let fonts = &self.fonts;
         let centre = (mid * scale, cy * scale);
-        let k = crate::island::poster_scale(true, (w, h));
+        let k = crate::island::poster_scale(crate::island::WIDE_SIZE, (w, h));
         let (h, pose) = (h / k, Pose { scale: pose.scale * k, ..pose });
         let wide = |text: &[u16], font: &Font| self.measure(text, font) / scale;
         let grey = (0.55, 0.55, 0.58);

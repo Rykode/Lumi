@@ -251,8 +251,7 @@ fn activate(hwnd: HWND, control: Control) {
     match control {
         Control::Notch => super::update(|s| s.style = Style::Notch),
         Control::Pill => super::update(|s| s.style = Style::Pill),
-        Control::ClockStacked => super::update(|s| s.wide_clock = false),
-        Control::ClockWide => super::update(|s| s.wide_clock = true),
+        Control::ClockLook => super::update(|s| s.clock_look = (s.clock_look + 1) % 3),
         Control::Celsius => super::update(|s| s.fahrenheit = false),
         Control::Fahrenheit => super::update(|s| s.fahrenheit = true),
         Control::Flanks => super::update(|s| s.flanks = !s.flanks),

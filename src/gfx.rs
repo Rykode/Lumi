@@ -20,6 +20,7 @@ mod dashboard;
 pub use dashboard::settings_ui::SettingsScene;
 mod icons;
 mod live_ui;
+mod expressive;
 mod poster;
 use icons::Ink;
 mod icons_data;
@@ -999,6 +1000,8 @@ struct Fonts {
     poster_day: Font,
     poster_num: Font,
     poster_temp: Font,
+    m3_time: Font,
+    m3_date: Font,
     wide_time: Font,
     wide_side: Font,
     wide_temp: Font,
@@ -1044,6 +1047,8 @@ impl Fonts {
             poster_day: font(&f6, w!("Segoe UI Black"), 900.0, 14.0 * scale)?,
             poster_num: font(&f6, w!("Segoe UI Black"), 900.0, 17.0 * scale)?,
             poster_temp: font(&f6, w!("Segoe UI Black"), 900.0, 19.0 * scale)?,
+            m3_time: font(&f6, w!("Segoe UI Black"), 900.0, 28.0 * scale)?,
+            m3_date: font(&f6, w!("Segoe UI Black"), 900.0, 20.0 * scale)?,
             wide_time: font(&f6, w!("Segoe UI Black"), 900.0, 40.0 * scale)?,
             wide_side: font(&f6, w!("Segoe UI Black"), 900.0, 18.0 * scale)?,
             wide_temp: font(&f6, w!("Segoe UI Black"), 900.0, 24.0 * scale)?,
@@ -1789,6 +1794,8 @@ mod preview {
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
+        shots.push(("expressive", render_look(false, 3.0, crate::island::Appearance { notch: (264.0, 56.0), poster: true, expressive: true, ..Default::default() })));
+        shots.push(("expressive_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), poster: true, expressive: true, ..Default::default() })));
         shots.push(("poster", render_look(false, 3.0, crate::island::Appearance { notch: (300.0, 56.0), poster: true, ..Default::default() })));
         shots.push(("poster_wide", render_look(false, 3.0, crate::island::Appearance { notch: (330.0, 66.0), poster: true, wide: true, ..Default::default() })));
         shots.push(("poster_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), poster: true, ..Default::default() })));

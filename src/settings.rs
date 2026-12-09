@@ -26,6 +26,7 @@ pub mod range {
     pub const BOUNCE: (u16, u16) = (0, 100);
     pub const WAVE: (u16, u16) = (0, 200);
     pub const THEME: (u16, u16) = (0, 7);
+    pub const CLOCK_LOOK: (u16, u16) = (0, 2);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,8 +35,8 @@ pub struct Settings {
     pub fahrenheit: bool,
     /// The date and the weather beside the time in the closed notch.
     pub flanks: bool,
-    /// The closed notch's clock in the wide look (one row, big stacked time) instead of the stacked one.
-    pub wide_clock: bool,
+    /// The closed notch's look: 0 expressive, 1 stacked poster, 2 wide poster.
+    pub clock_look: u8,
     /// The cover and bars in the closed notch while music plays.
     pub music: bool,
     /// Whether copies are added to the clipboard history.
@@ -80,7 +81,7 @@ impl Default for Settings {
             style: Style::Notch,
             fahrenheit: false,
             flanks: true,
-            wide_clock: false,
+            clock_look: 0,
             music: true,
             clipboard: true,
             pop_volume: true,
@@ -129,7 +130,7 @@ impl Settings {
                 }
                 "fahrenheit" => s.fahrenheit = on(value),
                 "flanks" => s.flanks = on(value),
-                "wide_clock" => s.wide_clock = on(value),
+                "clock_look" => s.clock_look = number(range::CLOCK_LOOK, s.clock_look as u16) as u8,
                 "music" => s.music = on(value),
                 "clipboard" => s.clipboard = on(value),
                 "pop_volume" => s.pop_volume = on(value),
@@ -165,10 +166,10 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nwide_clock={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nclock_look={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
-            self.wide_clock,
+            self.clock_look,
             self.music,
             self.clipboard,
             self.pop_volume,
@@ -218,7 +219,8 @@ impl Settings {
             wave: self.wave as f32 / 100.0,
             autohide: self.autohide,
             poster: true,
-            wide: self.wide_clock,
+            wide: self.clock_look == 2,
+            expressive: self.clock_look == 0,
         }
     }
 }
@@ -317,7 +319,7 @@ mod tests {
             style: Style::Pill,
             fahrenheit: true,
             flanks: false,
-            wide_clock: false,
+            clock_look: 0,
             music: false,
             clipboard: false,
             pop_volume: false,
@@ -373,7 +375,7 @@ mod tests {
         assert_eq!(a.notch.0, 200.0);
         assert_eq!(a.corner, 0.5);
         assert_eq!(a.bounce, 1.0);
-        assert_eq!(Settings::default().appearance(), crate::island::Appearance { notch: (300.0, 56.0), poster: true, ..Default::default() });
+        assert_eq!(Settings::default().appearance(), crate::island::Appearance { notch: (300.0, 56.0), poster: true, expressive: true, ..Default::default() });
     }
 
     #[test]

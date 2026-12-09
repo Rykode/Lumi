@@ -209,12 +209,7 @@ impl Gfx {
                         }
                     }
                     Widget::Segmented(left, left_text, _, right_text) => {
-                        let t = match left {
-                            Control::Notch => motion.style.value,
-                            Control::ClockStacked => motion.clock.value,
-                            _ => motion.unit.value,
-                        }
-                        .clamp(0.0, 1.0);
+                        let t = if left == Control::Notch { motion.style.value } else { motion.unit.value }.clamp(0.0, 1.0);
                         self.fill_round(at(wr.x, wr.y), size(&wr), p(wr.h / 2.0), WELL, 1.0);
                         let half = wr.w / 2.0;
                         self.fill_round(at(wr.x + 2.0 + t * half, wr.y + 2.0), (p(half - 4.0), p(wr.h - 4.0)), p((wr.h - 4.0) / 2.0), LIT, 1.0);
@@ -227,6 +222,10 @@ impl Gfx {
                             let value = view.city.as_deref().unwrap_or("Not set");
                             let fitted = self.fit_text(value, &fonts.label, 118.0, scale);
                             self.text_at(&fitted, &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
+                        }
+                        if control == Control::ClockLook {
+                            let name = ["Expressive", "Stacked", "Wide"][usize::from(view.settings.clock_look).min(2)];
+                            self.text_at(&utf16(name), &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
                         }
                         if control == Control::CalendarPaste {
                             use crate::calendar::Status;

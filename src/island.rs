@@ -66,6 +66,8 @@ pub struct Appearance {
     pub poster: bool,
     /// With `poster`: the wide look, one row with a big stacked time.
     pub wide: bool,
+    /// With `poster`: the tonal, rounded look; it wins over `wide`.
+    pub expressive: bool,
 }
 
 /// The size the stacked look is drawn for; a smaller or bigger notch scales it.
@@ -73,15 +75,17 @@ pub const POSTER_SIZE: (f32, f32) = (300.0, 56.0);
 /// The same for the wide look.
 pub const WIDE_SIZE: (f32, f32) = (330.0, 66.0);
 
-/// How much the poster look is scaled to fit a closed notch of this size.
-pub fn poster_scale(wide: bool, (w, h): (f32, f32)) -> f32 {
-    let reference = if wide { WIDE_SIZE } else { POSTER_SIZE };
+/// The same for the expressive look.
+pub const EXPRESSIVE_SIZE: (f32, f32) = (264.0, 56.0);
+
+/// How much a look drawn for `reference` is scaled to fit a closed notch of this size.
+pub fn poster_scale(reference: (f32, f32), (w, h): (f32, f32)) -> f32 {
     (h / reference.1).min(1.3 * w / reference.0)
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { notch: (180.0, 30.0), pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5, autohide: false, wave: 1.0, poster: false, wide: false }
+        Self { notch: (180.0, 30.0), pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5, autohide: false, wave: 1.0, poster: false, wide: false, expressive: false }
     }
 }
 
@@ -718,7 +722,7 @@ mod tests {
 
     #[test]
     fn the_chosen_sizes_gap_roundness_and_bounce_are_followed() {
-        let look = Appearance { notch: (220.0, 40.0), pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0, autohide: false, wave: 1.0, poster: false, wide: false };
+        let look = Appearance { notch: (220.0, 40.0), pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0, autohide: false, wave: 1.0, poster: false, wide: false, expressive: false };
         let mut island = Island::with_look(Style::Notch, look);
         assert_eq!((island.w.value, island.h.value), (220.0, 40.0));
         assert_eq!(island.top_margin(), 0.0);
