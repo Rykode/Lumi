@@ -54,12 +54,15 @@ def stop(process):
 
 
 def launch(count, args):
-    RUNS.mkdir(parents=True, exist_ok=True)
-    exe = RUNS / f"lumi-{count}.exe"
+    # Each run has a folder of its own, so the program is always called lumi.exe in Task Manager and the tray.
+    folder = RUNS / str(count)
+    folder.mkdir(parents=True, exist_ok=True)
+    exe = folder / "lumi.exe"
     shutil.copy2(TARGET / "debug" / "lumi.exe", exe)
     # Old copies are no longer needed (the one still running is locked, and is skipped).
-    for old in RUNS.glob("lumi-*.exe"):
-        if old != exe:
+    for old in RUNS.iterdir():
+        if old != folder:
+            shutil.rmtree(old, ignore_errors=True)
             try:
                 old.unlink()
             except OSError:
