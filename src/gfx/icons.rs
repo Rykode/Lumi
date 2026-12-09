@@ -35,7 +35,17 @@ impl Gfx {
 
     /// The same under the current transform.
     pub(super) fn draw_icon(&self, kind: Kind, day: bool, at: (f32, f32), size: f32, alpha: f32) {
-        let (icon, rgb) = match kind {
+        let (icon, rgb) = Self::weather_look(kind, day);
+        self.glyph(icon, at, size, Ink::new(rgb, alpha.min(1.0)));
+    }
+
+    /// The shape of the weather's icon, without a colour.
+    pub(super) fn weather_glyph(kind: Kind, day: bool) -> icons_data::Icon {
+        Self::weather_look(kind, day).0
+    }
+
+    fn weather_look(kind: Kind, day: bool) -> (icons_data::Icon, (f32, f32, f32)) {
+        match kind {
             Kind::Clear if day => (icons_data::SUN, SKY),
             Kind::Clear => (icons_data::MOON, SKY),
             Kind::PartlyCloudy if day => (icons_data::CLOUD_SUN, CLOUD),
@@ -45,8 +55,7 @@ impl Gfx {
             Kind::Rain => (icons_data::CLOUD_RAIN, SKY),
             Kind::Snow => (icons_data::CLOUD_SNOW, SKY),
             Kind::Storm => (icons_data::CLOUD_LIGHTNING, SKY),
-        };
-        self.glyph(icon, at, size, Ink::new(rgb, alpha.min(1.0)));
+        }
     }
 
     /// A solid icon centred on `at`, `size` pixels across, under the current transform. The

@@ -49,11 +49,14 @@ impl Gfx {
         if let Report::Ready(report) = scene.report {
             let temp: Vec<u16> = format!("{}\u{b0}", crate::settings::temp(report.temp)).encode_utf16().collect();
             let temp_w = self.measure(&temp, &fonts.poster_temp) / scale;
-            let icon = 21.0;
-            let group = temp_w + 3.0 + icon;
+            // The icon sits behind the number, which is drawn over its left part.
+            let icon = 24.0;
+            let behind = temp_w * 0.5;
+            let group = behind + icon;
             let left = mid + side - group / 2.0;
+            let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
+            self.glyph(glyph, ((left + behind + icon / 2.0) * scale, (cy + 0.5) * scale), icon * scale, Ink::new(look.accent, alpha));
             self.text_at(&temp, &fonts.poster_temp, look.hour, alpha, (left * scale, (cy + 7.5) * scale), Align::Left);
-            self.draw_icon(weather::kind(report.code), report.is_day, ((left + temp_w + 3.0 + icon / 2.0) * scale, (cy + 0.5) * scale), icon * scale, alpha);
         }
         self.clear_pose();
     }
