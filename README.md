@@ -1,3 +1,5 @@
+[![Support Lumi on Patreon](assets/support-banner.png)](https://www.patreon.com/theryko)
+
 # Lumi
 
 A Dynamic Island for Windows, written in Rust. It's a plain Win32 window drawn with DirectComposition and Direct2D, so there's no UI framework in the way.
