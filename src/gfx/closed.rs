@@ -6,10 +6,12 @@ use super::design::ds;
 
 /// The room between the date-and-time block and the weather, and between the weather icon and its number.
 const GAP: f32 = 14.0;
-const ICON: f32 = 18.0;
+const ICON: f32 = 16.0;
 const ICON_GAP: f32 = 4.0;
 /// The room between the date and the time.
-const LINE_GAP: f32 = 4.0;
+const LINE_GAP: f32 = 3.0;
+/// The room under the block, at the size the notch is designed for; the top gets what is left.
+const BOTTOM_MARGIN: f32 = 9.0;
 
 impl Gfx {
     /// `mid` and `top` are the notch's middle and top edge in DIPs, `pose` the clock's appear animation.
@@ -59,8 +61,8 @@ impl Gfx {
         let left = mid - total / 2.0;
 
         self.set_pose_at(centre, pose);
-        // The block stands centred on the middle line: the date over the time, each centred on the block.
-        let block_top = cy - block_h / 2.0;
+        // The date over the time, each centred on the block, with a margin below it.
+        let block_top = cy + crate::island::CLOSED_HEIGHT / 2.0 - BOTTOM_MARGIN - block_h;
         let date_base = block_top + cap(&fonts.closed_date);
         let time_base = date_base + LINE_GAP + cap(time_font);
         let block_mid = left + block_w / 2.0;
@@ -73,8 +75,9 @@ impl Gfx {
         if let Some((report, temp, _)) = weather {
             let at = left + block_w + GAP;
             let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
-            self.glyph(glyph, (px(at + ICON / 2.0), px(cy)), px(ICON), Ink::new(ds::TEXT_2, alpha));
-            self.text_at(&temp, &fonts.closed_temp, ds::TEXT_2, alpha, (px(at + ICON + ICON_GAP), px(cy + cap(&fonts.closed_temp) / 2.0)), Align::Left);
+            let mid_y = block_top + block_h / 2.0;
+            self.glyph(glyph, (px(at + ICON / 2.0), px(mid_y)), px(ICON), Ink::new(ds::TEXT_2, alpha));
+            self.text_at(&temp, &fonts.closed_temp, ds::TEXT_2, alpha, (px(at + ICON + ICON_GAP), px(mid_y + cap(&fonts.closed_temp) / 2.0)), Align::Left);
         }
         self.clear_pose();
     }
