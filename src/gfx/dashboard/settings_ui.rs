@@ -7,6 +7,18 @@ use crate::settings::ui::{Control, Layout, Motion as UiMotion, RAIL_W, Rect, Vie
 
 type Rgb = (f32, f32, f32);
 
+/// What the preview needs to draw the closed island: the island itself with the settings' look, and the data it shows.
+#[derive(Clone, Copy)]
+pub struct Preview<'a> {
+    pub island: &'a crate::island::Island,
+    pub clock: &'a crate::clock::Clock,
+    pub report: &'a crate::weather::Report,
+    pub media: &'a crate::media::Media,
+    pub motion: &'a crate::motion::Motion,
+    pub stats: &'a crate::system::Stats,
+    pub time: f32,
+}
+
 /// The one muted red: a dark surface, a step above it, and text on it.
 pub(super) const DANGER: Rgb = (0.17, 0.07, 0.085);
 pub(super) const DANGER_UP: Rgb = (0.21, 0.085, 0.10);
@@ -19,6 +31,8 @@ pub struct SettingsScene<'a> {
     pub layout: &'a Layout,
     pub view: &'a View,
     pub motion: &'a UiMotion,
+    /// The closed island shown under the page, when there is one.
+    pub preview: Option<Preview<'a>>,
 }
 
 pub(super) fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
@@ -86,7 +100,7 @@ impl Gfx {
 
     /// The city row while it is typed into: a field with a caret, an accept and a cancel button.
     fn city_editor(&self, scene: &SettingsScene, scale: f32) {
-        let SettingsScene { layout, view, motion } = *scene;
+        let SettingsScene { layout, view, motion, .. } = *scene;
         let Some(edit) = view.edit.as_ref() else {
             return;
         };
@@ -143,7 +157,7 @@ impl Gfx {
     }
 
     pub fn render_settings(&self, scene: &SettingsScene, scale: f32) -> Result<()> {
-        let SettingsScene { layout, view, motion } = *scene;
+        let SettingsScene { layout, view, motion, .. } = *scene;
         let (look, fonts) = (&self.look, &self.fonts);
         let accent = look.accent;
         let p = |v: f32| v * scale;
@@ -339,6 +353,30 @@ impl Gfx {
         self.text_at(&utf16("Quit Lumi"), &fonts.date, DANGER_INK, 1.0, at(q.x + q.w / 2.0, q.y + q.h / 2.0 + 4.5), Align::Center);
         self.clear_pose();
 
+        self.settings_preview(scene, scale);
         unsafe { self.ctx.EndDraw(None, None) }
+    }
+
+    /// The closed island as the settings now describe it, on a stand-in for the top of a screen under the page.
+    fn settings_preview(&self, scene: &SettingsScene, scale: f32) {
+        let Some(pv) = scene.preview else {
+            return;
+        };
+        let r = scene.layout.preview;
+        let p = |v: f32| v * scale;
+        self.fill_round((p(r.x), p(r.y)), (p(r.w), p(r.h)), p(ds::R_CARD), ds::SURFACE_UP, 1.0);
+        self.text_at(&utf16("Preview"), &self.fonts.side_text, ds::TEXT_3, 1.0, (p(r.x + 16.0), p(r.y + r.h - 14.0)), Align::Left);
+        // The island is drawn at the size it has on the screen, hanging from the top edge of the panel; what
+        // would reach outside the panel is cut.
+        let clip = D2D_RECT_F { left: p(r.x), top: p(r.y), right: p(r.x + r.w), bottom: p(r.y + r.h) };
+        unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+        let m = crate::settings::ui::SHADOW * scale;
+        self.origin.set((m + p(r.x + r.w / 2.0 - crate::island::CANVAS_W / 2.0), m + p(r.y)));
+        self.clear_pose();
+        let shown = Scene { island: pv.island, clock: pv.clock, report: pv.report, stats: pv.stats, media: pv.media, motion: pv.motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: pv.time };
+        let _ = self.island_layers(&shown, scale);
+        self.origin.set((m, m));
+        self.clear_pose();
+        unsafe { self.ctx.PopAxisAlignedClip() };
     }
 }

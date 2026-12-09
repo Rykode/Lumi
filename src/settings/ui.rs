@@ -19,6 +19,9 @@ pub const TITLE_H: f32 = 56.0;
 /// The rail of tab buttons down the left side.
 pub const RAIL_W: f32 = 184.0;
 const MARGIN: f32 = 16.0;
+/// The preview of the closed island under every page: its height and the room above it.
+pub const PREVIEW_H: f32 = 104.0;
+const PREVIEW_GAP: f32 = 12.0;
 const ROW_H: f32 = 36.0;
 const HEAD_H: f32 = 28.0;
 const GAP: f32 = 12.0;
@@ -339,6 +342,8 @@ pub struct Layout {
     /// The row that holds the city, which turns into a text field while it is edited.
     pub city_row: Rect,
     pub quit: Rect,
+    /// Where the closed island is shown, under the page.
+    pub preview: Rect,
     pub minimize: Rect,
     pub close: Rect,
     pub height: f32,
@@ -491,7 +496,7 @@ impl Layout {
     pub fn window_height() -> f32 {
         let tallest = Tab::ALL.into_iter().map(content_height).fold(0.0, f32::max);
         let rail = TABS_TOP + Tab::ALL.len() as f32 * (TAB_H + TAB_GAP) + QUIT_H + 2.0 * MARGIN;
-        (TITLE_H + tallest + MARGIN).max(rail)
+        (TITLE_H + tallest + PREVIEW_GAP + PREVIEW_H + MARGIN).max(rail)
     }
 
     pub fn for_tab(tab: Tab) -> Self {
@@ -540,7 +545,8 @@ impl Layout {
         let quit = Rect { x: 12.0, y: height - MARGIN - QUIT_H, w: RAIL_W - 24.0, h: QUIT_H };
         let button = |from_right: f32| Rect { x: W - 12.0 - from_right, y: 12.0, w: 32.0, h: 32.0 };
         let tabs = std::array::from_fn(|i| Rect { x: 12.0, y: TABS_TOP + i as f32 * (TAB_H + TAB_GAP), w: RAIL_W - 24.0, h: TAB_H });
-        Self { tabs, groups, city_row, quit, minimize: button(68.0), close: button(32.0), height }
+        let preview = Rect { x: left, y: height - MARGIN - PREVIEW_H, w: inner, h: PREVIEW_H };
+        Self { tabs, groups, city_row, quit, preview, minimize: button(68.0), close: button(32.0), height }
     }
 
     /// The value a slider takes for a pointer at `x` (DIPs): clamped to its ends.

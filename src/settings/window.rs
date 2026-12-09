@@ -39,6 +39,18 @@ struct Ui {
     high: Option<u16>,
     /// The slider being dragged, with the mouse captured.
     drag: Option<Control>,
+    /// The closed island shown under every page, and what it shows.
+    preview: Preview,
+    born: Instant,
+}
+
+struct Preview {
+    island: crate::island::Island,
+    motion: crate::motion::Motion,
+    clock: crate::clock::Clock,
+    report: crate::weather::Report,
+    media: crate::media::Media,
+    stats: crate::system::Stats,
 }
 
 thread_local! {
@@ -142,7 +154,17 @@ unsafe fn create() -> Result<()> {
             }
         };
         let motion = Motion::new(&view);
-        UI.with(|ui| *ui.borrow_mut() = Some(Ui { gfx, layout, view, motion, scale, last: Instant::now(), tracking: false, typed: Instant::now(), high: None, drag: None }));
+        let preview = {
+            let settings = super::get();
+            let mut island = crate::island::Island::with_look(settings.style, settings.appearance());
+            island.retarget();
+            island.w.snap();
+            island.h.snap();
+            let mut motion = crate::motion::Motion::new();
+            motion.on_time(&crate::clock::Clock::now().time);
+            Preview { island, motion, clock: crate::clock::Clock::now(), report: crate::weather::current(), media: crate::media::current(), stats: crate::system::Stats::default() }
+        };
+        UI.with(|ui| *ui.borrow_mut() = Some(Ui { gfx, layout, view, motion, scale, last: Instant::now(), tracking: false, typed: Instant::now(), high: None, drag: None, preview, born: Instant::now() }));
         WINDOW.set(window);
         draw(window);
         // Tests build the window without showing it, so they never steal focus.
@@ -168,9 +190,31 @@ fn draw(hwnd: HWND) {
             ui.motion.step(dt);
         }
         ui.view.caret_on = (ui.typed.elapsed().as_millis() / BLINK_MS).is_multiple_of(2);
-        let scene = SettingsScene { layout: &ui.layout, view: &ui.view, motion: &ui.motion };
+        // The island under the page follows the settings as they change, moving between sizes like the real one.
+        let settings = ui.view.settings;
+        let pv = &mut ui.preview;
+        pv.island.set_style(settings.style);
+        pv.island.set_look(settings.appearance());
+        pv.clock = crate::clock::Clock::now();
+        pv.report = crate::weather::current();
+        pv.media = crate::media::current();
+        pv.island.player = pv.media.active;
+        pv.motion.set_music(pv.media.active && pv.media.playing && settings.music);
+        pv.motion.set_playing(pv.media.active && pv.media.playing);
+        pv.island.retarget();
+        let moving_island = pv.island.animating() || pv.motion.animating();
+        if moving_island {
+            pv.island.step(dt);
+            pv.motion.step(dt);
+            if !pv.island.animating() {
+                pv.island.w.snap();
+                pv.island.h.snap();
+            }
+        }
+        let shown = crate::gfx::Preview { island: &pv.island, clock: &pv.clock, report: &pv.report, media: &pv.media, motion: &pv.motion, stats: &pv.stats, time: ui.born.elapsed().as_secs_f32() };
+        let scene = SettingsScene { layout: &ui.layout, view: &ui.view, motion: &ui.motion, preview: Some(shown) };
         let _ = ui.gfx.draw_settings(&scene, ui.scale);
-        (ui.motion.animating(), ui.view.edit.is_some())
+        (ui.motion.animating() || moving_island, ui.view.edit.is_some())
     });
     unsafe {
         match moving {

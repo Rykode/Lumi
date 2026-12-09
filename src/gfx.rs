@@ -17,7 +17,7 @@ use windows::{
 };
 
 mod dashboard;
-pub use dashboard::settings_ui::SettingsScene;
+pub use dashboard::settings_ui::{Preview, SettingsScene};
 pub use dashboard::setup_ui::SetupScene;
 mod icons;
 mod live_ui;
@@ -703,12 +703,21 @@ impl Gfx {
     }
 
     pub fn render(&self, scene: &Scene, scale: f32) -> Result<()> {
-        let Scene { island, clock, motion, media, time, .. } = *scene;
         unsafe {
-            let (l, t, r, b) = island.rect();
-
             self.ctx.BeginDraw();
             self.ctx.Clear(Some(&TRANSPARENT));
+        }
+        self.island_layers(scene, scale)?;
+        unsafe { self.ctx.EndDraw(None, None) }
+    }
+
+    /// Draws the island (and what is open in it) into the frame being drawn, with its canvas's top left at the
+    /// origin set now (`self.origin`) and the transform cleared to it.
+    pub(super) fn island_layers(&self, scene: &Scene, scale: f32) -> Result<()> {
+        let Scene { island, clock, motion, media, time, .. } = *scene;
+        self.clear_pose();
+        unsafe {
+            let (l, t, r, b) = island.rect();
 
             self.brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
             // While music plays the closed island's bottom edge ripples; open, it is flat.
@@ -845,9 +854,8 @@ impl Gfx {
                 self.dashboard(scene, (mid, top, half, height), scale);
             }
             self.floating(scene, (mid, top), scale);
-
-            self.ctx.EndDraw(None, None)
         }
+        Ok(())
     }
 }
 
@@ -1636,7 +1644,13 @@ mod preview {
         let (w, h) = crate::settings::ui::frame(&layout, scale);
         let mut gfx = Gfx::new(None, w, h, scale).expect("gfx");
         gfx.set_look(crate::theme::look(theme));
-        gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion }, scale).expect("render");
+        let mut island = Island::with_look(view.settings.style, view.settings.appearance());
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let (clock, closed, report, shown_media, numbers) = (Clock::fixed("12:44"), settled(false, "12:44"), weather(), media(true), stats());
+        let preview = Preview { island: &island, clock: &clock, report: &report, media: &shown_media, motion: &closed, stats: &numbers, time: 0.4 };
+        gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion, preview: Some(preview) }, scale).expect("render");
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
 
@@ -1682,7 +1696,13 @@ mod preview {
         }
         let (w, h) = crate::settings::ui::frame(&layout, scale);
         let gfx = Gfx::new(None, w, h, scale).expect("gfx");
-        gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion }, scale).expect("render");
+        let mut island = Island::with_look(view.settings.style, view.settings.appearance());
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let (clock, closed, report, shown_media, numbers) = (Clock::fixed("12:44"), settled(false, "12:44"), weather(), media(true), stats());
+        let preview = Preview { island: &island, clock: &clock, report: &report, media: &shown_media, motion: &closed, stats: &numbers, time: 0.4 };
+        gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion, preview: Some(preview) }, scale).expect("render");
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
 
