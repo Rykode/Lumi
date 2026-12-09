@@ -448,6 +448,15 @@ pub fn remove_extra(hwnd: HWND) {
     EXTRAS.with(|e| e.borrow_mut().remove(k));
 }
 
+/// Closes an extra window and forgets its state. It is destroyed while it is still known as an extra, because
+/// the main window's destroy message ends the program and this one's must not.
+pub fn close_extra(hwnd: HWND) {
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+    remove_extra(hwnd);
+}
+
 /// Reads or changes the state of extra window number `k`.
 pub fn with_extra<R>(k: usize, f: impl FnOnce(&mut Island, &mut f32) -> R) -> Option<R> {
     EXTRAS.with(|e| e.borrow_mut().get_mut(k).map(|x| f(&mut x.island, &mut x.scale)))
@@ -1317,6 +1326,22 @@ mod tests {
             SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(LPARAM(0x0014_0000 | 400)));
         }
         assert!(with_island(|i| !i.expanded()));
+    }
+
+    #[test]
+    fn closing_an_island_on_another_screen_does_not_quit_the_program() {
+        let main = create().unwrap();
+        let extra = create_extra().unwrap();
+        add_extra(extra, Island::new(Style::Notch), 1.0);
+        close_extra(extra);
+        unsafe {
+            let mut msg = MSG::default();
+            assert!(!PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE).as_bool(), "no quit was posted");
+            assert!(!IsWindow(Some(extra)).as_bool(), "the window is gone");
+            let _ = DestroyWindow(main);
+            // Clear the quit the main window's own destroy posts.
+            while PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE).as_bool() {}
+        }
     }
 
     #[test]

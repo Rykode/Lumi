@@ -44,10 +44,7 @@ impl Screens {
                 k += 1;
             } else {
                 let gone = self.list.remove(k);
-                window::remove_extra(gone.hwnd);
-                unsafe {
-                    let _ = DestroyWindow(gone.hwnd);
-                }
+                window::close_extra(gone.hwnd);
             }
         }
         for monitor in wanted {

@@ -119,8 +119,14 @@ fn draw() {
     });
 }
 
+/// Ends the list with `choice`. The first answer stands: letting go of the mouse capture afterwards
+/// reports a capture change, which must not turn a pick into "nothing".
 fn finish(choice: Option<usize>) {
-    with_state(|s| s.done = Some(choice));
+    with_state(|s| {
+        if s.done.is_none() {
+            s.done = Some(choice);
+        }
+    });
 }
 
 extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -282,6 +288,39 @@ mod tests {
         assert_eq!(spots[0], (PAD + TITLE_H, ROW_H));
         assert_eq!(spots[2].1, RULE_H);
         assert_eq!(height, spots[3].0 + ROW_H + PAD);
+    }
+
+    /// Picks a row with the mouse the way a user does, from another thread while the list runs.
+    #[test]
+    fn a_click_on_a_row_picks_it() {
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SendMessageW, WM_LBUTTONDOWN, WM_MOUSEMOVE};
+        let items = sample();
+        let (spots, _) = rows(&items);
+        // The list opens on the screen the pointer is on, at that screen's scale.
+        let scale = unsafe {
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let monitor = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+            let (mut dx, mut dy) = (96u32, 96u32);
+            let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+            dx as f32 / 96.0
+        };
+        let y = ((spots[3].0 + spots[3].1 / 2.0 + SHADOW) * scale) as isize;
+        let x = ((100.0 + SHADOW) * scale) as isize;
+        let clicker = std::thread::spawn(move || unsafe {
+            let at = LPARAM(x | (y << 16));
+            for _ in 0..300 {
+                if let Ok(list) = FindWindowW(w!("LumiPicker"), PCWSTR::null()) {
+                    SendMessageW(list, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at));
+                    SendMessageW(list, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(at));
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+        let picked = choose("test", items);
+        clicker.join().unwrap();
+        assert_eq!(picked, Some(3), "the pick survives letting go of the mouse");
     }
 
     #[test]

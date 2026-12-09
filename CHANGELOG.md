@@ -5,6 +5,14 @@ GitHub release says.
 
 ## [Unreleased]
 
+### Fixed
+- Turning "Show on every screen" off no longer quits the whole app: closing an island on another screen was
+  taken for closing the main one
+- The lists that open from Settings ("Hide behind these apps", "Folders watched for downloads") can be clicked
+  again: the pick was lost as the list let go of the mouse
+- The hot-reload script runs each copy as `lumi.exe`, so Windows no longer shows `lumi-115.exe`
+- Windows lists the program as just "Lumi"
+
 ## [1.0.0] - 2026-12-09
 
 The first release.
