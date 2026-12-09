@@ -983,7 +983,7 @@ impl Fonts {
             side_num: numerals(500.0, 12.0)?,
             m3_time: font(&f6, w!("Segoe UI Black"), 900.0, 36.0 * scale)?,
             m3_date: words(650.0, 14.0)?,
-            m3_temp: font(&f6, w!("Segoe UI Black"), 900.0, 24.0 * scale)?,
+            m3_temp: font(&f6, w!("Segoe UI Black"), 900.0, 27.0 * scale)?,
             greeting: words(500.0, 12.0)?,
             label: words(400.0, 12.0)?,
             track: words(500.0, 14.0)?,
