@@ -1727,7 +1727,7 @@ mod preview {
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
-        shots.push(("expressive", render_look(false, 3.0, crate::island::Appearance { notch: (220.0, 45.0), ..Default::default() })));
+        shots.push(("expressive", render_look(false, 3.0, crate::island::Appearance { notch: (180.0, 45.0), ..Default::default() })));
         shots.push(("open_round", render_look(true, 2.0, crate::island::Appearance { corner: 3.0, ..Default::default() })));
         shots.push(("expressive_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), ..Default::default() })));
         shots.push(("nudge", render_look(false, 3.0, crate::island::Appearance { autohide: true, ..Default::default() })));
