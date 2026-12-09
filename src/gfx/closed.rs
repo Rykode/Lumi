@@ -6,6 +6,8 @@ use super::design::ds;
 
 /// The room between the groups, and between the weather icon and its number.
 const GAP: f32 = 14.0;
+/// The smaller room between the date and the time.
+const DATE_GAP: f32 = 4.0;
 const ICON: f32 = 18.0;
 const ICON_GAP: f32 = 4.0;
 
@@ -38,7 +40,11 @@ impl Gfx {
 
         let sides = look.flanks && crate::settings::get().flanks;
         let date = clock.day.clone();
-        let date_w = wide(&date, &fonts.closed_date);
+        // The date lies on its side, reading upwards, a little taller than the digits it stands against; it is
+        // shrunk when it would be longer than that.
+        let date_len = wide(&date, &fonts.closed_date);
+        let date_f = (cap(time_font) * 1.45 / date_len.max(1.0)).min(1.0);
+        let date_w = cap(&fonts.closed_date) * date_f;
         let weather = match scene.report {
             Report::Ready(report) if sides => {
                 let temp: Vec<u16> = format!("{}\u{b0}", crate::settings::temp(report.temp)).encode_utf16().collect();
@@ -50,13 +56,16 @@ impl Gfx {
 
         // The groups close together in a row in the middle, drawn at one size and scaled to fit the notch.
         let widths: Vec<f32> = if sides { [Some(date_w), Some(time_w), weather.as_ref().map(|w| w.2)].into_iter().flatten().collect() } else { vec![time_w] };
-        let total = widths.iter().sum::<f32>() + GAP * (widths.len() - 1) as f32;
+        // The date stands close to the time; the weather has a little more room.
+        let gaps: Vec<f32> = if sides { vec![DATE_GAP, GAP] } else { vec![] };
+        let total = widths.iter().sum::<f32>() + gaps.iter().take(widths.len() - 1).sum::<f32>();
         let k = (h / crate::island::CLOSED_HEIGHT).min(w / (total + 16.0));
         let pose = Pose { scale: pose.scale * k, ..pose };
         let mut x = mid - total / 2.0;
+        let mut after = gaps.into_iter();
         let mut place = |width: f32| {
             let at = x;
-            x += width + GAP;
+            x += width + after.next().unwrap_or(0.0);
             at
         };
 
@@ -65,7 +74,14 @@ impl Gfx {
         let base = cy + cap(time_font) / 2.0;
         if sides {
             let left = place(date_w);
-            self.text_at(&date, &fonts.closed_date, ds::TEXT_2, alpha, (px(left), px(base)), Align::Left);
+            // Turned a quarter to the left about the middle of its right edge, so it reads upwards.
+            let pivot = (px(left + date_w), px(cy));
+            let p = pose_matrix(centre, pose);
+            let f = date_f;
+            self.set_matrix(Matrix3x2 { m11: 0.0, m12: -f * p.m11, m21: f * p.m22, m22: 0.0, m31: (pivot.0 - f * pivot.1) * p.m11 + p.m31, m32: (pivot.1 + f * pivot.0) * p.m22 + p.m32 });
+            let start = pivot.0 - px(date_len) / 2.0;
+            self.text_at(&date, &fonts.closed_date, ds::TEXT_2, alpha, (start, pivot.1), Align::Left);
+            self.set_pose_at(centre, pose);
         }
 
         let left = place(time_w);
