@@ -1,5 +1,5 @@
 use super::*;
-use crate::dashboard::NOTES;
+use crate::dashboard::notes;
 
 impl Gfx {
     /// The note row on the dashboard: the saved note, or the field it is being edited in.
@@ -7,7 +7,7 @@ impl Gfx {
         if a <= 0.0 {
             return;
         }
-        let c = NOTES;
+        let c = notes();
         self.begin_card(&c, o, a, pose);
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);

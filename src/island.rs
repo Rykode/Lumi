@@ -10,7 +10,10 @@ use crate::spring::Spring;
 pub const CANVAS_W: f32 = 680.0;
 pub const CANVAS_H: f32 = 628.0;
 
-const EXPANDED: (f32, f32) = (520.0, 302.0 + dashboard::BAR);
+/// The size of the open island with nothing opened under the player.
+fn expanded() -> (f32, f32) {
+    (dashboard::open_width(), 302.0 + dashboard::BAR)
+}
 /// What shows of the island while it is hidden: a small wide bar at the top.
 const NUDGE: (f32, f32) = (72.0, 4.0);
 /// The area around it that brings the notch out, and how long the pointer stays before it opens.
@@ -51,6 +54,8 @@ impl Wave {
 pub struct Appearance {
     /// The closed notch and pill, in DIPs.
     pub notch: (f32, f32),
+    /// The width of the open body.
+    pub open_w: f32,
     pub pill: (f32, f32),
     /// The gap above the pill.
     pub margin: f32,
@@ -70,7 +75,7 @@ pub const EXPRESSIVE_HEIGHT: f32 = 56.0;
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { notch: (180.0, 30.0), pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5, autohide: false, wave: 1.0 }
+        Self { notch: (180.0, 30.0), open_w: dashboard::DEFAULT_OPEN_W, pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5, autohide: false, wave: 1.0 }
     }
 }
 
@@ -160,6 +165,7 @@ impl Island {
     }
 
     pub fn with_look(style: Style, look: Appearance) -> Self {
+        dashboard::set_open_width(look.open_w);
         let (w, h) = style.collapsed_size(&look);
         let damping = look.damping();
         // Slightly under-damped so it overshoots a little.
@@ -228,7 +234,7 @@ impl Island {
     /// How much shorter the body is on a page than on the dashboard: pages are one card, with no
     /// room needed below it.
     fn trim(&self) -> f32 {
-        if self.page == Page::Dashboard { 0.0 } else { EXPANDED.1 - (dashboard::CLIP_CARD.y + dashboard::CLIP_CARD.h + dashboard::EDGE) }
+        if self.page == Page::Dashboard { 0.0 } else { expanded().1 - (dashboard::clip_card().y + dashboard::clip_card().h + dashboard::EDGE) }
     }
 
     pub fn collapsed_height(&self) -> f32 {
@@ -396,6 +402,7 @@ impl Island {
     /// Applies new sizes and springiness; the body animates to them.
     pub fn set_look(&mut self, look: Appearance) {
         self.look = look;
+        dashboard::set_open_width(look.open_w);
         let damping = look.damping();
         self.w.damping = damping;
         self.h.damping = damping;
@@ -408,7 +415,7 @@ impl Island {
     /// How far the floating buttons have appeared: 0 until the body is nearly open, then 1.
     /// They join the window region as soon as this is above 0, so nothing is clipped while it fades in.
     pub fn floating(&self) -> f32 {
-        ((self.w.value - 504.0) / 10.0).clamp(0.0, 1.0)
+        ((self.w.value - (dashboard::open_width() - 16.0)) / 10.0).clamp(0.0, 1.0)
     }
 
     pub fn retarget(&mut self) {
@@ -431,8 +438,8 @@ impl Island {
             self.last_glance = glance;
         }
         let (w, h) = match (self.expanded(), self.glance) {
-            (true, Some(glance)) => (520.0, GLANCE_Y + self.glance_card(glance).h + 12.0 - self.shift()),
-            (true, None) => (EXPANDED.0, EXPANDED.1 - self.shift() - self.trim()),
+            (true, Some(glance)) => (dashboard::open_width(), GLANCE_Y + self.glance_card(glance).h + 12.0 - self.shift()),
+            (true, None) => (expanded().0, expanded().1 - self.shift() - self.trim()),
             _ => self.live.unwrap_or_else(|| self.rest_size()),
         };
         self.w.target = w;
@@ -455,7 +462,7 @@ impl Island {
     /// 0.0 collapsed .. 1.0 expanded.
     pub fn progress(&self) -> f32 {
         let min_h = self.collapsed_height();
-        ((self.h.value - min_h) / (EXPANDED.1 - self.shift() - self.trim() - min_h)).clamp(0.0, 1.0)
+        ((self.h.value - min_h) / (expanded().1 - self.shift() - self.trim() - min_h)).clamp(0.0, 1.0)
     }
 
     /// Body rect in DIPs inside the canvas: (left, top, right, bottom).
@@ -632,7 +639,7 @@ mod tests {
         island.page = Page::Clipboard;
         island.retarget();
         assert_eq!(island.glance, None);
-        let page_height = dashboard::CLIP_CARD.y + dashboard::CLIP_CARD.h + dashboard::EDGE;
+        let page_height = dashboard::clip_card().y + dashboard::clip_card().h + dashboard::EDGE;
         assert_eq!(island.h.target, page_height, "a page ends right under its card");
         island.w.snap();
         island.h.snap();
@@ -650,7 +657,7 @@ mod tests {
     fn floating_buttons_wait_for_the_body_to_open() {
         let mut island = Island::new(Style::Notch);
         assert_eq!(island.floating(), 0.0);
-        island.w.value = 520.0;
+        island.w.value = dashboard::open_width();
         assert_eq!(island.floating(), 1.0);
         island.w.value = 480.0;
         assert_eq!(island.floating(), 0.0);
@@ -664,7 +671,7 @@ mod tests {
         assert_eq!((island.w.target, island.h.target), (250.0, 34.0));
         island.hovered = true;
         island.retarget();
-        assert_eq!((island.w.target, island.h.target), EXPANDED, "hovering opens the dashboard instead");
+        assert_eq!((island.w.target, island.h.target), expanded(), "hovering opens the dashboard instead");
         island.hovered = false;
         island.live = None;
         island.retarget();
@@ -685,7 +692,7 @@ mod tests {
         }
         island.hovered = true;
         island.retarget();
-        assert_eq!(island.w.target, EXPANDED.0, "open, the wings are gone");
+        assert_eq!(island.w.target, expanded().0, "open, the wings are gone");
     }
 
     #[test]
@@ -706,12 +713,12 @@ mod tests {
         // Other pages have their own height, whether or not there is a player.
         island.page = Page::Clipboard;
         island.retarget();
-        assert_eq!(island.h.target, dashboard::CLIP_CARD.y + dashboard::CLIP_CARD.h + dashboard::EDGE);
+        assert_eq!(island.h.target, dashboard::clip_card().y + dashboard::clip_card().h + dashboard::EDGE);
     }
 
     #[test]
     fn the_chosen_sizes_gap_roundness_and_bounce_are_followed() {
-        let look = Appearance { notch: (220.0, 40.0), pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0, autohide: false, wave: 1.0 };
+        let look = Appearance { notch: (220.0, 40.0), open_w: dashboard::DEFAULT_OPEN_W, pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0, autohide: false, wave: 1.0 };
         let mut island = Island::with_look(Style::Notch, look);
         assert_eq!((island.w.value, island.h.value), (220.0, 40.0));
         assert_eq!(island.top_margin(), 0.0);

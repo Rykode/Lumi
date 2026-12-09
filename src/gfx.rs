@@ -1729,6 +1729,8 @@ mod preview {
         }
         shots.push(("expressive", render_look(false, 3.0, crate::island::Appearance { notch: (180.0, 45.0), ..Default::default() })));
         shots.push(("open_round", render_look(true, 2.0, crate::island::Appearance { corner: 3.0, ..Default::default() })));
+        shots.push(("open_480", render_look(true, 2.0, crate::island::Appearance { open_w: 480.0, ..Default::default() })));
+        shots.push(("open_570", render_look(true, 2.0, crate::island::Appearance { open_w: 570.0, ..Default::default() })));
         shots.push(("expressive_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), ..Default::default() })));
         shots.push(("nudge", render_look(false, 3.0, crate::island::Appearance { autohide: true, ..Default::default() })));
         shots.push(("slide_dip", render_slide_dip(2.0, 6.0, 1.0)));

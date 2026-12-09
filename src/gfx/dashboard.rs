@@ -59,7 +59,7 @@ impl Gfx {
         };
         // The pages slide: the dashboard leaves to the left as the clipboard comes in from the right.
         let page = scene.motion.page.value.clamp(0.0, (layout::Page::ALL.len() - 1) as f32);
-        let o = Origin { mid: mid - page * layout::SLIDE, ..home };
+        let o = Origin { mid: mid - page * layout::slide(), ..home };
         // A page is drawn while any of it is on screen.
         let near = |index: f32| (page - index).abs() < 0.999;
         let dash = |c: &Card| if near(0.0) { visible(c) } else { 0.0 };
@@ -71,25 +71,25 @@ impl Gfx {
         let bubble = |t: layout::Target| scene.motion.bubbles.scale(t);
 
         let motion = scene.motion;
-        self.clock_card(scene, o, dash(&layout::CLOCK), pop(motion.open_time.value, bubble(layout::Target::Card(layout::Glance::Clock))));
+        self.clock_card(scene, o, dash(&layout::clock()), pop(motion.open_time.value, bubble(layout::Target::Card(layout::Glance::Clock))));
         // The weather and system cards trail the clock.
-        self.weather_card(scene, o, dash(&layout::WEATHER), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Glance::Weather))));
-        self.system_card(scene, o, dash(&layout::SYSTEM), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Glance::System))));
-        self.media_panel(scene, o, if scene.island.player { dash(&layout::MEDIA) } else { 0.0 }, pop(motion.open_date.value, bubble(layout::Target::Player)));
+        self.weather_card(scene, o, dash(&layout::weather()), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Glance::Weather))));
+        self.system_card(scene, o, dash(&layout::system()), pop(motion.open_date.value, bubble(layout::Target::Card(layout::Glance::System))));
+        self.media_panel(scene, o, if scene.island.player { dash(&layout::media()) } else { 0.0 }, pop(motion.open_date.value, bubble(layout::Target::Player)));
         let glances = Origin { top: o.top - shift, ..o };
-        self.notes_widget(scene, glances, dash(&layout::NOTES), pop(motion.open_date.value, bubble(layout::Target::NoteCard)));
+        self.notes_widget(scene, glances, dash(&layout::notes()), pop(motion.open_date.value, bubble(layout::Target::NoteCard)));
         let glance = scene.island.glance.unwrap_or(scene.island.last_glance);
         // The first row shows as soon as it is inside the body; the list under it as the body grows.
         let (first, full) = (dash(&glance.card()), dash(&scene.island.glance_card(glance)));
         self.glance_panel(scene, glances, first, full, pop(motion.open_date.value, 1.0));
-        let incoming = Origin { mid: mid + (1.0 - page) * layout::SLIDE, ..home };
-        self.clipboard_page(scene, incoming, if near(1.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
-        let agents = Origin { mid: mid + (2.0 - page) * layout::SLIDE, ..home };
-        self.agents_page(scene, agents, if near(2.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
-        let files = Origin { mid: mid + (4.0 - page) * layout::SLIDE, ..home };
-        self.files_page(scene, files, if near(4.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
-        let calendar = Origin { mid: mid + (3.0 - page) * layout::SLIDE, ..home };
-        self.calendar_page(scene, calendar, if near(3.0) { visible(&layout::CLIP_CARD) } else { 0.0 }, pop(1.0, 1.0));
+        let incoming = Origin { mid: mid + (1.0 - page) * layout::slide(), ..home };
+        self.clipboard_page(scene, incoming, if near(1.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let agents = Origin { mid: mid + (2.0 - page) * layout::slide(), ..home };
+        self.agents_page(scene, agents, if near(2.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let files = Origin { mid: mid + (4.0 - page) * layout::slide(), ..home };
+        self.files_page(scene, files, if near(4.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let calendar = Origin { mid: mid + (3.0 - page) * layout::slide(), ..home };
+        self.calendar_page(scene, calendar, if near(3.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
         if masked {
             unsafe { self.ctx.PopLayer() };
         }
@@ -163,7 +163,7 @@ impl Gfx {
     /// track, with a thumb between them. The wave flattens when paused.
     fn progress_wave(&self, scene: &Scene, o: Origin, a: f32) {
         let (media, accent) = (scene.media, self.look.accent);
-        let c = layout::MEDIA;
+        let c = layout::media();
         let s = o.scale;
         let (x0, x1, cy) = (c.x + 72.0, c.x + 292.0, c.y + 52.0);
         let amplitude = 3.0 * scene.motion.wave.value.clamp(0.0, 1.0);
@@ -221,7 +221,7 @@ impl Gfx {
         if a <= 0.0 {
             return;
         }
-        let c = layout::MEDIA;
+        let c = layout::media();
         let tones = Tones::of(self.look.accent);
         let m = self.begin_card(&c, o, a, pose);
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
@@ -241,14 +241,15 @@ impl Gfx {
             (true, "", artist) => ("Unknown title", artist),
             (true, title, artist) => (title, artist),
         };
-        let title = self.cached_fit(1, title, &fonts.track, 220.0, s);
+        let text_w = layout::media_text_w();
+        let title = self.cached_fit(1, title, &fonts.track, text_w, s);
         self.text_at(&title, &fonts.track, white, a, o.at(left, c.y + 24.0), Align::Left);
         // The times take the right end of the artist's line; the artist gets what is left.
-        let mut artist_room = 220.0;
+        let mut artist_room = text_w;
         if media.active && media.duration_ms > 0 {
             let times = utf16(&format!("{} / {}", crate::media::clock_text(media.position_now()), crate::media::clock_text(media.duration_ms)));
             artist_room -= self.measure(&times, &fonts.side_num) / s + 10.0;
-            self.text_at(&times, &fonts.side_num, muted, a, o.at(left + 220.0, c.y + 41.0), Align::Right);
+            self.text_at(&times, &fonts.side_num, muted, a, o.at(left + text_w, c.y + 41.0), Align::Right);
         }
         let artist = self.cached_fit(2, artist, &fonts.label, artist_room.max(40.0), s);
         self.text_at(&artist, &fonts.label, muted, a, o.at(left, c.y + 41.0), Align::Left);
@@ -296,7 +297,7 @@ impl Gfx {
         if a <= 0.0 {
             return;
         }
-        let c = layout::CLOCK;
+        let c = layout::clock();
         let lit = scene.island.glance == Some(layout::Glance::Clock);
         let tones = Tones::of(self.look.accent);
         let m = self.begin_card_with(&c, o, a, pose, if lit { tones.primary_lit } else { tones.primary });
@@ -309,7 +310,8 @@ impl Gfx {
         // The time is left-aligned; a long 12-hour time is scaled down to fit.
         let hops: Vec<f32> = scene.motion.hops.iter().map(|s| s.value).collect();
         let time_w = self.time_width(&clock.time, &fonts.big) / o.scale;
-        let fit = (168.0 / time_w.max(1.0)).min(1.0);
+        let inner = c.w - 32.0;
+        let fit = (inner / time_w.max(1.0)).min(1.0);
         let center = o.at(left + time_w * fit / 2.0, c.y + 80.0);
         let about = (center.0, center.1 - 0.35 * fonts.big.hour.px);
         self.set_matrix(then(pose_matrix(about, Pose { scale: fit, dy: 0.0 }), m));
@@ -321,7 +323,7 @@ impl Gfx {
         self.text_up(&utf16(&format!("Week {}", clock.week)), &fonts.side_text, muted, a * 0.8, o.at(c.x + c.w - 17.0, c.y + 52.0), m);
 
         // The week, with today in a circle.
-        let cell = 168.0 / 7.0;
+        let cell = inner / 7.0;
         for (i, initial) in clock.initials.iter().enumerate().take(7) {
             let x = left + cell * (i as f32 + 0.5);
             let today = i == clock.weekday;
@@ -339,7 +341,7 @@ impl Gfx {
         if a <= 0.0 {
             return;
         }
-        let c = layout::WEATHER;
+        let c = layout::weather();
         let lit = scene.island.glance == Some(layout::Glance::Weather);
         let tones = Tones::of(self.look.accent);
         self.begin_card_with(&c, o, a, pose, if lit { tones.tertiary_lit } else { tones.tertiary });
@@ -380,7 +382,7 @@ impl Gfx {
         if a <= 0.0 {
             return;
         }
-        let c = layout::SYSTEM;
+        let c = layout::system();
         let lit = scene.island.glance == Some(layout::Glance::System);
         let tones = Tones::of(self.look.accent);
         self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });

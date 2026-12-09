@@ -87,7 +87,7 @@ impl Gfx {
         if a <= 0.0 {
             return;
         }
-        let c = layout::CLIP_CARD;
+        let c = layout::clip_card();
         let m = self.begin_card(&c, o, a, pose);
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
@@ -105,7 +105,7 @@ impl Gfx {
 
         self.search_field(scene, o, a);
 
-        let button = layout::CLIP_CLEAR;
+        let button = layout::clip_clear();
         place(&button, scene.motion.bubbles.scale(Target::ClipClear));
         self.fill_round(o.at(button.x, button.y), (button.w * scale, button.h * scale), button.h / 2.0 * scale, look.track, a * 0.8);
         self.text_at(&utf16("Clear"), &fonts.side_text, white, a, o.at(button.x + button.w / 2.0, button.y + button.h / 2.0 + 4.5), Align::Center);
@@ -191,7 +191,7 @@ impl Gfx {
     fn search_field(&self, scene: &Scene, o: Origin, a: f32) {
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
-        let (f, scale) = (layout::CLIP_SEARCH, o.scale);
+        let (f, scale) = (layout::clip_search(), o.scale);
         let radius = f.h / 2.0 * scale;
         self.fill_round(o.at(f.x, f.y), (f.w * scale, f.h * scale), radius, look.card_active, a);
         let ink_y = f.y + f.h / 2.0 + 4.5;

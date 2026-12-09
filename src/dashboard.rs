@@ -13,17 +13,58 @@ pub const BAR: f32 = 42.0;
 pub const EDGE: f32 = 12.0;
 pub const GAP: f32 = 8.0;
 
-pub const CLOCK: Card = Card { x: -248.0, y: 14.0 + BAR, w: 200.0, h: 140.0 };
-pub const WEATHER: Card = Card { x: -40.0, y: 14.0 + BAR, w: 152.0, h: 140.0 };
-pub const SYSTEM: Card = Card { x: 120.0, y: 14.0 + BAR, w: 128.0, h: 140.0 };
+/// The width of the open body, which the user can change, and what is laid out inside it.
+pub const DEFAULT_OPEN_W: f32 = 520.0;
+pub const OPEN_W_RANGE: (f32, f32) = (480.0, 570.0);
+static OPEN_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(DEFAULT_OPEN_W.to_bits());
+
+/// Sets the width of the open body (held to its range).
+pub fn set_open_width(w: f32) {
+    OPEN_W.store(w.clamp(OPEN_W_RANGE.0, OPEN_W_RANGE.1).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The width of the open body.
+pub fn open_width() -> f32 {
+    f32::from_bits(OPEN_W.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Half the width of what is laid out inside the open body: 248 at the default width.
+pub fn half() -> f32 {
+    (open_width() - 2.0 * EDGE) / 2.0
+}
+
+/// How much wider than the default the cards of the top row are.
+fn stretch() -> f32 {
+    (2.0 * half() - 2.0 * GAP) / 480.0
+}
+
+pub fn clock() -> Card {
+    Card { x: -half(), y: 14.0 + BAR, w: 200.0 * stretch(), h: 140.0 }
+}
+pub fn weather() -> Card {
+    Card { x: -half() + clock().w + GAP, y: 14.0 + BAR, w: 152.0 * stretch(), h: 140.0 }
+}
+pub fn system() -> Card {
+    let w = 128.0 * stretch();
+    Card { x: half() - w, y: 14.0 + BAR, w, h: 140.0 }
+}
 /// The music player, a full-width row under the other cards.
-pub const MEDIA: Card = Card { x: -248.0, y: 162.0 + BAR, w: 496.0, h: 66.0 };
+pub fn media() -> Card {
+    Card { x: -half(), y: 162.0 + BAR, w: 2.0 * half(), h: 66.0 }
+}
+/// The room the title and the progress line have in the player row: what is left of its width after the cover
+/// at the left and the buttons at the right.
+pub fn media_text_w() -> f32 {
+    2.0 * half() - 276.0
+}
 /// How far the glances (and the bottom of the body) move up when the player row is not shown.
-pub const PLAYER_SHIFT: f32 = MEDIA.h + 8.0;
+pub const PLAYER_SHIFT: f32 = 66.0 + 8.0;
 /// Where a glance starts: under the player row.
 pub const GLANCE_Y: f32 = 298.0 + BAR;
 /// The note, a full-width row under the player.
-pub const NOTES: Card = Card { x: -248.0, y: 236.0 + BAR, w: 496.0, h: 54.0 };
+pub fn notes() -> Card {
+    Card { x: -half(), y: 236.0 + BAR, w: 2.0 * half(), h: 54.0 }
+}
 
 /// More detail for one part of the dashboard, shown under the player when its card is clicked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,15 +87,15 @@ impl Glance {
     }
 
     pub fn card(self) -> Card {
-        Card { x: -248.0, y: GLANCE_Y, w: 496.0, h: self.height() }
+        Card { x: -half(), y: GLANCE_Y, w: 2.0 * half(), h: self.height() }
     }
 
     /// The card that opens this glance, if any.
     pub fn source(self) -> Option<Card> {
         match self {
-            Glance::Clock => Some(CLOCK),
-            Glance::Weather => Some(WEATHER),
-            Glance::System => Some(SYSTEM),
+            Glance::Clock => Some(clock()),
+            Glance::Weather => Some(weather()),
+            Glance::System => Some(system()),
             Glance::Music => None,
         }
     }
@@ -72,11 +113,12 @@ impl Button {
 
     /// Centre of the button and the radius that hits it, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
-        let y = MEDIA.y + 33.0;
+        let m = media();
+        let (y, right) = (m.y + 33.0, m.x + m.w);
         match self {
-            Button::Previous => (MEDIA.x + 380.0, y, 15.0),
-            Button::PlayPause => (MEDIA.x + 426.0, y, 19.0),
-            Button::Next => (MEDIA.x + 472.0, y, 15.0),
+            Button::Previous => (right - 116.0, y, 15.0),
+            Button::PlayPause => (right - 70.0, y, 19.0),
+            Button::Next => (right - 24.0, y, 15.0),
         }
     }
 }
@@ -101,7 +143,10 @@ impl Slider {
 }
 
 /// The music progress line in the player.
-pub const SEEK: Slider = Slider { x0: MEDIA.x + 72.0, x1: MEDIA.x + 292.0, y: MEDIA.y + 52.0 };
+pub fn seek() -> Slider {
+    let m = media();
+    Slider { x0: m.x + 72.0, x1: m.x + 72.0 + media_text_w(), y: m.y + 52.0 }
+}
 /// Height of the volume glance's first row; the audio sources open below it.
 pub const GLANCE_HEADER: f32 = 54.0;
 pub const SOURCE_ROW: f32 = 26.0;
@@ -113,18 +158,25 @@ pub fn sources_height(rows: usize) -> f32 {
 }
 
 /// The music app's volume, in the volume glance's first row.
-pub const VOLUME: Slider = Slider { x0: -248.0 + 58.0, x1: -248.0 + 352.0, y: GLANCE_Y + GLANCE_HEADER / 2.0 };
+pub fn volume() -> Slider {
+    Slider { x0: -half() + 58.0, x1: half() - 144.0, y: GLANCE_Y + GLANCE_HEADER / 2.0 }
+}
 
 /// One audio source's volume, in the list that opens under the first row.
 pub fn source_slider(i: usize) -> Slider {
-    Slider { x0: -248.0 + 130.0, x1: -248.0 + 352.0, y: GLANCE_Y + GLANCE_HEADER + 8.0 + SOURCE_ROW * (i as f32 + 0.5) }
+    Slider { x0: -half() + 130.0, x1: half() - 144.0, y: GLANCE_Y + GLANCE_HEADER + 8.0 + SOURCE_ROW * (i as f32 + 0.5) }
 }
 
 /// The arrow that opens the audio sources: centre and hit radius.
-pub const ARROW: (f32, f32, f32) = (-248.0 + 458.0, GLANCE_Y + GLANCE_HEADER / 2.0, 15.0);
+pub fn arrow() -> (f32, f32, f32) {
+    (half() - 38.0, GLANCE_Y + GLANCE_HEADER / 2.0, 15.0)
+}
 
 /// The city name on the weather card: clicking it changes the city.
-pub const CITY_LINE: Card = Card { x: WEATHER.x + 8.0, y: WEATHER.y + 96.0, w: 136.0, h: 24.0 };
+pub fn city_line() -> Card {
+    let w = weather();
+    Card { x: w.x + 8.0, y: w.y + 96.0, w: w.w - 16.0, h: 24.0 }
+}
 
 /// What a pointer is over.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -324,12 +376,14 @@ pub enum Floating {
 /// A page button: the tabs share the width of the top strip.
 pub fn tab(page: Page) -> Card {
     let count = Page::ALL.len() as f32;
-    let w = (496.0 - GAP * (count - 1.0)) / count;
-    Card { x: -248.0 + page.index() as f32 * (w + GAP), y: EDGE, w, h: 36.0 }
+    let w = (2.0 * half() - GAP * (count - 1.0)) / count;
+    Card { x: -half() + page.index() as f32 * (w + GAP), y: EDGE, w, h: 36.0 }
 }
 
 /// How far the pages slide when they change: the width of the body.
-pub const SLIDE: f32 = 520.0;
+pub fn slide() -> f32 {
+    open_width()
+}
 
 impl Floating {
     pub const ALL: [Floating; 6] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Settings];
@@ -341,7 +395,7 @@ impl Floating {
                 let t = tab(page);
                 (t.x + t.w / 2.0, t.y + t.h / 2.0, t.h / 2.0)
             }
-            Floating::Settings => (287.0, 25.0, 21.0),
+            Floating::Settings => (half() + 39.0, 25.0, 21.0),
         }
     }
 }
@@ -356,7 +410,7 @@ pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f3
     let mid = canvas_w / 2.0;
     Floating::ALL
         .into_iter()
-        .filter(|f| f.spot().0.abs() > 260.0)
+        .filter(|f| f.spot().0.abs() > half() + 12.0)
         .flat_map(|f| {
             let (cx, cy, r) = f.spot();
             let wide = r * BUBBLE_ROOM + grow;
@@ -367,7 +421,7 @@ pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f3
                     ((mid + cx + wide * a.cos()) * scale, ((cy + wide * a.sin()) * scale).max(0.0))
                 })
                 .collect();
-            let (from, to) = (mid + cx.signum() * 240.0, mid + cx);
+            let (from, to) = (mid + cx.signum() * (half() - 8.0), mid + cx);
             let strip = vec![(from * scale, (cy - r) * scale), (to * scale, (cy - r) * scale), (to * scale, (cy + r) * scale), (from * scale, (cy + r) * scale)];
             [circle, strip]
         })
@@ -375,24 +429,40 @@ pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f3
 }
 
 /// The clipboard page: one card holding a header and the newest entries.
-pub const CLIP_CARD: Card = Card { x: -248.0, y: 14.0 + BAR, w: 496.0, h: 214.0 };
-pub const CLIP_CLEAR: Card = Card { x: 248.0 - 82.0, y: 14.0 + BAR + 8.0, w: 70.0, h: 28.0 };
-pub const CLIP_SEARCH: Card = Card { x: -248.0 + 112.0, y: 14.0 + BAR + 8.0, w: 248.0 - 82.0 - 8.0 - (-248.0 + 112.0), h: 28.0 };
+pub fn clip_card() -> Card {
+    Card { x: -half(), y: 14.0 + BAR, w: 2.0 * half(), h: 214.0 }
+}
+pub fn clip_clear() -> Card {
+    Card { x: half() - 82.0, y: 14.0 + BAR + 8.0, w: 70.0, h: 28.0 }
+}
+pub fn clip_search() -> Card {
+    Card { x: -half() + 112.0, y: 14.0 + BAR + 8.0, w: 2.0 * half() - 202.0, h: 28.0 }
+}
 pub const CLIP_ROWS: usize = 4;
 
 /// The calendar page: month arrows beside the title, Today and Refresh at the right, and the grid.
-pub const CAL_PREV: Card = Card { x: -248.0 + 156.0, y: 14.0 + BAR + 9.0, w: 24.0, h: 26.0 };
-pub const CAL_NEXT: Card = Card { x: -248.0 + 184.0, y: 14.0 + BAR + 9.0, w: 24.0, h: 26.0 };
-pub const CAL_TODAY: Card = Card { x: 248.0 - 16.0 - 62.0, y: 14.0 + BAR + 9.0, w: 62.0, h: 26.0 };
-pub const CAL_REFRESH: Card = Card { x: 248.0 - 16.0 - 62.0 - 8.0 - 26.0, y: 14.0 + BAR + 9.0, w: 26.0, h: 26.0 };
-pub const CAL_GRID_X: f32 = -248.0 + 16.0;
+pub fn cal_prev() -> Card {
+    Card { x: -half() + 156.0, y: 14.0 + BAR + 9.0, w: 24.0, h: 26.0 }
+}
+pub fn cal_next() -> Card {
+    Card { x: -half() + 184.0, y: 14.0 + BAR + 9.0, w: 24.0, h: 26.0 }
+}
+pub fn cal_today() -> Card {
+    Card { x: half() - 78.0, y: 14.0 + BAR + 9.0, w: 62.0, h: 26.0 }
+}
+pub fn cal_refresh() -> Card {
+    Card { x: half() - 112.0, y: 14.0 + BAR + 9.0, w: 26.0, h: 26.0 }
+}
+pub fn cal_grid_x() -> f32 {
+    -half() + 16.0
+}
 pub const CAL_GRID_Y: f32 = 14.0 + BAR + 64.0;
 pub const CAL_CELL: (f32, f32) = (26.0, 23.0);
 
 /// The day under the pointer in the month grid, for a month that starts on weekday `first` (Monday 0)
 /// and has `days` days.
 pub fn calendar_day_at(dx: f32, dy: f32, first: usize, days: u32) -> Option<u32> {
-    let (col, row) = ((dx - CAL_GRID_X) / CAL_CELL.0, (dy - CAL_GRID_Y) / CAL_CELL.1);
+    let (col, row) = ((dx - cal_grid_x()) / CAL_CELL.0, (dy - CAL_GRID_Y) / CAL_CELL.1);
     if !(0.0..7.0).contains(&col) || !(0.0..6.0).contains(&row) {
         return None;
     }
@@ -401,11 +471,17 @@ pub fn calendar_day_at(dx: f32, dy: f32, first: usize, days: u32) -> Option<u32>
 }
 
 /// The reload button beside the tool's name on the Agents page.
-pub const AGENT_RELOAD: Card = Card { x: -248.0 + 148.0, y: 14.0 + BAR + 9.0, w: 26.0, h: 26.0 };
+pub fn agent_reload() -> Card {
+    Card { x: -half() + 148.0, y: 14.0 + BAR + 9.0, w: 26.0, h: 26.0 }
+}
 
 /// The buttons that connect the calendar, in the agenda column.
-pub const CAL_OPEN: Card = Card { x: -16.0, y: 14.0 + BAR + 152.0, w: 132.0, h: 28.0 };
-pub const CAL_PASTE: Card = Card { x: 124.0, y: 14.0 + BAR + 152.0, w: 108.0, h: 28.0 };
+pub fn cal_open() -> Card {
+    Card { x: -half() + 232.0, y: 14.0 + BAR + 152.0, w: 132.0, h: 28.0 }
+}
+pub fn cal_paste() -> Card {
+    Card { x: -half() + 372.0, y: 14.0 + BAR + 152.0, w: 108.0, h: 28.0 }
+}
 
 /// The Files page: the parked items in rows.
 pub const SHELF_ROWS: usize = 4;
@@ -416,7 +492,7 @@ pub fn shelf_row(i: usize) -> Card {
 }
 
 pub fn clip_row(i: usize) -> Card {
-    Card { x: -248.0 + 12.0, y: 14.0 + BAR + 46.0 + 40.0 * i as f32, w: 472.0, h: 36.0 }
+    Card { x: -half() + 12.0, y: 14.0 + BAR + 46.0 + 40.0 * i as f32, w: 2.0 * half() - 24.0, h: 36.0 }
 }
 
 /// Which parts of the open notch are drawn, and so can be hit.
@@ -459,7 +535,7 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         }
     }
     if shown.page == Page::Calendar {
-        for (card, hit) in [(CAL_PREV, Hit::CalendarPrev), (CAL_NEXT, Hit::CalendarNext), (CAL_TODAY, Hit::CalendarToday), (CAL_REFRESH, Hit::CalendarRefresh)] {
+        for (card, hit) in [(cal_prev(), Hit::CalendarPrev), (cal_next(), Hit::CalendarNext), (cal_today(), Hit::CalendarToday), (cal_refresh(), Hit::CalendarRefresh)] {
             if card.contains(dx, dy) {
                 return Some(hit);
             }
@@ -470,17 +546,17 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             return Some(Hit::CalendarDay(day));
         }
         if shown.calendar_connect {
-            if CAL_OPEN.contains(dx, dy) {
+            if cal_open().contains(dx, dy) {
                 return Some(Hit::CalendarOpen);
             }
-            if CAL_PASTE.contains(dx, dy) {
+            if cal_paste().contains(dx, dy) {
                 return Some(Hit::CalendarPaste);
             }
         }
         return None;
     }
     if shown.page == Page::Files {
-        if shown.shelf_rows > 0 && CLIP_CLEAR.contains(dx, dy) {
+        if shown.shelf_rows > 0 && clip_clear().contains(dx, dy) {
             return Some(Hit::ShelfClear);
         }
         return (0..shown.shelf_rows.min(SHELF_ROWS)).find_map(|i| {
@@ -499,16 +575,16 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         });
     }
     if shown.page == Page::Agents {
-        if shown.agent_reload && AGENT_RELOAD.contains(dx, dy) {
+        if shown.agent_reload && agent_reload().contains(dx, dy) {
             return Some(Hit::AgentReload);
         }
-        return CLIP_CARD.contains(dx, dy).then_some(Hit::AgentNext);
+        return clip_card().contains(dx, dy).then_some(Hit::AgentNext);
     }
     if shown.page == Page::Clipboard {
-        if CLIP_CLEAR.contains(dx, dy) {
+        if clip_clear().contains(dx, dy) {
             return Some(Hit::ClipClear);
         }
-        if CLIP_SEARCH.contains(dx, dy) {
+        if clip_search().contains(dx, dy) {
             return Some(Hit::ClipSearch);
         }
         return (0..shown.clip_rows.min(CLIP_ROWS)).find_map(|i| {
@@ -529,24 +605,24 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         }
     }
     if shown.glance == Some(Glance::Music) {
-        let (ax, ay, r) = ARROW;
+        let (ax, ay, r) = arrow();
         if (dx - ax).powi(2) + (dy - ay).powi(2) <= r * r {
             return Some(Hit::Arrow);
         }
-        if VOLUME.hit(dx, dy) {
+        if volume().hit(dx, dy) {
             return Some(Hit::Volume);
         }
         if let Some(i) = (0..shown.sources).find(|&i| source_slider(i).hit(dx, dy)) {
             return Some(Hit::Source(i));
         }
     }
-    if shown.player && SEEK.hit(dx, dy) {
+    if shown.player && seek().hit(dx, dy) {
         return Some(Hit::Seek);
     }
-    if shown.player && MEDIA.contains(dx, dy) {
+    if shown.player && media().contains(dx, dy) {
         return Some(Hit::Player);
     }
-    if shown.note && NOTES.contains(dx, dy) {
+    if shown.note && notes().contains(dx, dy) {
         return Some(Hit::NoteField);
     }
     if shown.cards {
@@ -663,13 +739,13 @@ mod tests {
 
     #[test]
     fn cards_fit_inside_the_open_body_without_overlapping() {
-        let cards = [CLOCK, WEATHER, SYSTEM];
-        for c in cards.into_iter().chain([MEDIA, NOTES]) {
+        let cards = [clock(), weather(), system()];
+        for c in cards.into_iter().chain([media(), notes()]) {
             assert!(c.x >= -260.0 + EDGE - 0.01 && c.x + c.w <= 260.0 - EDGE + 0.01);
             assert!(c.y >= 12.0 && c.y + c.h <= 302.0 + BAR - EDGE + 0.01);
         }
-        assert!((NOTES.y - (MEDIA.y + MEDIA.h) - 8.0).abs() < 0.01);
-        assert!((GLANCE_Y - (NOTES.y + NOTES.h) - 8.0).abs() < 0.01);
+        assert!((notes().y - (media().y + media().h) - 8.0).abs() < 0.01);
+        assert!((GLANCE_Y - (notes().y + notes().h) - 8.0).abs() < 0.01);
         for glance in [Glance::Clock, Glance::Weather, Glance::System, Glance::Music] {
             let card = glance.card();
             assert!(card.x >= -260.0 + EDGE - 0.01 && card.x + card.w <= 260.0 - EDGE + 0.01);
@@ -678,9 +754,9 @@ mod tests {
             let gap = pair[1].x - (pair[0].x + pair[0].w);
             assert!((gap - 8.0).abs() < 0.01, "gap {gap}");
         }
-        assert!((MEDIA.y - (CLOCK.y + CLOCK.h) - 8.0).abs() < 0.01);
-        assert!(WEATHER.contains(0.0, 60.0));
-        assert!(!WEATHER.contains(-100.0, 60.0));
+        assert!((media().y - (clock().y + clock().h) - 8.0).abs() < 0.01);
+        assert!(weather().contains(0.0, 60.0));
+        assert!(!weather().contains(-100.0, 60.0));
     }
 
     const BOTH: Shown = Shown {
@@ -702,7 +778,7 @@ mod tests {
     fn buttons_sit_inside_the_player_and_do_not_overlap() {
         for b in Button::ALL {
             let (cx, cy, r) = b.spot();
-            assert!(MEDIA.contains(cx - r, cy - r) && MEDIA.contains(cx + r, cy + r), "{b:?}");
+            assert!(media().contains(cx - r, cy - r) && media().contains(cx + r, cy + r), "{b:?}");
             assert_eq!(hit(cx, cy, BOTH), Some(Hit::Button(b)), "{b:?}");
         }
         for pair in Button::ALL.windows(2) {
@@ -715,30 +791,30 @@ mod tests {
     #[test]
     fn sliders_and_the_player_row_are_hit_in_order() {
         let mid = |s: Slider| (s.x0 + s.x1) / 2.0;
-        assert_eq!(hit(mid(SEEK), SEEK.y, BOTH), Some(Hit::Seek));
-        assert_eq!(hit(mid(VOLUME), VOLUME.y, BOTH), Some(Hit::Volume));
-        assert_eq!(hit(MEDIA.x + 40.0, MEDIA.y + 33.0, BOTH), Some(Hit::Player));
+        assert_eq!(hit(mid(seek()), seek().y, BOTH), Some(Hit::Seek));
+        assert_eq!(hit(mid(volume()), volume().y, BOTH), Some(Hit::Volume));
+        assert_eq!(hit(media().x + 40.0, media().y + 33.0, BOTH), Some(Hit::Player));
         // Parts that are not drawn cannot be hit.
         let no_glance = Shown { glance: None, ..BOTH };
-        assert_eq!(hit(mid(VOLUME), VOLUME.y, no_glance), None);
+        assert_eq!(hit(mid(volume()), volume().y, no_glance), None);
         // The volume slider belongs to the music glance only.
-        assert_eq!(hit(mid(VOLUME), VOLUME.y, Shown { glance: Some(Glance::Clock), ..BOTH }), None);
-        assert_eq!(hit(mid(SEEK), SEEK.y, Shown { player: false, ..BOTH }), None);
+        assert_eq!(hit(mid(volume()), volume().y, Shown { glance: Some(Glance::Clock), ..BOTH }), None);
+        assert_eq!(hit(mid(seek()), seek().y, Shown { player: false, ..BOTH }), None);
         assert_eq!(hit(0.0, 0.0, BOTH), None);
     }
 
     #[test]
     fn the_top_cards_open_their_glances() {
-        assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, BOTH), Some(Hit::Card(Glance::Clock)));
-        assert_eq!(hit(WEATHER.x + 20.0, WEATHER.y + 20.0, BOTH), Some(Hit::Card(Glance::Weather)));
-        assert_eq!(hit(SYSTEM.x + 20.0, SYSTEM.y + 20.0, BOTH), Some(Hit::Card(Glance::System)));
-        assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, Shown { cards: false, ..BOTH }), None);
-        assert!(WEATHER.contains(CITY_LINE.x, CITY_LINE.y) && WEATHER.contains(CITY_LINE.x + CITY_LINE.w, CITY_LINE.y + CITY_LINE.h));
+        assert_eq!(hit(clock().x + 20.0, clock().y + 20.0, BOTH), Some(Hit::Card(Glance::Clock)));
+        assert_eq!(hit(weather().x + 20.0, weather().y + 20.0, BOTH), Some(Hit::Card(Glance::Weather)));
+        assert_eq!(hit(system().x + 20.0, system().y + 20.0, BOTH), Some(Hit::Card(Glance::System)));
+        assert_eq!(hit(clock().x + 20.0, clock().y + 20.0, Shown { cards: false, ..BOTH }), None);
+        assert!(weather().contains(city_line().x, city_line().y) && weather().contains(city_line().x + city_line().w, city_line().y + city_line().h));
     }
 
     #[test]
     fn the_arrow_and_source_rows_belong_to_the_volume_glance() {
-        let (ax, ay, _) = ARROW;
+        let (ax, ay, _) = arrow();
         assert_eq!(hit(ax, ay, BOTH), Some(Hit::Arrow));
         assert_eq!(hit(ax, ay, Shown { glance: Some(Glance::Clock), ..BOTH }), None);
         let row = |i: usize| (source_slider(i).x0 + 50.0, source_slider(i).y);
@@ -748,9 +824,9 @@ mod tests {
         // Rows that are not drawn cannot be hit, and rows do not touch the first row's slider.
         assert_eq!(hit(row(3).0, row(3).1, BOTH), None);
         assert_eq!(hit(row(0).0, row(0).1, Shown { sources: 0, ..BOTH }), None);
-        assert!(source_slider(0).y - VOLUME.y >= 22.0);
+        assert!(source_slider(0).y - volume().y >= 22.0);
         // The arrow does not overlap the first slider or its percentage.
-        assert!(ARROW.0 - ARROW.2 > VOLUME.x1 + 8.0);
+        assert!(arrow().0 - arrow().2 > volume().x1 + 8.0);
         assert!(sources_height(MAX_SOURCES) > sources_height(1));
         assert_eq!(sources_height(0), sources_height(1));
     }
@@ -783,7 +859,7 @@ mod tests {
                 Floating::Settings => assert!(cx.abs() - r > 260.0),
                 Floating::Page(page) => {
                     let t = tab(page);
-                    assert!(t.y + t.h < CLOCK.y && t.x >= -248.01 && t.x + t.w <= 248.01, "{cx} {cy} {r}");
+                    assert!(t.y + t.h < clock().y && t.x >= -248.01 && t.x + t.w <= 248.01, "{cx} {cy} {r}");
                 }
             }
         }
@@ -798,31 +874,31 @@ mod tests {
         assert_eq!(hit(clip_row(1).x + 40.0, clip_row(1).y + 5.0, clips), Some(Hit::ClipRow(1)));
         assert_eq!(hit(clip_row(3).x + 40.0, clip_row(3).y + 5.0, clips), None, "rows that are not drawn");
         assert_eq!(hit(clip_row(1).x + clip_row(1).w - 10.0, clip_row(1).y + 5.0, clips), Some(Hit::ClipPin(1)));
-        assert_eq!(hit(CLIP_SEARCH.x + 20.0, CLIP_SEARCH.y + 5.0, clips), Some(Hit::ClipSearch));
-        const { assert!(CLIP_SEARCH.x + CLIP_SEARCH.w < CLIP_CLEAR.x && CLIP_SEARCH.w > 120.0) };
-        assert_eq!(hit(CLIP_CLEAR.x + 10.0, CLIP_CLEAR.y + 5.0, clips), Some(Hit::ClipClear));
+        assert_eq!(hit(clip_search().x + 20.0, clip_search().y + 5.0, clips), Some(Hit::ClipSearch));
+        assert!(clip_search().x + clip_search().w < clip_clear().x && clip_search().w > 120.0);
+        assert_eq!(hit(clip_clear().x + 10.0, clip_clear().y + 5.0, clips), Some(Hit::ClipClear));
         // The dashboard's parts do not answer while the clipboard page is open.
-        assert_eq!(hit(CLOCK.x + 20.0, CLOCK.y + 20.0, clips), None);
-        assert!(clip_row(CLIP_ROWS - 1).y + 36.0 <= CLIP_CARD.y + CLIP_CARD.h);
-        assert!(CLIP_SEARCH.y + CLIP_SEARCH.h < clip_row(0).y);
+        assert_eq!(hit(clock().x + 20.0, clock().y + 20.0, clips), None);
+        assert!(clip_row(CLIP_ROWS - 1).y + 36.0 <= clip_card().y + clip_card().h);
+        assert!(clip_search().y + clip_search().h < clip_row(0).y);
     }
 
     #[test]
     fn the_calendar_grid_and_header_buttons_are_hit() {
         // December 2026 starts on a Tuesday (slot 1) and has 31 days.
         let on = Shown { page: Page::Calendar, calendar_grid: Some((1, 31)), ..BOTH };
-        assert_eq!(calendar_day_at(CAL_GRID_X + 26.0 * 1.5, CAL_GRID_Y + 5.0, 1, 31), Some(1));
-        assert_eq!(calendar_day_at(CAL_GRID_X + 5.0, CAL_GRID_Y + 5.0, 1, 31), None, "before the 1st");
-        assert_eq!(calendar_day_at(CAL_GRID_X + 26.0 * 6.5, CAL_GRID_Y + 23.0 * 3.5, 1, 31), Some(27), "Sunday of the fourth row");
-        assert_eq!(calendar_day_at(CAL_GRID_X + 26.0 * 5.5, CAL_GRID_Y + 23.0 * 4.5, 1, 31), None, "past the 31st");
-        assert_eq!(hit(CAL_GRID_X + 40.0, CAL_GRID_Y + 5.0, on), Some(Hit::CalendarDay(1)));
-        assert_eq!(hit(CAL_PREV.x + 5.0, CAL_PREV.y + 5.0, on), Some(Hit::CalendarPrev));
-        assert_eq!(hit(CAL_NEXT.x + 5.0, CAL_NEXT.y + 5.0, on), Some(Hit::CalendarNext));
-        assert_eq!(hit(CAL_TODAY.x + 5.0, CAL_TODAY.y + 5.0, on), Some(Hit::CalendarToday));
-        assert_eq!(hit(CAL_REFRESH.x + 5.0, CAL_REFRESH.y + 5.0, on), Some(Hit::CalendarRefresh));
-        assert!(CAL_NEXT.x + CAL_NEXT.w <= CAL_GRID_X + 7.0 * CAL_CELL.0 + 28.0);
-        const { assert!(CAL_REFRESH.x + CAL_REFRESH.w < CAL_TODAY.x) };
-        assert!(CAL_GRID_Y + 6.0 * CAL_CELL.1 <= CLIP_CARD.y + CLIP_CARD.h);
+        assert_eq!(calendar_day_at(cal_grid_x() + 26.0 * 1.5, CAL_GRID_Y + 5.0, 1, 31), Some(1));
+        assert_eq!(calendar_day_at(cal_grid_x() + 5.0, CAL_GRID_Y + 5.0, 1, 31), None, "before the 1st");
+        assert_eq!(calendar_day_at(cal_grid_x() + 26.0 * 6.5, CAL_GRID_Y + 23.0 * 3.5, 1, 31), Some(27), "Sunday of the fourth row");
+        assert_eq!(calendar_day_at(cal_grid_x() + 26.0 * 5.5, CAL_GRID_Y + 23.0 * 4.5, 1, 31), None, "past the 31st");
+        assert_eq!(hit(cal_grid_x() + 40.0, CAL_GRID_Y + 5.0, on), Some(Hit::CalendarDay(1)));
+        assert_eq!(hit(cal_prev().x + 5.0, cal_prev().y + 5.0, on), Some(Hit::CalendarPrev));
+        assert_eq!(hit(cal_next().x + 5.0, cal_next().y + 5.0, on), Some(Hit::CalendarNext));
+        assert_eq!(hit(cal_today().x + 5.0, cal_today().y + 5.0, on), Some(Hit::CalendarToday));
+        assert_eq!(hit(cal_refresh().x + 5.0, cal_refresh().y + 5.0, on), Some(Hit::CalendarRefresh));
+        assert!(cal_next().x + cal_next().w <= cal_grid_x() + 7.0 * CAL_CELL.0 + 28.0);
+        assert!(cal_refresh().x + cal_refresh().w < cal_today().x);
+        assert!(CAL_GRID_Y + 6.0 * CAL_CELL.1 <= clip_card().y + clip_card().h);
     }
 
     #[test]
@@ -833,32 +909,32 @@ mod tests {
         assert_eq!(hit(row.x + row.w - 10.0, row.y + 5.0, on), Some(Hit::ShelfDelete(1)));
         assert_eq!(hit(row.x + row.w - 55.0, row.y + 5.0, on), Some(Hit::ShelfCopy(1)));
         assert_eq!(hit(row.x + row.w - 85.0, row.y + 5.0, on), Some(Hit::ShelfReveal(1)));
-        assert_eq!(hit(CLIP_CLEAR.x + 5.0, CLIP_CLEAR.y + 5.0, on), Some(Hit::ShelfClear));
-        assert_eq!(hit(CLIP_CLEAR.x + 5.0, CLIP_CLEAR.y + 5.0, Shown { shelf_rows: 0, ..on }), None);
+        assert_eq!(hit(clip_clear().x + 5.0, clip_clear().y + 5.0, on), Some(Hit::ShelfClear));
+        assert_eq!(hit(clip_clear().x + 5.0, clip_clear().y + 5.0, Shown { shelf_rows: 0, ..on }), None);
     }
 
     #[test]
     fn the_agents_reload_button_is_hit_only_when_shown() {
         let on = Shown { page: Page::Agents, agent_reload: true, ..BOTH };
-        assert_eq!(hit(AGENT_RELOAD.x + 5.0, AGENT_RELOAD.y + 5.0, on), Some(Hit::AgentReload));
-        assert_eq!(hit(AGENT_RELOAD.x + 5.0, AGENT_RELOAD.y + 5.0, Shown { agent_reload: false, ..on }), Some(Hit::AgentNext));
-        assert_eq!(hit(CLIP_CARD.x + 300.0, CLIP_CARD.y + 100.0, on), Some(Hit::AgentNext));
+        assert_eq!(hit(agent_reload().x + 5.0, agent_reload().y + 5.0, on), Some(Hit::AgentReload));
+        assert_eq!(hit(agent_reload().x + 5.0, agent_reload().y + 5.0, Shown { agent_reload: false, ..on }), Some(Hit::AgentNext));
+        assert_eq!(hit(clip_card().x + 300.0, clip_card().y + 100.0, on), Some(Hit::AgentNext));
     }
 
     #[test]
     fn the_calendar_connect_buttons_are_hit_only_when_shown() {
         let on = Shown { page: Page::Calendar, calendar_connect: true, ..BOTH };
-        assert_eq!(hit(CAL_OPEN.x + 10.0, CAL_OPEN.y + 5.0, on), Some(Hit::CalendarOpen));
-        assert_eq!(hit(CAL_PASTE.x + 10.0, CAL_PASTE.y + 5.0, on), Some(Hit::CalendarPaste));
-        assert_eq!(hit(CAL_PASTE.x + 10.0, CAL_PASTE.y + 5.0, Shown { calendar_connect: false, ..on }), None);
-        const { assert!(CAL_OPEN.x + CAL_OPEN.w < CAL_PASTE.x && CAL_PASTE.x + CAL_PASTE.w <= CLIP_CARD.x + CLIP_CARD.w - 16.0) };
+        assert_eq!(hit(cal_open().x + 10.0, cal_open().y + 5.0, on), Some(Hit::CalendarOpen));
+        assert_eq!(hit(cal_paste().x + 10.0, cal_paste().y + 5.0, on), Some(Hit::CalendarPaste));
+        assert_eq!(hit(cal_paste().x + 10.0, cal_paste().y + 5.0, Shown { calendar_connect: false, ..on }), None);
+        assert!(cal_open().x + cal_open().w < cal_paste().x && cal_paste().x + cal_paste().w <= clip_card().x + clip_card().w - 16.0);
     }
 
     #[test]
     fn the_note_row_answers_on_the_dashboard_only_when_drawn() {
-        assert_eq!(hit(NOTES.x + 30.0, NOTES.y + 10.0, BOTH), Some(Hit::NoteField));
-        assert_eq!(hit(NOTES.x + 30.0, NOTES.y + 10.0, Shown { note: false, ..BOTH }), None);
-        assert_eq!(hit(NOTES.x + 30.0, NOTES.y + 10.0, Shown { page: Page::Clipboard, ..BOTH }), None);
+        assert_eq!(hit(notes().x + 30.0, notes().y + 10.0, BOTH), Some(Hit::NoteField));
+        assert_eq!(hit(notes().x + 30.0, notes().y + 10.0, Shown { note: false, ..BOTH }), None);
+        assert_eq!(hit(notes().x + 30.0, notes().y + 10.0, Shown { page: Page::Clipboard, ..BOTH }), None);
     }
 
     #[test]
@@ -874,8 +950,32 @@ mod tests {
 
     #[test]
     fn a_slider_clamps_to_its_ends() {
-        assert_eq!(VOLUME.value_at(VOLUME.x0 - 50.0), 0.0);
-        assert_eq!(VOLUME.value_at(VOLUME.x1 + 50.0), 1.0);
-        assert!((VOLUME.value_at((VOLUME.x0 + VOLUME.x1) / 2.0) - 0.5).abs() < 1e-5);
+        assert_eq!(volume().value_at(volume().x0 - 50.0), 0.0);
+        assert_eq!(volume().value_at(volume().x1 + 50.0), 1.0);
+        assert!((volume().value_at((volume().x0 + volume().x1) / 2.0) - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_layout_holds_together_at_every_width() {
+        for w in [OPEN_W_RANGE.0, DEFAULT_OPEN_W, OPEN_W_RANGE.1] {
+            set_open_width(w);
+            let (c, we, sy, m) = (clock(), weather(), system(), media());
+            // The three cards fill the row with the same gap between them and at both ends.
+            assert!((we.x - (c.x + c.w) - GAP).abs() < 0.01 && (sy.x - (we.x + we.w) - GAP).abs() < 0.01, "{w}");
+            assert!((sy.x + sy.w - half()).abs() < 0.01 && (c.x + half()).abs() < 0.01);
+            assert!((m.w - 2.0 * half()).abs() < 0.01 && (open_width() - (m.w + 2.0 * EDGE)).abs() < 0.01);
+            // The player's buttons and progress line fit in its row, apart.
+            let (prev, play, next) = (Button::Previous.spot(), Button::PlayPause.spot(), Button::Next.spot());
+            assert!(prev.0 + prev.2 < play.0 - play.2 && play.0 + play.2 < next.0 - next.2 && next.0 + next.2 <= m.x + m.w, "{w}");
+            assert!(seek().x1 < prev.0 - prev.2 - 8.0 && seek().x1 - seek().x0 > 150.0, "{w}");
+            // The floating settings button stays inside the canvas, and every tab inside the body.
+            let (cx, _, r) = Floating::Settings.spot();
+            assert!(cx + r * BUBBLE_ROOM <= crate::island::CANVAS_W / 2.0, "{w}");
+            for page in Page::ALL {
+                let t = tab(page);
+                assert!(t.x >= -half() - 0.01 && t.x + t.w <= half() + 0.01);
+            }
+        }
+        set_open_width(DEFAULT_OPEN_W);
     }
 }

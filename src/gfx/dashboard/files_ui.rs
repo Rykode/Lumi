@@ -9,7 +9,7 @@ impl Gfx {
         if a <= 0.0 {
             return;
         }
-        let c = layout::CLIP_CARD;
+        let c = layout::clip_card();
         let m = self.begin_card(&c, o, a, pose);
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
@@ -25,7 +25,7 @@ impl Gfx {
         } else {
             format!("{} parked \u{b7} drag a row out to move it", scene.shelf.len())
         };
-        let clear = layout::CLIP_CLEAR;
+        let clear = layout::clip_clear();
         let right = if scene.shelf.is_empty() { c.x + c.w - 18.0 } else { clear.x - 12.0 };
         self.text_at(&utf16(&hint), &fonts.label, if scene.dropping || copied { accent } else { muted }, a, o.at(right, c.y + 26.5), Align::Right);
         if !scene.shelf.is_empty() {

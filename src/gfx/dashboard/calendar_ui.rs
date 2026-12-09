@@ -1,7 +1,7 @@
 use super::*;
 use super::super::icons_data::Icon;
 use crate::calendar::{self, Status};
-use crate::dashboard::{CAL_CELL, CAL_GRID_X, CAL_NEXT, CAL_OPEN, CAL_PASTE, CAL_PREV, CAL_REFRESH, CAL_TODAY};
+use crate::dashboard::{CAL_CELL, cal_grid_x, cal_next, cal_open, cal_paste, cal_prev, cal_refresh, cal_today};
 use crate::ics::Moment;
 
 /// Dark ink for text on the accent colour.
@@ -14,7 +14,7 @@ impl Gfx {
         if a <= 0.0 {
             return;
         }
-        let c = layout::CLIP_CARD;
+        let c = layout::clip_card();
         self.begin_card(&c, o, a, pose);
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (look.hour, look.accent, look.suffix);
@@ -36,17 +36,17 @@ impl Gfx {
             self.fill_round(o.at(card.x, card.y), (card.w * scale, card.h * scale), card.w.min(card.h) / 2.0 * scale, look.track, a * 0.7);
             self.glyph(icon, o.at(centre.0, centre.1), size * scale, Ink::new(rgb, a));
         };
-        round(&CAL_PREV, icons_data::CARET_LEFT, white, 12.0);
-        round(&CAL_NEXT, icons_data::CARET_RIGHT, white, 12.0);
+        round(&cal_prev(), icons_data::CARET_LEFT, white, 12.0);
+        round(&cal_next(), icons_data::CARET_RIGHT, white, 12.0);
         if !matches!(status, None | Some(Status::NoLink)) {
-            round(&CAL_REFRESH, icons_data::REFRESH, if matches!(status, Some(Status::Loading)) { accent } else { white }, 13.0);
+            round(&cal_refresh(), icons_data::REFRESH, if matches!(status, Some(Status::Loading)) { accent } else { white }, 13.0);
         }
-        let pill = CAL_TODAY;
+        let pill = cal_today();
         self.fill_round(o.at(pill.x, pill.y), (pill.w * scale, pill.h * scale), pill.h / 2.0 * scale, look.track, a * 0.7);
         self.text_at(&utf16("Today"), &fonts.side_text, if on_today { muted } else { accent }, a, o.at(pill.x + pill.w / 2.0, pill.y + pill.h / 2.0 + 4.5), Align::Center);
 
         // The grid.
-        let x0 = CAL_GRID_X;
+        let x0 = cal_grid_x();
         for (i, initial) in clock.initials.iter().enumerate().take(7) {
             self.text_at(&utf16(initial), &fonts.label, muted, a * 0.7, o.at(x0 + CAL_CELL.0 * i as f32 + 13.0, c.y + 56.0), Align::Center);
         }
@@ -170,8 +170,8 @@ impl Gfx {
                 self.fill_round(o.at(card.x, card.y), (card.w * scale, card.h * scale), card.h / 2.0 * scale, fill, a);
                 self.text_at(&utf16(label), &fonts.side_text, ink, a, o.at(card.x + card.w / 2.0, card.y + card.h / 2.0 + 4.5), Align::Center);
             };
-            button(&CAL_OPEN, "Open Google Calendar", look.track, white);
-            button(&CAL_PASTE, "Paste link", accent, ON_ACCENT);
+            button(&cal_open(), "Open Google Calendar", look.track, white);
+            button(&cal_paste(), "Paste link", accent, ON_ACCENT);
             let (note, tone) = match calendar::note() {
                 Some(text) => (text, accent),
                 None => ("The address is private and stays on this PC", muted),

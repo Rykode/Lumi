@@ -307,14 +307,14 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
         let list = glance == Some(Glance::Music) && i.sources_open && past(&i.glance_card(Glance::Music));
         let rows = if list { i.source_rows.min(dashboard::MAX_SOURCES).min(media::source_count()) } else { 0 };
         let shown = Shown {
-            player: i.player && past(&dashboard::MEDIA),
-            cards: past(&dashboard::CLOCK),
+            player: i.player && past(&dashboard::media()),
+            cards: past(&dashboard::clock()),
             glance,
             sources: rows,
             floating: i.floating() > 0.6,
             page: i.page,
             clip_rows: crate::clipboard::visible_rows(),
-            note: past(&dashboard::NOTES),
+            note: past(&dashboard::notes()),
             agent_reload: i.page == dashboard::Page::Agents
                 && crate::settings::get().claude_limits
                 && crate::agents::snapshot().is_some_and(|s| s.visible().get(i.agent).is_some_and(|r| r.provider == crate::agents::Provider::ClaudeCode)),
@@ -328,7 +328,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
         (shown, shift)
     });
     // Below the cards, what is drawn higher is hit as if it were where the layout puts it.
-    let dy = if shift > 0.0 && dy >= dashboard::MEDIA.y { dy + shift } else { dy };
+    let dy = if shift > 0.0 && dy >= dashboard::media().y { dy + shift } else { dy };
     let hit = dashboard::hit(dx, dy, shown)?;
     let live = match hit {
         Hit::Button(button) => media::enabled(command_for(button)),
@@ -361,7 +361,7 @@ fn command_for(button: Button) -> Command {
 fn set_volume_from(hit: Hit, x: i32) {
     let slider = match hit {
         Hit::Source(i) => dashboard::source_slider(i),
-        _ => dashboard::VOLUME,
+        _ => dashboard::volume(),
     };
     let level = slider.value_at(point(x));
     let last = LAST_VOLUME.get();
@@ -587,7 +587,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             Hit::Seek => {
                                 let length = media::current().duration_ms;
                                 if length > 0 {
-                                    media::send(Command::SeekMs((dashboard::SEEK.value_at(point(x)) * length as f32) as u64));
+                                    media::send(Command::SeekMs((dashboard::seek().value_at(point(x)) * length as f32) as u64));
                                 }
                             }
                             other => set_volume_from(other, x),
@@ -616,7 +616,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         Some(Hit::Card(Glance::Weather)) => {
                             // Without a forecast there is nothing to show, so the card asks for a city.
                             let ready = matches!(weather::current(), Report::Ready(_));
-                            let on_city = dashboard::CITY_LINE.contains(point(x), y as f32 / SCALE.get());
+                            let on_city = dashboard::city_line().contains(point(x), y as f32 / SCALE.get());
                             if ready && !on_city {
                                 toggle_glance(Glance::Weather);
                             } else {

@@ -17,6 +17,7 @@ pub use window::{open, open_city};
 pub mod range {
     pub const NOTCH_W: (u16, u16) = (140, 360);
     pub const NOTCH_H: (u16, u16) = (24, 80);
+    pub const OPEN_W: (u16, u16) = (480, 570);
     pub const PILL_W: (u16, u16) = (110, 360);
     pub const PILL_H: (u16, u16) = (28, 80);
     pub const MARGIN: (u16, u16) = (0, 48);
@@ -62,6 +63,8 @@ pub struct Settings {
     /// How the island looks: sizes in DIPs, roundness and bounce in percent, and the colour theme.
     pub notch_w: u16,
     pub notch_h: u16,
+    /// The width of the open island.
+    pub open_w: u16,
     pub pill_w: u16,
     pub pill_h: u16,
     pub pill_margin: u16,
@@ -97,6 +100,7 @@ impl Default for Settings {
             autohide: false,
             notch_w: 180,
             notch_h: 45,
+            open_w: 520,
             pill_w: 220,
             pill_h: 52,
             pill_margin: 8,
@@ -145,6 +149,7 @@ impl Settings {
                 "autohide" => s.autohide = on(value),
                 "notch_w" => s.notch_w = number(range::NOTCH_W, s.notch_w),
                 "notch_h" => s.notch_h = number(range::NOTCH_H, s.notch_h),
+                "open_w" => s.open_w = number(range::OPEN_W, s.open_w),
                 "pill_w" => s.pill_w = number(range::PILL_W, s.pill_w),
                 "pill_h" => s.pill_h = number(range::PILL_H, s.pill_h),
                 "pill_margin" => s.pill_margin = number(range::MARGIN, s.pill_margin),
@@ -161,7 +166,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -183,6 +188,7 @@ impl Settings {
             self.autohide,
             self.notch_w,
             self.notch_h,
+            self.open_w,
             self.pill_w,
             self.pill_h,
             self.pill_margin,
@@ -206,6 +212,7 @@ impl Settings {
     pub fn appearance(&self) -> crate::island::Appearance {
         crate::island::Appearance {
             notch: (self.notch_w as f32, self.notch_h as f32),
+            open_w: f32::from(self.open_w),
             pill: (self.pill_w as f32, self.pill_h as f32),
             margin: self.pill_margin as f32,
             corner: self.corner as f32 / 100.0,
@@ -329,6 +336,7 @@ mod tests {
             autohide: false,
             notch_w: 200,
             notch_h: 34,
+            open_w: 560,
             pill_w: 170,
             pill_h: 40,
             pill_margin: 20,

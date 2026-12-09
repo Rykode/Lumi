@@ -14,7 +14,7 @@ impl Gfx {
         }
         let tools = scene.agents.map(|s| s.visible()).unwrap_or_default();
         if tools.is_empty() {
-            let c = layout::CLIP_CARD;
+            let c = layout::clip_card();
             self.begin_card(&c, o, a, pose);
             let middle = c.x + c.w / 2.0;
             let (first, second) = if scene.agents.is_none() { ("Reading usage\u{2026}", "") } else { ("No AI tools found", "Choose which to watch in Settings") };
@@ -33,7 +33,7 @@ impl Gfx {
         }
         for (i, row) in tools.iter().enumerate() {
             if (at - i as f32).abs() < 0.999 {
-                let here = Origin { mid: o.mid + (i as f32 - at) * layout::SLIDE, ..o };
+                let here = Origin { mid: o.mid + (i as f32 - at) * layout::slide(), ..o };
                 self.agent_widget(scene, row, (i, tools.len()), here, a, pose);
             }
         }
@@ -46,7 +46,7 @@ impl Gfx {
     /// limits as two rings, and a bar for each of the last seven days. Numbers, rings and bars
     /// grow in as the page arrives.
     fn agent_widget(&self, scene: &Scene, row: &Row, (index, count): (usize, usize), o: Origin, a: f32, pose: Pose) {
-        let c = layout::CLIP_CARD;
+        let c = layout::clip_card();
         let swell = scene.motion.bubbles.scale(layout::Target::AgentCard);
         let pose = Pose { scale: (pose.scale * swell).max(0.2), ..pose };
         self.begin_card(&c, o, a, pose);
@@ -76,7 +76,7 @@ impl Gfx {
 
         // Reload the plan's limits now; they are otherwise only read when the use has changed.
         if row.provider == crate::agents::Provider::ClaudeCode && row.limits.is_some() {
-            let b = layout::AGENT_RELOAD;
+            let b = layout::agent_reload();
             let busy = crate::agents::fetching();
             self.fill_round(o.at(b.x, b.y), (b.w * scale, b.h * scale), b.w / 2.0 * scale, look.track, a * 0.7);
             self.glyph(icons_data::REFRESH, o.at(b.x + b.w / 2.0, b.y + b.h / 2.0), 14.0 * scale, Ink::new(if busy { accent } else { white }, a));

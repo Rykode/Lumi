@@ -30,7 +30,7 @@ impl Gfx {
         let usable = if app.is_some() { 1.0 } else { 0.35 };
 
         // The music app: a speaker that shows how loud it is, the slider, and the number.
-        let v = layout::VOLUME;
+        let v = layout::volume();
         let (level, silent) = app.map_or((0.0, false), |s| (s.volume.clamp(0.0, 1.0), s.muted));
         self.speaker(o, (c.x + 30.0, v.y), level, silent, a * usable);
         self.volume_line(o, v, level, silent, a * usable, scene.motion.bubbles.scale(layout::Target::Volume));
@@ -40,10 +40,10 @@ impl Gfx {
             Some(_) => format!("{}%", (level * 100.0).round() as u32),
         };
         let font = if app.is_some() { &fonts.side_num } else { &fonts.label };
-        self.text_at(&utf16(&percent), font, white, a * usable.max(0.6), o.at(c.x + 400.0, v.y + 4.4), Align::Right);
+        self.text_at(&utf16(&percent), font, white, a * usable.max(0.6), o.at(c.x + c.w - 96.0, v.y + 4.4), Align::Right);
 
         // The arrow points down while the list is closed and up while it is open.
-        let (ax, ay, r) = layout::ARROW;
+        let (ax, ay, r) = layout::arrow();
         let swell = scene.motion.bubbles.scale(layout::Target::Arrow);
         self.set_matrix(then(pose_matrix(o.at(ax, ay), Pose { scale: swell, dy: 0.0 }), m));
         self.fill_round(o.at(ax - r + 1.0, ay - r + 1.0), (2.0 * (r - 1.0) * s, 2.0 * (r - 1.0) * s), (r - 1.0) * s, self.look.track, a * 0.55);
@@ -66,7 +66,7 @@ impl Gfx {
             let thumb = scene.motion.bubbles.scale(layout::Target::Source(i));
             self.volume_line(o, slider, source.volume.clamp(0.0, 1.0), source.muted, a * strength, thumb);
             let text = if source.muted { "Muted".to_string() } else { format!("{}%", (source.volume * 100.0).round() as u32) };
-            self.text_at(&utf16(&text), &fonts.side_num, white, a * strength, o.at(c.x + 400.0, slider.y + 4.4), Align::Right);
+            self.text_at(&utf16(&text), &fonts.side_num, white, a * strength, o.at(c.x + c.w - 96.0, slider.y + 4.4), Align::Right);
         }
         self.clear_pose();
     }

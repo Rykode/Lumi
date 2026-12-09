@@ -9,7 +9,7 @@ use crate::spring::Spring;
 pub const W: f32 = 400.0;
 pub const TITLE_H: f32 = 52.0;
 const MARGIN: f32 = 16.0;
-const ROW_H: f32 = 38.0;
+const ROW_H: f32 = 34.0;
 const HEAD_H: f32 = 24.0;
 const GAP: f32 = 10.0;
 const PAD: f32 = 4.0;
@@ -79,6 +79,7 @@ pub enum Control {
     CalendarClear,
     NotchW,
     NotchH,
+    OpenW,
     PillW,
     PillH,
     Margin,
@@ -163,6 +164,7 @@ impl Control {
         let (range, unit) = match self {
             Control::NotchW => (r::NOTCH_W, ""),
             Control::NotchH => (r::NOTCH_H, ""),
+            Control::OpenW => (r::OPEN_W, ""),
             Control::PillW => (r::PILL_W, ""),
             Control::PillH => (r::PILL_H, ""),
             Control::Margin => (r::MARGIN, ""),
@@ -174,7 +176,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 54] = [
+    pub const ALL: [Control; 55] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -188,6 +190,7 @@ impl Control {
         Control::CalendarClear,
         Control::NotchW,
         Control::NotchH,
+        Control::OpenW,
         Control::PillW,
         Control::PillH,
         Control::Margin,
@@ -261,7 +264,7 @@ impl Control {
             Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
             Control::TabGeneral | Control::TabLook | Control::TabPopups | Control::TabAgents => (0.0, -0.03),
             // The thumb of a slider.
-            Control::NotchW | Control::NotchH | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave => (0.18, 0.35),
+            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave => (0.18, 0.35),
             c if c.theme_index().is_some() => (0.14, -0.12),
             _ => (0.04, -0.07),
         }
@@ -335,7 +338,7 @@ const GENERAL: &[(&str, &[RowSpec])] = &[
 
 const LOOK: &[(&str, &[RowSpec])] = &[
     ("Theme", &[("Colours", Widget::Swatches)]),
-    ("Notch", &[("Width", Widget::Slider(Control::NotchW)), ("Height", Widget::Slider(Control::NotchH))]),
+    ("Notch", &[("Width", Widget::Slider(Control::NotchW)), ("Height", Widget::Slider(Control::NotchH)), ("Open width", Widget::Slider(Control::OpenW))]),
     (
         "Pill",
         &[("Width", Widget::Slider(Control::PillW)), ("Height", Widget::Slider(Control::PillH)), ("Gap above", Widget::Slider(Control::Margin))],
@@ -588,6 +591,7 @@ impl View {
         match control {
             Control::NotchW => s.notch_w,
             Control::NotchH => s.notch_h,
+            Control::OpenW => s.open_w,
             Control::PillW => s.pill_w,
             Control::PillH => s.pill_h,
             Control::Margin => s.pill_margin,

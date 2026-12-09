@@ -236,6 +236,7 @@ fn drag_slider(control: Control, lparam: LPARAM) {
     };
     super::update(|s| match control {
         Control::NotchW => s.notch_w = value,
+        Control::OpenW => s.open_w = value,
         Control::NotchH => s.notch_h = value,
         Control::PillW => s.pill_w = value,
         Control::PillH => s.pill_h = value,
