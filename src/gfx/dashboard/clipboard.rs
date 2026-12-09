@@ -11,9 +11,14 @@ impl Gfx {
         unsafe { self.ctx.FillEllipse(&e, &self.brush) };
     }
 
-    /// How much the pointer is on `target`, from 0 to 1 (its hover spring is a hair above rest, so nothing swells).
+    /// How much the pointer is on `target`, from 0 to 1: how far its hover spring has got towards its hover
+    /// size (a hair above rest for the parts that do not change size, so nothing swells). Pressing keeps it at 1.
     pub(super) fn hover_of(scene: &Scene, target: Target) -> f32 {
-        ((scene.motion.bubbles.scale(target) - 1.0).abs() / 0.001).clamp(0.0, 1.0)
+        let full = target.hover();
+        if full <= 0.0 {
+            return 0.0;
+        }
+        ((scene.motion.bubbles.scale(target) - 1.0).abs() / full).clamp(0.0, 1.0)
     }
 
     /// The page tabs across the top of the open notch and the settings gear beside it.
@@ -31,7 +36,8 @@ impl Gfx {
         self.set_matrix(pose_matrix(center, Pose { scale: ((0.9 + 0.1 * a) * bubble).max(0.2), dy: 0.0 }));
         self.disc(center, radius, ds::BG, a);
         let hot = Self::hover_of(scene, Target::Floating(f));
-        self.glyph(icons_data::GEAR, center, 20.0 * o.scale, Ink::new(Self::mix3(ds::TEXT_2, ds::TEXT, hot), a));
+        // The gear turns a sixth of a turn as the pointer comes on it, and back as it leaves.
+        self.glyph_turned(icons_data::GEAR, center, 20.0 * o.scale, Ink::new(Self::mix3(ds::TEXT_2, ds::TEXT, hot), a), hot * std::f32::consts::FRAC_PI_3);
         self.clear_pose();
 
         // A newer version is waiting: a button in the accent under the gear.
@@ -80,7 +86,7 @@ impl Gfx {
             let text = utf16(label);
             let width = icon + gap + self.measure(&text, &fonts.side_text);
             let left = centre.0 - width / 2.0;
-            let rgb = Self::mix3(ds::TEXT_2, ds::TEXT, weight);
+            let rgb = Self::mix3(ds::TEXT_2, ds::TEXT, weight.max(Self::hover_of(scene, Target::Floating(Floating::Page(page)))));
             self.glyph(glyph, (left + icon / 2.0, centre.1), icon, Ink::new(rgb, a));
             self.text_at(&text, &fonts.side_text, rgb, a, (left + icon + gap, centre.1 + 4.0 * o.scale), Align::Left);
         }

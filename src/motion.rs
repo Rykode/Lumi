@@ -15,6 +15,8 @@ pub struct Motion {
     pub agent: Spring,
     /// 1 while a live activity shows in the closed notch.
     pub live: Spring,
+    /// 1 while the list of every app's volume is open: the arrow beside the volume turns with it.
+    pub sources: Spring,
     /// 0 on the dashboard, 1 on the clipboard page: the two fade through each other.
     pub page: Spring,
     /// How each interactive part answers the pointer.
@@ -74,6 +76,7 @@ impl Motion {
             music: pop(0.0, 170.0, 26.0),
             page: pop(0.0, 260.0, 32.0),
             live: pop(0.0, 260.0, 32.0),
+            sources: pop(0.0, 260.0, 32.0),
             agent: pop(0.0, 260.0, 32.0),
             bubbles: Bubbles::new(),
             hops: Vec::new(),
@@ -83,6 +86,10 @@ impl Motion {
 
     pub fn set_agent(&mut self, index: usize) {
         self.agent.target = index as f32;
+    }
+
+    pub fn set_sources(&mut self, open: bool) {
+        self.sources.target = if open { 1.0 } else { 0.0 };
     }
 
     pub fn set_live(&mut self, on: bool) {
@@ -133,7 +140,7 @@ impl Motion {
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music, &mut self.page, &mut self.live, &mut self.agent]
+        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music, &mut self.page, &mut self.live, &mut self.sources, &mut self.agent]
             .into_iter()
             .chain(self.bubbles.springs.iter_mut())
             .chain(self.hops.iter_mut())
@@ -233,6 +240,27 @@ mod tests {
             }
         }
         assert_eq!(m.bubbles.scale(target), 1.0);
+    }
+
+    #[test]
+    fn the_icon_turn_on_hover_eases_in_and_the_arrow_flips_smoothly() {
+        use crate::dashboard::Floating;
+        let gear = Target::Floating(Floating::Settings);
+        let mut m = Motion::new();
+        m.bubbles.aim(Some(gear), None);
+        for _ in 0..6 {
+            m.step(1.0 / 120.0);
+        }
+        let part = (m.bubbles.scale(gear) - 1.0) / gear.hover();
+        assert!(part > 0.05 && part < 0.95, "partway through its turn, got {part}");
+        m.set_sources(true);
+        let mut last = 0.0_f32;
+        for _ in 0..240 {
+            m.step(1.0 / 120.0);
+            assert!(m.sources.value >= last - 1e-4 && m.sources.value <= 1.0001, "no overshoot");
+            last = m.sources.value;
+        }
+        assert!((m.sources.value - 1.0).abs() < 0.001);
     }
 
     #[test]

@@ -939,6 +939,12 @@ enum Part {
     Suffix,
 }
 
+/// A turn in radians that goes once round every second, for an icon that shows something is loading.
+fn spin() -> f32 {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() % 1000);
+    ms as f32 / 1000.0 * std::f32::consts::TAU
+}
+
 /// How much of a digit's width the colon between the hour and the minutes takes.
 const COLON_SHARE: f32 = 0.5;
 

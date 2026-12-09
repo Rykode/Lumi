@@ -511,6 +511,7 @@ fn main() -> Result<()> {
             // Open on any screen: the numbers and waves keep going for it.
             let open_anywhere = expanded || screens.any_island(Island::expanded);
             motion.set_open(expanded);
+            motion.set_sources(with_island(|i| i.sources_open));
             let page = with_island(|i| i.page);
             motion.set_page(page);
             // Keep the Agents page on a tool that exists.
@@ -583,6 +584,8 @@ fn main() -> Result<()> {
                 let screen = &mut screens.list[k];
                 screen.motion.set_live(showing);
                 screen.motion.set_open(open);
+                let sources = window::with_extra(k, |i, _| i.sources_open).unwrap_or(false);
+                screen.motion.set_sources(sources);
                 screen.motion.set_page(page);
                 screen.motion.set_agent(agent);
                 screen.motion.bubbles.aim(hover, pressed);

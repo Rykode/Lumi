@@ -164,9 +164,10 @@ impl Gfx {
         let t = motion.tab.value.clamp(0.0, (layout.tabs.len() - 1) as f32);
         let (first, second) = (layout.tabs[0], layout.tabs[1]);
         for (i, tab) in crate::settings::ui::Tab::ALL.into_iter().enumerate() {
-            if lit(tab.control()) && (1.0 - (t - i as f32).abs()) < 0.5 {
+            let hot = motion.level(tab.control()) * (1.0 - (1.0 - (t - i as f32).abs()).clamp(0.0, 1.0));
+            if hot > 0.0 {
                 let r = layout.tabs[i];
-                self.fill_round(at(r.x, r.y), size(&r), p(ds::R_CONTROL), ds::SURFACE_UP, 1.0);
+                self.fill_round(at(r.x, r.y), size(&r), p(ds::R_CONTROL), ds::SURFACE_UP, hot);
             }
         }
         let selected = Rect { y: first.y + (second.y - first.y) * t, ..first };
@@ -175,7 +176,7 @@ impl Gfx {
         for (i, tab) in crate::settings::ui::Tab::ALL.into_iter().enumerate() {
             let near = (1.0 - (t - i as f32).abs()).clamp(0.0, 1.0);
             let r = layout.tabs[i];
-            let rgb = mix(ds::TEXT_2, ds::TEXT, near);
+            let rgb = mix(ds::TEXT_2, ds::TEXT, near.max(motion.level(tab.control())));
             pose(&r, tab.control());
             self.glyph(icons[i], at(r.x + 20.0, r.y + r.h / 2.0), p(16.0), Ink::new(rgb, 1.0));
             self.text_at(&utf16(tab.label()), &fonts.date, rgb, 1.0, at(r.x + 40.0, r.y + r.h / 2.0 + 4.5), Align::Left);
@@ -187,12 +188,12 @@ impl Gfx {
         for control in [Control::Minimize, Control::Close] {
             let Some(r) = layout.rect_of(control) else { continue };
             pose(&r, control);
-            let on = lit(control);
-            if on {
-                self.fill_round(at(r.x, r.y), size(&r), p(ds::R_CONTROL), if control == Control::Close { (0.30, 0.11, 0.13) } else { ds::SURFACE_UP }, 1.0);
+            let hot = motion.level(control);
+            if hot > 0.0 {
+                self.fill_round(at(r.x, r.y), size(&r), p(ds::R_CONTROL), if control == Control::Close { (0.30, 0.11, 0.13) } else { ds::SURFACE_UP }, hot);
             }
             let (cx, cy) = r.centre();
-            let ink = if on { ds::TEXT } else { ds::TEXT_2 };
+            let ink = mix(ds::TEXT_2, ds::TEXT, hot);
             if control == Control::Minimize {
                 self.stroke_path(&[at(cx - 5.0, cy), at(cx + 5.0, cy)], p(1.5), ink, 1.0);
             } else {
@@ -311,13 +312,8 @@ impl Gfx {
                             beside(&text, rgb);
                         }
                         pose(&wr, control);
-                        let on = lit(control);
-                        let (fill, ink) = match (control == Control::Support, on) {
-                            (true, false) => (DANGER, DANGER_INK),
-                            (true, true) => (DANGER_UP, DANGER_INK),
-                            (false, false) => (ds::SURFACE_UP, ds::TEXT_2),
-                            (false, true) => (ds::SURFACE_SEL, ds::TEXT),
-                        };
+                        let hot = motion.level(control);
+                        let (fill, ink) = if control == Control::Support { (mix(DANGER, DANGER_UP, hot), DANGER_INK) } else { (mix(ds::SURFACE_UP, ds::SURFACE_SEL, hot), mix(ds::TEXT_2, ds::TEXT, hot)) };
                         self.plain_button(&wr, text, &fonts.side_text, fill, ink, scale);
                         self.clear_pose();
                     }
@@ -327,7 +323,7 @@ impl Gfx {
 
         let q = layout.quit;
         pose(&q, Control::Quit);
-        self.fill_round(at(q.x, q.y), size(&q), p(ds::R_CONTROL), if lit(Control::Quit) { DANGER } else { ds::SURFACE }, 1.0);
+        self.fill_round(at(q.x, q.y), size(&q), p(ds::R_CONTROL), mix(ds::SURFACE, DANGER, motion.level(Control::Quit)), 1.0);
         self.text_at(&utf16("Quit Lumi"), &fonts.date, DANGER_INK, 1.0, at(q.x + q.w / 2.0, q.y + q.h / 2.0 + 4.5), Align::Center);
         self.clear_pose();
 

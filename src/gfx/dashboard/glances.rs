@@ -49,8 +49,9 @@ impl Gfx {
         if swell > 1.01 {
             self.fill_round(o.at(ax - r, ay - r), (2.0 * r * s, 2.0 * r * s), ds::R_CONTROL * s, ds::SURFACE_UP, a);
         }
-        let chevron = if scene.island.sources_open { icons_data::CARET_UP } else { icons_data::CARET_DOWN };
-        self.glyph(chevron, o.at(ax, ay), 16.0 * s, Ink::new(ds::TEXT_2, a));
+        // The arrow turns over as the list opens and back as it closes.
+        let flip = scene.motion.sources.value.clamp(0.0, 1.0) * std::f32::consts::PI;
+        self.glyph_turned(icons_data::CARET_DOWN, o.at(ax, ay), 16.0 * s, Ink::new(ds::TEXT_2, a), flip);
         self.set_matrix(m);
 
         // Every source of sound: the system, then each app, with the music app highlighted.

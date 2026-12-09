@@ -51,11 +51,17 @@ impl Gfx {
 
     /// A solid icon centred on `at`, `size` pixels across, under the current transform. The
     /// shapes are filled even-odd, so a shape inside another is a hole.
-    pub(super) fn glyph(&self, icon: icons_data::Icon, (cx, cy): (f32, f32), size: f32, ink: Ink) {
+    pub(super) fn glyph(&self, icon: icons_data::Icon, at: (f32, f32), size: f32, ink: Ink) {
+        self.glyph_turned(icon, at, size, ink, 0.0);
+    }
+
+    /// The same turned `angle` radians clockwise about its middle.
+    pub(super) fn glyph_turned(&self, icon: icons_data::Icon, (cx, cy): (f32, f32), size: f32, ink: Ink, angle: f32) {
         if ink.alpha <= 0.0 {
             return;
         }
         let k = size / 24.0;
+        let (sin, cos) = angle.sin_cos();
         unsafe {
             let Ok(path) = self.factory.CreatePathGeometry() else {
                 return;
@@ -65,7 +71,10 @@ impl Gfx {
             };
             sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
             for shape in icon {
-                let mut points = shape.iter().map(|&(x, y)| Vector2 { x: cx + (x - 12.0) * k, y: cy + (y - 12.0) * k });
+                let mut points = shape.iter().map(|&(x, y)| {
+                    let (dx, dy) = (x - 12.0, y - 12.0);
+                    Vector2 { x: cx + (dx * cos - dy * sin) * k, y: cy + (dx * sin + dy * cos) * k }
+                });
                 let Some(first) = points.next() else {
                     continue;
                 };

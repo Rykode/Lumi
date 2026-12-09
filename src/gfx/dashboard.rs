@@ -256,8 +256,10 @@ impl Gfx {
                     if on && swell > 1.01 {
                         self.fill_round((centre.0 - 17.0 * s, centre.1 - 17.0 * s), (34.0 * s, 34.0 * s), ds::R_CONTROL * s, ds::SURFACE_UP, alpha);
                     }
-                    let icon = if control == layout::Button::Previous { icons_data::SKIP_BACK } else { icons_data::SKIP_FORWARD };
-                    self.glyph(icon, centre, 18.0 * s, Ink::new(white, alpha));
+                    // On hover the icon leans a couple of pixels the way it points.
+                    let (icon, way) = if control == layout::Button::Previous { (icons_data::SKIP_BACK, -1.0) } else { (icons_data::SKIP_FORWARD, 1.0) };
+                    let lean = ((swell - 1.0) / 0.04).clamp(0.0, 1.0) * 2.0 * s * way;
+                    self.glyph(icon, (centre.0 + lean, centre.1), 18.0 * s, Ink::new(white, alpha));
                 }
                 _ => {
                     // The play button is the one solid thing in the row: an off-white disc with a dark icon.

@@ -299,7 +299,8 @@ impl Control {
     fn swell(self) -> (f32, f32) {
         match self {
             Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave => (0.0, 0.0),
-            _ => (0.0, -0.03),
+            // A hair above rest: not a size change, a level the drawing reads as how much the pointer is on it.
+            _ => (0.001, -0.03),
         }
     }
 }
@@ -762,7 +763,7 @@ impl Motion {
             style: spring(0.0, 420.0, 42.0),
             unit: spring(0.0, 420.0, 42.0),
             tab: spring(0.0, 420.0, 42.0),
-            swells: std::array::from_fn(|_| spring(0.0, 600.0, 50.0)),
+            swells: std::array::from_fn(|_| Spring::new(0.0, 600.0, 50.0).with_epsilon(0.0002, 0.01)),
         };
         m.aim(view);
         for s in m.springs() {
@@ -799,6 +800,11 @@ impl Motion {
     /// The size factor of a control: 1.0 at rest.
     pub fn scale(&self, control: Control) -> f32 {
         1.0 + self.swells[control.index()].value
+    }
+
+    /// How much the pointer is on `control`, from 0 to 1, easing in and out (pressing keeps it at 1).
+    pub fn level(&self, control: Control) -> f32 {
+        (self.swells[control.index()].value.abs() / 0.001).clamp(0.0, 1.0)
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
@@ -990,8 +996,8 @@ mod tests {
         for _ in 0..240 {
             m.step(1.0 / 120.0);
         }
-        assert_eq!(m.scale(Control::Quit), 1.0, "no swell on hover");
-        assert_eq!(m.scale(Control::City), 1.0);
+        assert!((m.scale(Control::Quit) - 1.001).abs() < 0.0003, "no swell on hover, only a level: {}", m.scale(Control::Quit));
+        assert!((m.level(Control::Quit) - 1.0).abs() < 0.3 && m.level(Control::City) == 0.0);
         v.pressed = Some(Control::Quit);
         m.aim(&v);
         for _ in 0..240 {

@@ -31,13 +31,15 @@ impl Gfx {
         // Header: month, arrows, Refresh and Today.
         let title = format!("{} {}", calendar::month_name(view_month), view_year);
         self.text_at(&utf16(&title), &fonts.greeting, ds::TEXT, a, o.at(c.x + 16.0, c.y + 26.5), Align::Left);
-        let icon_button = |card: &crate::dashboard::Card, icon: Icon, rgb: (f32, f32, f32)| {
-            self.glyph(icon, o.at(card.x + card.w / 2.0, card.y + card.h / 2.0), 16.0 * scale, Ink::new(rgb, a));
+        let icon_button = |card: &crate::dashboard::Card, icon: Icon, rgb: (f32, f32, f32), angle: f32| {
+            self.glyph_turned(icon, o.at(card.x + card.w / 2.0, card.y + card.h / 2.0), 16.0 * scale, Ink::new(rgb, a), angle);
         };
-        icon_button(&cal_prev(), icons_data::CARET_LEFT, ds::TEXT_2);
-        icon_button(&cal_next(), icons_data::CARET_RIGHT, ds::TEXT_2);
+        icon_button(&cal_prev(), icons_data::CARET_LEFT, ds::TEXT_2, 0.0);
+        icon_button(&cal_next(), icons_data::CARET_RIGHT, ds::TEXT_2, 0.0);
         if !matches!(status, None | Some(Status::NoLink)) {
-            icon_button(&cal_refresh(), icons_data::REFRESH, if matches!(status, Some(Status::Loading)) { accent } else { ds::TEXT_2 });
+            // While the calendar is being read the arrows turn.
+            let loading = matches!(status, Some(Status::Loading));
+            icon_button(&cal_refresh(), icons_data::REFRESH, if loading { accent } else { ds::TEXT_2 }, if loading { super::super::spin() } else { 0.0 });
         }
         let pill = cal_today();
         self.fill_round(o.at(pill.x, pill.y), (pill.w * scale, pill.h * scale), ds::R_CONTROL * scale, ds::SURFACE_UP, a);
