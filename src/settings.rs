@@ -39,6 +39,10 @@ pub mod range {
     pub const HUE: (u16, u16) = (0, 359);
     /// Percent of the normal animation speed.
     pub const SPEED: (u16, u16) = (50, 200);
+    /// How long a notification stays on the island, in seconds.
+    pub const NOTICE_SECS: (u16, u16) = (2, 20);
+    /// How many notifications the stack shows.
+    pub const NOTICE_STACK: (u16, u16) = (3, 5);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -115,6 +119,8 @@ pub struct Settings {
     pub accent_time: bool,
     /// How fast the island moves, in percent.
     pub speed: u16,
+    pub notice_secs: u16,
+    pub notice_stack: u16,
 }
 
 impl Default for Settings {
@@ -166,6 +172,8 @@ impl Default for Settings {
             show_date: true,
             accent_time: false,
             speed: 100,
+            notice_secs: 5,
+            notice_stack: 3,
         }
     }
 }
@@ -234,6 +242,8 @@ impl Settings {
                 "show_date" => s.show_date = on(value),
                 "accent_time" => s.accent_time = on(value),
                 "speed" => s.speed = number(range::SPEED, s.speed),
+                "notice_secs" => s.notice_secs = number(range::NOTICE_SECS, s.notice_secs),
+                "notice_stack" => s.notice_stack = number(range::NOTICE_STACK, s.notice_stack),
                 "look" => look = number((0, 99), 0),
                 _ => {}
             }
@@ -248,7 +258,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\n",
+            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\nnotice_secs={}\nnotice_stack={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -293,7 +303,9 @@ impl Settings {
             self.hour24,
             self.show_date,
             self.accent_time,
-            self.speed
+            self.speed,
+            self.notice_secs,
+            self.notice_stack
         )
     }
 
@@ -495,6 +507,8 @@ wavy_download=true");
             show_date: false,
             accent_time: true,
             speed: 140,
+            notice_secs: 12,
+            notice_stack: 5,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(&Settings::default().to_text()), Settings::default());

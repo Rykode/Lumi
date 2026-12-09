@@ -50,7 +50,7 @@ impl Kind {
             Kind::Volume { .. } => Duration::from_millis(1600),
             Kind::Copied { .. } => Duration::from_millis(1500),
             Kind::Caps(_) | Kind::Insert(_) => Duration::from_millis(1400),
-            Kind::Notice(_) => Duration::from_millis(5000),
+            Kind::Notice(_) => Duration::from_secs(u64::from(crate::settings::get().notice_secs)),
             Kind::Sensor { .. } => Duration::from_millis(2600),
             // Shown again every second while the file arrives, so this only has to outlast one gap.
             Kind::Download { .. } => Duration::from_millis(2200),
@@ -107,13 +107,19 @@ pub struct Live {
 impl Live {
     /// Shows `kind`, replacing what was there of its sort and restarting the time it stays.
     pub fn show(&mut self, kind: Kind, now: Instant) {
+        let hold = kind.hold();
+        self.show_for(kind, now, hold);
+    }
+
+    /// Like `show`, for a time of its own.
+    pub fn show_for(&mut self, kind: Kind, now: Instant, hold: Duration) {
         match kind {
             // A download that was put away stays away until it ends, which shows as ever.
             Kind::Download { .. } if self.parked => return,
             Kind::Downloaded { .. } => self.parked = false,
             _ => {}
         }
-        let until = now + kind.hold();
+        let until = now + hold;
         // The once-a-second look at a download does not take the stage from "Downloaded" while it is on.
         let keep = matches!(kind, Kind::Download { .. }) && self.slots.get(self.selected).is_some_and(|s| s.until > now && matches!(s.kind, Kind::Downloaded { .. }));
         let before = self.selected;
@@ -132,6 +138,14 @@ impl Live {
             return;
         }
         self.last = Some(kind);
+    }
+
+    /// Ends the notification chip now.
+    pub fn drop_notice(&mut self, now: Instant) {
+        for slot in self.slots.iter_mut().filter(|s| matches!(s.kind, Kind::Notice(_))) {
+            slot.until = now;
+        }
+        self.prune(now);
     }
 
     /// Puts the download chip away: the notch goes back to the time (or to the other activities).

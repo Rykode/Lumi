@@ -45,6 +45,8 @@ thread_local! {
     pub static LIVE_CLICK: Cell<bool> = const { Cell::new(false) };
     pub static DL_DISMISS: Cell<bool> = const { Cell::new(false) };
     pub static LIVE_HOLD: Cell<bool> = const { Cell::new(false) };
+    /// The pointer is on a notification: it stays while the pointer does.
+    pub static NOTICE_HOVER: Cell<bool> = const { Cell::new(false) };
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static DOWNLOAD_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SHELF_TICK: Cell<bool> = const { Cell::new(false) };
@@ -741,6 +743,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         i.peek_since = None;
                     }
                 });
+                NOTICE_HOVER.set(with_island(|i| i.live_notice && !i.expanded()));
                 if arrow.is_some() {
                     LIVE_HOLD.set(true);
                 }
@@ -761,6 +764,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         i.pointer_left();
                         i.arrow_hot = 0;
                     });
+                    NOTICE_HOVER.set(false);
                     POINTER.set(None);
                 }
                 LRESULT(0)
@@ -1400,6 +1404,48 @@ mod tests {
         with_island(|i| i.live_click = false);
         click(hwnd, 0.0, 20.0);
         assert!(!LIVE_CLICK.take(), "a chip without an action never asks");
+    }
+
+    /// A notification chip is for reading: the pointer on it keeps it and does not open the island; a click
+    /// opens the app, and its round button closes it.
+    #[test]
+    fn a_notification_chip_holds_under_the_pointer_and_has_a_close_button() {
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.live = Some((400.0, 62.0));
+            i.live_count = 1;
+            i.live_click = true;
+            i.live_notice = true;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let at = |dx: f32, dy: f32| {
+            let (x, y) = (((CANVAS_W / 2.0 + dx) * SCALE.get()) as i32, (dy * SCALE.get()) as i32);
+            LPARAM((x as isize & 0xffff) | ((y as isize & 0xffff) << 16))
+        };
+        NOTICE_HOVER.set(false);
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at(0.0, 30.0)));
+        }
+        assert!(NOTICE_HOVER.get(), "the pointer on the chip keeps it");
+        assert!(with_island(|i| !i.hovered), "and does not open the island");
+        LIVE_CLICK.set(false);
+        click(hwnd, 0.0, 30.0);
+        assert!(LIVE_CLICK.take(), "a click on the chip opens its app");
+        let ((x, y), _) = with_island(|i| i.notice_spot()).unwrap();
+        LIVE_NAV.set(0);
+        click(hwnd, x, y);
+        assert_eq!(LIVE_NAV.take(), 4, "the round button closes it");
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSELEAVE, None, None);
+        }
+        assert!(!NOTICE_HOVER.get(), "leaving lets it go on its way");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     #[test]

@@ -39,6 +39,7 @@ mod spectrum;
 mod shelf;
 mod sqlite;
 mod spring;
+mod stack;
 mod system;
 mod theme;
 mod tray;
@@ -145,6 +146,7 @@ fn main() -> Result<()> {
     let mut vis = visibility::Visibility::default();
     let mut shown_now = true;
     let mut live = live::Live::default();
+    let mut notices = stack::Stack::default();
     // The download the user scrolled to; otherwise the first going.
     let mut flow = download_flow::Flow::new(Instant::now());
     let mut alerts = alerts::Alerts::default();
@@ -339,10 +341,10 @@ fn main() -> Result<()> {
             if NOTICE_TICK.replace(false) {
                 while let Some(notice) = notifications::take() {
                     if settings::get().pop_notify {
-                        live.show(live::Kind::Notice(notice), Instant::now());
-                        if let Some(left) = live.remaining(Instant::now()) {
-                            window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
-                        }
+                        let cfg = settings::get();
+                        let now = Instant::now();
+                        notices.push(notice, now, std::time::Duration::from_secs(u64::from(cfg.notice_secs)), usize::from(cfg.notice_stack));
+                        show_front_notice(hwnd, &mut live, &notices, now);
                         redraw = true;
                     }
                 }
@@ -461,7 +463,19 @@ fn main() -> Result<()> {
             let dt = (now - last).as_secs_f32() * f32::from(settings::get().speed) / 100.0;
             last = now;
 
+            // A notification stays while the pointer is on it; the timer keeps coming back to renew that.
+            let hold = std::time::Duration::from_secs(u64::from(settings::get().notice_secs).max(2));
+            if window::NOTICE_HOVER.get() && matches!(live.kind(), Some(live::Kind::Notice(_))) {
+                notices.hold(now, hold);
+                live.hold(now, hold);
+                window::arm_live_timer(hwnd, 500);
+            }
             live.prune(now);
+            // The notifications whose time is up go, and an older one may come to the front.
+            if !notices.expire(now).is_empty() {
+                show_front_notice(hwnd, &mut live, &notices, now);
+                redraw = true;
+            }
             // The arrows of the live chip: a click moves to the next activity, resting on one keeps them all going.
             let nav = window::LIVE_NAV.take();
             match nav {
@@ -469,6 +483,13 @@ fn main() -> Result<()> {
                 // Put the download away, back to the time notch.
                 2 => {
                     flow.put_away(&mut live, now);
+                    redraw = true;
+                }
+                // Close the notification on show, in Windows' list too.
+                4 => {
+                    if let Some(live::Kind::Notice(n)) = live.kind().cloned() {
+                        close_notice(hwnd, &mut live, &mut notices, &n, now);
+                    }
                     redraw = true;
                 }
                 // Bring it back, as it was last seen.
@@ -490,6 +511,12 @@ fn main() -> Result<()> {
                     Some(live::Kind::Event { .. }) => open_page(dashboard::Page::Calendar),
                     Some(live::Kind::Limit { .. }) => open_page(dashboard::Page::Agents),
                     Some(live::Kind::Rain { .. }) => open_page(dashboard::Page::Dashboard),
+                    // Opens the app it came from, and clears it.
+                    Some(live::Kind::Notice(n)) => {
+                        let n = n.clone();
+                        notifications::open_app(&n);
+                        close_notice(hwnd, &mut live, &mut notices, &n, now);
+                    }
                     _ => {}
                 }
                 redraw = true;
@@ -680,6 +707,24 @@ fn top_margin() -> f32 {
     with_island(|i| i.top_margin())
 }
 
+/// Shows the newest notification as the chip for the rest of its time, or ends the chip when none is left.
+fn show_front_notice(hwnd: HWND, live: &mut live::Live, notices: &stack::Stack, now: Instant) {
+    match notices.front() {
+        Some(front) => {
+            live.show_for(live::Kind::Notice(front.notice.clone()), now, front.until.saturating_duration_since(now));
+            window::arm_live_timer(hwnd, front.until.saturating_duration_since(now).as_millis() as u32 + 30);
+        }
+        None => live.drop_notice(now),
+    }
+}
+
+/// Dismisses a notification here and in Windows' own list.
+fn close_notice(hwnd: HWND, live: &mut live::Live, notices: &mut stack::Stack, notice: &notifications::Notice, now: Instant) {
+    notices.dismiss(notice.id);
+    notifications::remove_from_windows(notice.id);
+    show_front_notice(hwnd, live, notices, now);
+}
+
 /// Builds the outline first so SetWindowRgn runs outside the borrow; it re-enters the window procedure.
 fn update_region(hwnd: HWND, scale: f32) {
     let shapes = with_island(|i| region_of(i, scale));
@@ -706,7 +751,8 @@ fn sync_island(i: &mut Island, live: &live::Live, media: &media::Media, sensors:
     i.player = media.active;
     i.live = if showing { live.size(i.closed_size()) } else { None };
     i.live_count = if showing { live.count(now) } else { 0 };
-    i.live_click = showing && matches!(live.kind(), Some(live::Kind::Downloaded { .. } | live::Kind::Event { .. } | live::Kind::Limit { .. } | live::Kind::Rain { .. }));
+    i.live_click = showing && matches!(live.kind(), Some(live::Kind::Downloaded { .. } | live::Kind::Event { .. } | live::Kind::Limit { .. } | live::Kind::Rain { .. } | live::Kind::Notice(_)));
+    i.live_notice = showing && matches!(live.kind(), Some(live::Kind::Notice(_)));
     i.live_downloads = match live.kind() {
         Some(live::Kind::Download { count, .. }) if showing => *count,
         _ => 0,

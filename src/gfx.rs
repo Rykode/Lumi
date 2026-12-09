@@ -796,6 +796,7 @@ impl Gfx {
                     -1 => (icons_data::CARET_LEFT, 17.0, if hot { self.look.hour } else { self.look.suffix }),
                     1 => (icons_data::CARET_RIGHT, 17.0, if hot { self.look.hour } else { self.look.suffix }),
                     2 => (icons_data::CARET_UP, 17.0, if hot { self.look.hour } else { self.look.suffix }),
+                    4 => (icons_data::CLOSE, 14.0, if hot { self.look.hour } else { self.look.suffix }),
                     _ => (icons_data::DOWNLOAD, 16.0, ds::TEXT_2),
                 };
                 let (centre, radius) = (((mid + dx) * scale, (top + dy) * scale), r * scale);
@@ -1951,7 +1952,7 @@ mod preview {
                 shots.push(("sensors_music", render_sensors(3.0, &[Camera, Location], true)));
             }
             shots.push(("live_sensor", render_live(Style::Notch, 3.0, &Kind::Sensor { sensor: crate::privacy::Sensor::Microphone, app: "chrome".into() })));
-            shots.push(("live_notice", render_live(Style::Notch, 3.0, &Kind::Notice(crate::notifications::Notice { app: "Messages".into(), title: "Sana".into(), body: "Are you free for a quick call at 3 this afternoon?".into() }))));
+            shots.push(("live_notice", render_live(Style::Notch, 3.0, &Kind::Notice(crate::notifications::Notice { app: "Messages".into(), title: "Sana".into(), body: "Are you free for a quick call at 3 this afternoon?".into(), id: 1, aumid: String::new() }))));
             shots.push(("live_download", render_live(Style::Notch, 3.0, &Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 8_400_000.0, count: 1, paused: false, idle: 0 })));
             let paused = Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 0.0, count: 1, paused: true, idle: 0 };
             let mut flat = render_live(Style::Notch, 3.0, &paused);

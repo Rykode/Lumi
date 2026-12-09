@@ -144,6 +144,9 @@ pub enum Control {
     ShowDate,
     AccentTime,
     Speed,
+    /// How long a notification stays, and how many the stack shows.
+    NoticeSecs,
+    NoticeStack,
     TabDisplay,
 }
 
@@ -234,12 +237,14 @@ impl Control {
             Control::Wave => (r::WAVE, "%"),
             Control::Hue => (r::HUE, "°"),
             Control::Speed => (r::SPEED, "%"),
+            Control::NoticeSecs => (r::NOTICE_SECS, " s"),
+            Control::NoticeStack => (r::NOTICE_STACK, ""),
             _ => return None,
         };
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 81] = [
+    pub const ALL: [Control; 83] = [
         Control::TabLook,
         Control::TabDisplay,
         Control::TabBehavior,
@@ -282,6 +287,8 @@ impl Control {
         Control::ShowDate,
         Control::AccentTime,
         Control::Speed,
+        Control::NoticeSecs,
+        Control::NoticeStack,
         Control::Notch,
         Control::Pill,
         Control::Celsius,
@@ -330,7 +337,7 @@ impl Control {
     /// How much the control scales when pressed (nothing on hover).
     fn swell(self) -> (f32, f32) {
         match self {
-            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave | Control::Hue | Control::Speed => (0.0, 0.0),
+            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave | Control::Hue | Control::Speed | Control::NoticeSecs | Control::NoticeStack => (0.0, 0.0),
             // A hair above rest: not a size change, a level the drawing reads as how much the pointer is on it.
             _ => (0.001, -0.03),
         }
@@ -449,7 +456,8 @@ const POPUPS: &[Band] = &[&[
     &[(
         "Downloads",
         &[("Show downloads", Widget::Toggle(Control::PopDownload)), ("Watched folders", Widget::Button(Control::ChooseFolders, "Choose")), ("Wavy download bar", Widget::Toggle(Control::WavyBar))],
-    )],
+    ),
+    ("Notifications", &[("Stays for", Widget::Slider(Control::NoticeSecs)), ("Stack shows", Widget::Slider(Control::NoticeStack))])],
 ]];
 
 const WIDGETS: &[Band] = &[&[
@@ -732,6 +740,8 @@ impl View {
             Control::Wave => s.wave,
             Control::Hue => s.hue,
             Control::Speed => s.speed,
+            Control::NoticeSecs => s.notice_secs,
+            Control::NoticeStack => s.notice_stack,
             _ => 0,
         }
     }

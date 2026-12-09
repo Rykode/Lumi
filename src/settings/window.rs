@@ -348,6 +348,8 @@ fn drag_slider(control: Control, lparam: LPARAM) {
         Control::Bounce => s.bounce = value,
         Control::Wave => s.wave = value,
         Control::Speed => s.speed = value,
+        Control::NoticeSecs => s.notice_secs = value,
+        Control::NoticeStack => s.notice_stack = value,
         // Moving the hue picks the custom colour.
         Control::Hue => {
             s.hue = value;

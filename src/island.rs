@@ -134,6 +134,8 @@ pub struct Island {
     pub live_downloads: usize,
     /// The chip on show can be clicked: it opens something instead of the island.
     pub live_click: bool,
+    /// The chip on show is a notification: it has a close button beside it.
+    pub live_notice: bool,
     /// The colour of the AI tool that is working, and whether its wave still needs room round the notch.
     pub agent_color: (f32, f32, f32),
     pub agent_room: bool,
@@ -207,6 +209,7 @@ impl Island {
             live_count: 0,
             live_downloads: 0,
             live_click: false,
+            live_notice: false,
             agent_color: (1.0, 1.0, 1.0),
             agent_room: false,
             update_ready: false,
@@ -309,6 +312,17 @@ impl Island {
         Some(((x, h / 2.0), r))
     }
 
+    /// The round button that closes the notification on show: right of the chip, past the arrows when there are some.
+    pub fn notice_spot(&self) -> Option<((f32, f32), f32)> {
+        let (w, h) = self.live?;
+        if self.expanded() || !self.live_notice {
+            return None;
+        }
+        let r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
+        let x = if self.live_count >= 2 { w / 2.0 + 8.0 + 2.0 + 2.0 * r + 4.0 + r } else { w / 2.0 + 8.0 + 2.0 + r };
+        Some(((x, h / 2.0), r))
+    }
+
     /// The round button that brings a put-away download back, beside the closed notch.
     pub fn restore_spot(&self) -> Option<((f32, f32), f32)> {
         if self.live.is_some() || !self.restore || self.expanded() {
@@ -319,7 +333,7 @@ impl Island {
         Some(((w / 2.0 + 8.0 + 2.0 + r, h / 2.0), r))
     }
 
-    /// Every round button beside the notch now: its id (-1 previous, 1 next, 2 put away, 3 bring back),
+    /// Every round button beside the notch now: its id (-1 previous, 1 next, 2 put away, 3 bring back, 4 close a notification),
     /// centre and radius.
     pub fn side_buttons(&self) -> Vec<(i8, (f32, f32), f32)> {
         let mut out = Vec::new();
@@ -332,6 +346,9 @@ impl Island {
         }
         if let Some((spot, r)) = self.restore_spot() {
             out.push((3, spot, r));
+        }
+        if let Some((spot, r)) = self.notice_spot() {
+            out.push((4, spot, r));
         }
         out
     }
