@@ -6,7 +6,7 @@ use super::*;
 
 /// The width of the colon between the hour and the minutes.
 const COLON: f32 = 12.0;
-const ICON: f32 = 28.0;
+const ICON: f32 = 34.0;
 /// How far along the icon the temperature starts: the rest of the icon is behind the number.
 const ICON_UNDER: f32 = 0.55;
 /// The room between the weekday's dot and the date number.
@@ -121,7 +121,7 @@ impl Gfx {
         if let Some((report, temp, width)) = weather {
             let left = place(width);
             let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
-            self.glyph(glyph, (px(left + ICON / 2.0), px(base - cap(&fonts.m3_temp) / 2.0)), px(ICON), Ink::new((look.accent.0 * 0.55, look.accent.1 * 0.55, look.accent.2 * 0.55), alpha));
+            self.glyph(glyph, (px(left + ICON / 2.0), px(cy)), px(ICON), Ink::new((look.accent.0 * 0.55, look.accent.1 * 0.55, look.accent.2 * 0.55), alpha));
             self.text_at(&temp, &fonts.m3_temp, TEXT, alpha, (px(left + ICON * ICON_UNDER), px(base)), Align::Left);
         }
         self.clear_pose();
