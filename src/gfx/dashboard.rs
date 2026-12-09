@@ -9,6 +9,7 @@ pub mod settings_ui;
 
 use crate::dashboard::{self as layout, Card};
 use crate::media::Art;
+use super::funk::{Tones, compose, turn_about};
 
 
 fn utf16(s: &str) -> Vec<u16> {
@@ -145,7 +146,8 @@ impl Gfx {
 
     /// Sets the card's pop transform, draws its background and returns the transform.
     fn begin_card(&self, c: &Card, o: Origin, alpha: f32, pose: Pose) -> Matrix3x2 {
-        self.begin_card_with(c, o, alpha, pose, self.look.card)
+        // Every page's cards are tinted with the accent.
+        self.begin_card_with(c, o, alpha, pose, Tones::of(self.look.accent).secondary)
     }
 
     fn begin_card_with(&self, c: &Card, o: Origin, alpha: f32, pose: Pose, fill: (f32, f32, f32)) -> Matrix3x2 {
@@ -220,14 +222,19 @@ impl Gfx {
             return;
         }
         let c = layout::MEDIA;
-        let m = self.begin_card(&c, o, a, pose);
+        let tones = Tones::of(self.look.accent);
+        let m = self.begin_card_with(&c, o, a, pose, tones.secondary);
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
-        let (white, muted) = (look.hour, look.suffix);
+        let (white, muted) = (look.hour, tones.quiet);
         let s = o.scale;
         let left = c.x + 72.0;
 
         // Cover art, or a placeholder when nothing is playing or the app sends none.
-        self.draw_art(media.art.as_deref(), o.at(c.x + 10.0, c.y + 8.0), 50.0 * s, self.r_row().max(4.0 * self.look.corner.min(1.5)) * s, a);
+        // The cover is a soft square set a little crooked.
+        let art_at = o.at(c.x + 10.0, c.y + 8.0);
+        self.set_matrix(compose(turn_about((art_at.0 + 25.0 * s, art_at.1 + 25.0 * s), -0.09), m));
+        self.draw_art(media.art.as_deref(), art_at, 50.0 * s, 18.0 * s, a);
+        self.set_matrix(m);
 
         let (title, artist) = match (media.active, media.title.as_str(), media.artist.as_str()) {
             (false, _, _) => ("Nothing playing", "Start music in any app"),
@@ -264,9 +271,9 @@ impl Gfx {
                 layout::Button::Previous => self.glyph(icons_data::SKIP_BACK, centre, 20.0 * s, Ink::new(white, alpha)),
                 layout::Button::Next => self.glyph(icons_data::SKIP_FORWARD, centre, 20.0 * s, Ink::new(white, alpha)),
                 _ => {
-                    let disc = 34.0 * s;
-                    self.fill_round((centre.0 - disc / 2.0, centre.1 - disc / 2.0), (disc, disc), disc / 2.0, white, alpha);
-                    let ink = (0.0, 0.0, 0.0);
+                    // The play button is a cookie in the accent colour.
+                    self.cookie(centre, 19.0 * s, 12.0, 0.06, 0.0, look.accent, alpha);
+                    let ink = (0.04, 0.07, 0.16);
                     let glyph = if media.playing { icons_data::PAUSE } else { icons_data::PLAY };
                     self.glyph(glyph, centre, 20.0 * s, Ink::new(ink, alpha));
                 }
@@ -282,9 +289,10 @@ impl Gfx {
         }
         let c = layout::CLOCK;
         let lit = scene.island.glance == Some(layout::Glance::Clock);
-        let m = self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
+        let tones = Tones::of(self.look.accent);
+        let m = self.begin_card_with(&c, o, a, pose, if lit { tones.primary_lit } else { tones.primary });
         let (clock, look, fonts) = (scene.clock, &self.look, &self.fonts);
-        let (white, accent, muted) = (look.hour, look.accent, look.suffix);
+        let (white, accent, muted) = (look.hour, look.accent, tones.quiet);
         let left = c.x + 14.0;
 
         self.text_at(&utf16("Local time"), &fonts.greeting, muted, a, o.at(left, c.y + 26.0), Align::Left);
@@ -299,8 +307,9 @@ impl Gfx {
         self.time_raw(&clock.time, &fonts.big, a, center, &hops);
         self.set_matrix(m);
 
-        let date = format!("{} \u{b7} Week {}", String::from_utf16_lossy(&clock.date), clock.week);
-        self.text_at(&utf16(&date), &fonts.date, muted, a, o.at(left, c.y + 104.0), Align::Left);
+        self.text_at(&clock.date, &fonts.date, muted, a, o.at(left, c.y + 104.0), Align::Left);
+        // The week number lies along the right edge.
+        self.text_up(&utf16(&format!("Week {}", clock.week)), &fonts.side_text, muted, a * 0.8, o.at(c.x + c.w - 17.0, c.y + 52.0), m);
 
         // The week, with today in a circle.
         let cell = 168.0 / 7.0;
@@ -308,8 +317,8 @@ impl Gfx {
             let x = left + cell * (i as f32 + 0.5);
             let today = i == clock.weekday;
             if today {
-                let size = 22.0 * o.scale;
-                self.fill_round(o.at(x - 11.0, c.y + 114.0), (size, size), size / 2.0, accent, a * 0.22);
+                let at = o.at(x, c.y + 125.0);
+                self.cookie(at, 12.5 * o.scale, 8.0, 0.09, 0.0, accent, a * 0.4);
             }
             let rgb = if today { white } else { muted };
             self.text_at(&utf16(initial), &fonts.side_text, rgb, a, o.at(x, c.y + 129.0), Align::Center);
@@ -323,16 +332,20 @@ impl Gfx {
         }
         let c = layout::WEATHER;
         let lit = scene.island.glance == Some(layout::Glance::Weather);
-        self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
+        let tones = Tones::of(self.look.accent);
+        self.begin_card_with(&c, o, a, pose, if lit { tones.tertiary_lit } else { tones.tertiary });
         let (look, fonts) = (&self.look, &self.fonts);
-        let (white, muted) = (look.hour, look.suffix);
+        let (white, muted) = (look.hour, tones.quiet);
         let left = c.x + 14.0;
 
         match scene.report {
             Report::Ready(w) => {
-                self.draw_icon(weather::kind(w.code), w.is_day, o.at(c.x + 36.0, c.y + 45.0), 44.0 * o.scale, a);
+                // A big icon in a deeper tint, with the number over its right half.
+                let glyph = Self::weather_glyph(weather::kind(w.code), w.is_day);
+                let dim = (tones.on_tertiary.0 * 0.6, tones.on_tertiary.1 * 0.6, tones.on_tertiary.2 * 0.6);
+                self.glyph(glyph, o.at(c.x + 46.0, c.y + 48.0), 70.0 * o.scale, Ink::new(dim, a));
                 let temp = utf16(&format!("{}\u{b0}", crate::settings::temp(w.temp)));
-                self.text_at(&temp, &fonts.temp, white, a, o.at(c.x + 70.0, c.y + 59.0), Align::Left);
+                self.text_at(&temp, &fonts.temp, white, a, o.at(c.x + 56.0, c.y + 62.0), Align::Left);
                 self.text_at(&utf16(weather::label(w.code)), &fonts.date, muted, a, o.at(left, c.y + 92.0), Align::Left);
                 let city = self.cached_fit(0, &w.city, &fonts.label, c.w - 28.0, o.scale);
                 self.text_at(&city, &fonts.label, white, a, o.at(left, c.y + 112.0), Align::Left);
@@ -360,9 +373,10 @@ impl Gfx {
         }
         let c = layout::SYSTEM;
         let lit = scene.island.glance == Some(layout::Glance::System);
-        self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
+        let tones = Tones::of(self.look.accent);
+        self.begin_card_with(&c, o, a, pose, if lit { tones.secondary_lit } else { tones.secondary });
         let (look, fonts, stats) = (&self.look, &self.fonts, scene.stats);
-        let (white, accent, muted) = (look.hour, look.accent, look.suffix);
+        let (white, accent, muted) = (look.hour, look.accent, tones.quiet);
         let (left, right, inner) = (c.x + 14.0, c.x + c.w - 14.0, c.w - 28.0);
 
         self.text_at(&utf16("System"), &fonts.side_text, muted, a, o.at(left, c.y + 26.0), Align::Left);

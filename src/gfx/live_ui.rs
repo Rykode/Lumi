@@ -28,6 +28,14 @@ fn sensor_look(sensor: Sensor) -> (icons_data::Icon, (f32, f32, f32)) {
 const TRACK_COLOUR: (f32, f32, f32) = (0.2, 0.22, 0.28);
 
 impl Gfx {
+    /// An activity's icon in a cookie of its own tone: a deep tint of the icon's colour with the icon on top.
+    fn chip_icon(&self, icon: icons_data::Icon, (x, y): (f32, f32), size: f32, ink: Ink) {
+        let c = ink.rgb;
+        let fill = (0.07 + c.0 * 0.3, 0.07 + c.1 * 0.3, 0.09 + c.2 * 0.3);
+        self.cookie((x, y), size * 0.76, 8.0, 0.08, 0.0, fill, ink.alpha);
+        self.glyph(icon, (x, y), size, ink);
+    }
+
     /// The sensors in use, one small coloured icon each, starting at `at` (the left of the right-hand wing).
     pub(super) fn sensor_icons(&self, sensors: &[Sensor], a: f32, (x, cy): (f32, f32), scale: f32) {
         if a <= 0.0 {
@@ -51,7 +59,7 @@ impl Gfx {
 
         match kind {
             Kind::Notice(n) => {
-                self.glyph(icons_data::BELL, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
+                self.chip_icon(icons_data::BELL, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
                 let room = right - 22.0 - (left + 50.0);
                 let app = self.fit_text(&n.app, &fonts.side_text, room, scale);
                 self.text_at(&app, &fonts.side_text, look.suffix, a, (p(left + 50.0), p(cy - 3.0)), Align::Left);
@@ -66,7 +74,7 @@ impl Gfx {
                 }
             }
             Kind::Download { name, bytes, total, speed, count, paused, idle } => {
-                self.glyph(icons_data::DOWNLOAD, (p(left + 27.0), p(cy - 2.0)), p(18.0), Ink::new(accent, a));
+                self.chip_icon(icons_data::DOWNLOAD, (p(left + 27.0), p(cy - 2.0)), p(18.0), Ink::new(accent, a));
                 let room = right - 22.0 - (left + 50.0);
                 let running = count.saturating_sub(*idle);
                 let label = match (*paused, *count > 1) {
@@ -129,7 +137,7 @@ impl Gfx {
                 }
             }
             Kind::Downloaded { name, bytes } => {
-                self.glyph(icons_data::CHECK_CIRCLE, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
+                self.chip_icon(icons_data::CHECK_CIRCLE, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
                 let title = utf16("Downloaded");
                 self.text_at(&title, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
                 let size = utf16(&crate::downloads::bytes_text(*bytes));
@@ -140,14 +148,14 @@ impl Gfx {
                 self.text_at(&fitted, &fonts.label, look.suffix, a, (p(from), p(cy + 4.5)), Align::Left);
             }
             Kind::Insert(overwrite) => {
-                self.glyph(icons_data::CURSOR_TEXT, (p(left + 28.0), p(cy)), p(18.0), Ink::new(if *overwrite { accent } else { look.suffix }, a));
+                self.chip_icon(icons_data::CURSOR_TEXT, (p(left + 28.0), p(cy)), p(18.0), Ink::new(if *overwrite { accent } else { look.suffix }, a));
                 self.text_at(&"Insert key".encode_utf16().collect::<Vec<u16>>(), &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
                 let (word, rgb) = if *overwrite { ("Overwrite", accent) } else { ("Insert", look.suffix) };
                 self.text_at(&word.encode_utf16().collect::<Vec<u16>>(), &fonts.track, rgb, a, (p(right - 22.0), p(cy + 5.0)), Align::Right);
             }
             Kind::Sensor { sensor, app } => {
                 let (icon, rgb) = sensor_look(*sensor);
-                self.glyph(icon, (p(left + 28.0), p(cy)), p(18.0), Ink::new(rgb, a));
+                self.chip_icon(icon, (p(left + 28.0), p(cy)), p(18.0), Ink::new(rgb, a));
                 let title: Vec<u16> = format!("{} in use", sensor.name()).encode_utf16().collect();
                 self.text_at(&title, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
                 let from = left + 46.0 + self.measure(&title, &fonts.track) / scale + 12.0;
@@ -158,13 +166,13 @@ impl Gfx {
             }
             Kind::Caps(on) => {
                 let ink = if *on { accent } else { look.suffix };
-                self.glyph(icons_data::CAPS, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ink, a));
+                self.chip_icon(icons_data::CAPS, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ink, a));
                 self.text_at(&"Caps Lock".encode_utf16().collect::<Vec<u16>>(), &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
                 let (word, rgb) = if *on { ("On", accent) } else { ("Off", look.suffix) };
                 self.text_at(&word.encode_utf16().collect::<Vec<u16>>(), &fonts.track, rgb, a, (p(right - 22.0), p(cy + 5.0)), Align::Right);
             }
             Kind::Copied { preview } => {
-                self.glyph(icons_data::CHECK_CIRCLE, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
+                self.chip_icon(icons_data::CHECK_CIRCLE, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
                 let title: Vec<u16> = "Copied".encode_utf16().collect();
                 self.text_at(&title, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
                 // The copied text takes what is left of the line.
@@ -183,7 +191,7 @@ impl Gfx {
                 } else {
                     icons_data::SPEAKER_HIGH
                 };
-                self.glyph(icon, (p(left + 28.0), p(cy)), p(17.0), Ink::new(white, a));
+                self.chip_icon(icon, (p(left + 28.0), p(cy)), p(17.0), Ink::new(white, a));
                 let (x0, x1) = (left + 52.0, right - 64.0);
                 self.fill_round((p(x0), p(cy - 2.5)), (p(x1 - x0), p(5.0)), p(2.5), TRACK_COLOUR, a);
                 let filled = ((x1 - x0) * level.clamp(0.0, 1.0)).max(if *level > 0.0 { 5.0 } else { 0.0 });

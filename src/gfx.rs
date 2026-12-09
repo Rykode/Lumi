@@ -21,6 +21,7 @@ pub use dashboard::settings_ui::SettingsScene;
 mod icons;
 mod live_ui;
 mod expressive;
+mod funk;
 use icons::Ink;
 mod icons_data;
 
@@ -884,8 +885,6 @@ pub struct Look {
     pub accent: (f32, f32, f32),
     /// Weights of hours, colon, minutes in the collapsed notch.
     pub idle: (f32, f32, f32),
-    /// The same in the open notch.
-    pub big: (f32, f32, f32),
     /// Extra weight a digit gains while it hops.
     pub swell: f32,
     /// Short date and temperature either side of the time when collapsed.
@@ -908,7 +907,6 @@ impl Default for Look {
             suffix: (0.56, 0.59, 0.65),
             accent,
             idle: (520.0, 420.0, 520.0),
-            big: (600.0, 300.0, 300.0),
             swell: 180.0,
             flanks: true,
             card: (0.082, 0.084, 0.09),
@@ -971,22 +969,23 @@ impl Fonts {
                 minute: numerals(look.idle.2, 15.0)?,
                 suffix: words(600.0, 10.0)?,
             },
+            // The big numbers are in the heaviest face, which has no weights to change.
             big: TimeFonts {
-                hour: numerals(look.big.0, 50.0)?,
-                colon: numerals(look.big.1, 50.0)?,
-                minute: numerals(look.big.2, 50.0)?,
-                suffix: words(500.0, 16.0)?,
+                hour: font(&f6, w!("Segoe UI Black"), 900.0, 46.0 * scale)?,
+                colon: font(&f6, w!("Segoe UI Black"), 900.0, 46.0 * scale)?,
+                minute: font(&f6, w!("Segoe UI Black"), 900.0, 46.0 * scale)?,
+                suffix: words(700.0, 16.0)?,
             },
-            date: words(400.0, 13.0)?,
-            temp: numerals(300.0, 34.0)?,
-            side_text: words(500.0, 11.0)?,
-            side_num: numerals(500.0, 12.0)?,
+            date: words(500.0, 13.0)?,
+            temp: font(&f6, w!("Segoe UI Black"), 900.0, 30.0 * scale)?,
+            side_text: words(600.0, 11.0)?,
+            side_num: numerals(700.0, 12.0)?,
             m3_time: font(&f6, w!("Segoe UI Black"), 900.0, 36.0 * scale)?,
             m3_date: words(650.0, 14.0)?,
             m3_temp: font(&f6, w!("Segoe UI Black"), 900.0, 27.0 * scale)?,
-            greeting: words(500.0, 12.0)?,
-            label: words(400.0, 12.0)?,
-            track: words(500.0, 14.0)?,
+            greeting: words(700.0, 12.0)?,
+            label: words(450.0, 12.0)?,
+            track: words(650.0, 14.0)?,
         })
     }
 }

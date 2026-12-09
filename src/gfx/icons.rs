@@ -12,8 +12,8 @@ const SKY: (f32, f32, f32) = (0.55, 0.74, 1.0);
 /// The colour and opacity an icon is filled with.
 #[derive(Clone, Copy)]
 pub(super) struct Ink {
-    rgb: (f32, f32, f32),
-    alpha: f32,
+    pub(super) rgb: (f32, f32, f32),
+    pub(super) alpha: f32,
 }
 
 impl Ink {

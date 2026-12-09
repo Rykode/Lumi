@@ -57,10 +57,11 @@ impl Gfx {
             let (cx, top) = (x0 + CAL_CELL.0 * col as f32 + 13.0, c.y + 66.0 + CAL_CELL.1 * row as f32);
             let is_today = (view_year, view_month, day) == today;
             let is_picked = picked == Some((view_year, view_month, day)) || (picked.is_none() && is_today);
+            // The chosen day is a cookie in the accent colour; today, when another is chosen, a faint one.
             if is_picked {
-                self.fill_round(o.at(cx - 12.0, top), (24.0 * scale, 21.0 * scale), 10.5 * scale, accent, a * 0.95);
+                self.cookie(o.at(cx, top + 10.5), 12.5 * scale, 8.0, 0.09, 0.0, accent, a * 0.95);
             } else if is_today {
-                self.fill_round(o.at(cx - 12.0, top), (24.0 * scale, 21.0 * scale), 10.5 * scale, accent, a * 0.22);
+                self.cookie(o.at(cx, top + 10.5), 12.5 * scale, 8.0, 0.09, 0.0, accent, a * 0.25);
             }
             let ink = if is_picked { ON_ACCENT } else if is_today { white } else { muted };
             self.text_at(&utf16(&day.to_string()), &fonts.label, ink, a, o.at(cx, top + 15.0), Align::Center);
