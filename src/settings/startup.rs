@@ -29,16 +29,31 @@ fn enabled_at(key_path: PCWSTR) -> bool {
 }
 
 fn set_at(key_path: PCWSTR, on: bool) -> bool {
+    let exe = if on { std::env::current_exe().ok() } else { None };
+    if on && exe.is_none() {
+        return false;
+    }
+    set_exe_at(key_path, exe.as_deref())
+}
+
+/// Makes Windows start `exe` at sign-in.
+pub fn set_exe(exe: &std::path::Path) -> bool {
+    set_exe_at(RUN_KEY, Some(exe))
+}
+
+/// If the value is there, makes it start `exe` (the installer moves the program).
+pub fn repoint(exe: &std::path::Path) -> bool {
+    !enabled() || set_exe_at(RUN_KEY, Some(exe))
+}
+
+/// Writes the value for `exe`, or removes it for `None`.
+fn set_exe_at(key_path: PCWSTR, exe: Option<&std::path::Path>) -> bool {
     unsafe {
         let mut key = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, key_path, None, KEY_SET_VALUE, &mut key) != ERROR_SUCCESS {
             return false;
         }
-        let done = if on {
-            let Ok(exe) = std::env::current_exe() else {
-                let _ = RegCloseKey(key);
-                return false;
-            };
+        let done = if let Some(exe) = exe {
             let command = format!("\"{}\"", exe.display());
             let units: Vec<u16> = command.encode_utf16().chain(std::iter::once(0)).collect();
             let bytes = std::slice::from_raw_parts(units.as_ptr() as *const u8, units.len() * 2);

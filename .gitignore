@@ -1,2 +1,5 @@
 /target
 .personal/
+/debug/
+.rustc_info.json
+Lumi-Setup*.exe

@@ -209,6 +209,16 @@ fn start_city_edit() {
 }
 
 /// Opens the settings window with the city ready to be typed, for the weather card.
+/// Draws the window again, for when something it shows has changed (the answer of an update check).
+pub fn redraw() {
+    let window = WINDOW.get();
+    unsafe {
+        if !window.0.is_null() && IsWindow(Some(window)).as_bool() {
+            draw(window);
+        }
+    }
+}
+
 pub fn open_city() {
     open();
     start_city_edit();
@@ -290,6 +300,12 @@ fn activate(hwnd: HWND, control: Control) {
         Control::PasteClick => super::update(|s| s.paste_click = !s.paste_click),
         Control::Hotkey => super::update(|s| s.hotkey = !s.hotkey),
         Control::EscCloses => super::update(|s| s.esc_closes = !s.esc_closes),
+        Control::CheckUpdates => super::update(|s| s.check_updates = !s.check_updates),
+        Control::CheckNow => crate::update::start_check(),
+        Control::InstallUpdate => crate::update::install_now(),
+        Control::ReleaseNotes => unsafe {
+            windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &HSTRING::from(format!("https://github.com/{}/releases", crate::update::REPO)), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        },
         Control::AllMonitors => super::update(|s| s.all_monitors = !s.all_monitors),
         Control::HotkeyCombo => super::update(|s| s.hotkey_combo = (s.hotkey_combo + 1) % super::HOTKEYS.len() as u8),
         Control::Monitor => {

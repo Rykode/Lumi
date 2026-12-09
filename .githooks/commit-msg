@@ -1,0 +1,13 @@
+#!/bin/sh
+# A commit needs a first line of 1 to 100 characters.
+
+subject=$(head -n 1 "$1")
+length=${#subject}
+if [ "$length" -lt 1 ]; then
+  echo "commit-msg: the first line is empty"
+  exit 1
+fi
+if [ "$length" -gt 100 ]; then
+  echo "commit-msg: the first line is $length characters; keep it to 100"
+  exit 1
+fi

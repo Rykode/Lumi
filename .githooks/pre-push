@@ -1,0 +1,18 @@
+#!/bin/sh
+# Lints and tests before anything leaves, and checks a version tag against Cargo.toml.
+
+version=$(grep -m1 '^version' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/tags/v*)
+      tag=${remote_ref#refs/tags/v}
+      if [ "$tag" != "$version" ]; then
+        echo "pre-push: the tag is v$tag but Cargo.toml says $version"
+        exit 1
+      fi
+      ;;
+  esac
+done
+
+cargo clippy --all-targets --locked -- -D warnings || exit 1
+cargo test --locked --quiet || exit 1

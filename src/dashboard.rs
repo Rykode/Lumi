@@ -244,7 +244,7 @@ pub enum Target {
 const ROW_SLOTS: usize = 6;
 
 impl Target {
-    pub const COUNT: usize = 25 + ROW_SLOTS;
+    pub const COUNT: usize = 26 + ROW_SLOTS;
 
     pub fn index(self) -> usize {
         match self {
@@ -262,6 +262,7 @@ impl Target {
             Target::Floating(Floating::Page(Page::Dashboard)) => 16,
             Target::Floating(Floating::Page(Page::Clipboard)) => 17,
             Target::Floating(Floating::Settings) => 18,
+            Target::Floating(Floating::Update) => 25 + ROW_SLOTS,
             Target::ClipClear => 19,
             Target::AgentCard => 21 + ROW_SLOTS,
             Target::Floating(Floating::Page(Page::Calendar)) => 22 + ROW_SLOTS,
@@ -288,7 +289,7 @@ impl Target {
             Target::Arrow => 0.12,
             Target::Player | Target::Card(_) => 0.012,
             Target::Seek | Target::Volume | Target::Source(_) => 0.25,
-            Target::Floating(Floating::Settings) => 0.12,
+            Target::Floating(Floating::Settings | Floating::Update) => 0.12,
             Target::Floating(Floating::Page(_)) => 0.025,
             Target::ClipClear => 0.08,
             Target::AgentCard | Target::NoteCard => 0.01,
@@ -303,7 +304,7 @@ impl Target {
             Target::Arrow => -0.18,
             Target::Player | Target::Card(_) => -0.025,
             Target::Seek | Target::Volume | Target::Source(_) => 0.5,
-            Target::Floating(Floating::Settings) => -0.18,
+            Target::Floating(Floating::Settings | Floating::Update) => -0.18,
             Target::Floating(Floating::Page(_)) => -0.05,
             Target::ClipClear => -0.14,
             Target::AgentCard | Target::NoteCard => -0.015,
@@ -371,6 +372,8 @@ impl Page {
 pub enum Floating {
     Page(Page),
     Settings,
+    /// Under the gear, only while a newer version is waiting.
+    Update,
 }
 
 /// A page button: the tabs share the width of the top strip.
@@ -386,7 +389,12 @@ pub fn slide() -> f32 {
 }
 
 impl Floating {
-    pub const ALL: [Floating; 6] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Settings];
+    pub const ALL: [Floating; 7] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Settings, Floating::Update];
+
+    /// The buttons that are there: the update one only when there is an update.
+    pub fn shown(update: bool) -> impl Iterator<Item = Floating> {
+        Floating::ALL.into_iter().filter(move |f| update || *f != Floating::Update)
+    }
 
     /// Centre and radius, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
@@ -396,6 +404,7 @@ impl Floating {
                 (t.x + t.w / 2.0, t.y + t.h / 2.0, t.h / 2.0)
             }
             Floating::Settings => (half() + 39.0, 25.0, 21.0),
+            Floating::Update => (half() + 39.0, 77.0, 21.0),
         }
     }
 }
@@ -406,10 +415,9 @@ pub const BUBBLE_ROOM: f32 = 1.25;
 
 /// Outlines (in pixels) of the buttons outside the body and of the strips joining each to it, so
 /// the pointer can cross the gap without leaving the window and closing the notch.
-pub fn floating_region(canvas_w: f32, scale: f32, grow: f32) -> Vec<Vec<(f32, f32)>> {
+pub fn floating_region(canvas_w: f32, scale: f32, grow: f32, update: bool) -> Vec<Vec<(f32, f32)>> {
     let mid = canvas_w / 2.0;
-    Floating::ALL
-        .into_iter()
+    Floating::shown(update)
         .filter(|f| f.spot().0.abs() > half() + 12.0)
         .flat_map(|f| {
             let (cx, cy, r) = f.spot();
@@ -506,6 +514,8 @@ pub struct Shown {
     pub sources: usize,
     /// The round buttons beside the notch.
     pub floating: bool,
+    /// Whether the update button under the gear is drawn.
+    pub update: bool,
     pub page: Page,
     /// How many clipboard rows are drawn.
     pub clip_rows: usize,
@@ -523,11 +533,11 @@ pub struct Shown {
 
 pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
     if shown.floating {
-        for f in Floating::ALL {
+        for f in Floating::shown(shown.update) {
             let (cx, cy, r) = f.spot();
             let on = match f {
                 Floating::Page(page) => tab(page).contains(dx, dy),
-                Floating::Settings => (dx - cx).powi(2) + (dy - cy).powi(2) <= r * r,
+                Floating::Settings | Floating::Update => (dx - cx).powi(2) + (dy - cy).powi(2) <= r * r,
             };
             if on {
                 return Some(Hit::Floating(f));
@@ -765,6 +775,7 @@ mod tests {
         glance: Some(Glance::Music),
         sources: 3,
         floating: true,
+        update: true,
         page: Page::Dashboard,
         clip_rows: 0,
         note: true,
@@ -851,12 +862,15 @@ mod tests {
             let (cx, cy, _) = f.spot();
             assert_eq!(hit(cx, cy, BOTH), Some(Hit::Floating(f)));
             assert_ne!(hit(cx, cy, Shown { floating: false, ..BOTH }), Some(Hit::Floating(f)));
+            if f == Floating::Update {
+                assert_ne!(hit(cx, cy, Shown { update: false, ..BOTH }), Some(Hit::Floating(f)), "no update, no button");
+            }
         }
         // The page buttons sit in the top strip above the cards; settings floats outside the 520-wide body.
         for f in Floating::ALL {
             let (cx, cy, r) = f.spot();
             match f {
-                Floating::Settings => assert!(cx.abs() - r > 260.0),
+                Floating::Settings | Floating::Update => assert!(cx.abs() - r > 260.0),
                 Floating::Page(page) => {
                     let t = tab(page);
                     assert!(t.y + t.h < clock().y && t.x >= -248.01 && t.x + t.w <= 248.01, "{cx} {cy} {r}");
@@ -940,12 +954,13 @@ mod tests {
     #[test]
     fn the_floating_region_stays_inside_the_canvas() {
         for scale in [1.0, 1.5] {
-            for shape in floating_region(680.0, scale, 2.0) {
+            for shape in floating_region(680.0, scale, 2.0, true) {
                 assert!(shape.iter().all(|p| p.0 >= 0.0 && p.0 <= 680.0 * scale && p.1 >= 0.0 && p.1 <= 505.0 * scale));
             }
         }
         // Only the settings button is outside the body: its circle, and a strip across the gap to the body.
-        assert_eq!(floating_region(680.0, 1.0, 0.0).len(), 2);
+        assert_eq!(floating_region(680.0, 1.0, 0.0, false).len(), 2);
+        assert_eq!(floating_region(680.0, 1.0, 0.0, true).len(), 4, "the update button has its own strip");
     }
 
     #[test]

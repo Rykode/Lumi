@@ -145,7 +145,7 @@ impl Gfx {
         let (first, second) = (layout.tabs[0], layout.tabs[1]);
         let lit = Rect { y: first.y + (second.y - first.y) * t, ..first };
         self.fill_round(at(lit.x, lit.y), size(&lit), p(lit.h / 2.0), tones.primary_lit, 1.0);
-        let icons = [icons_data::PALETTE, icons_data::EYE, icons_data::BELL, icons_data::GRID, icons_data::ROBOT];
+        let icons = [icons_data::PALETTE, icons_data::EYE, icons_data::BELL, icons_data::GRID, icons_data::ROBOT, icons_data::REFRESH];
         for (i, tab) in crate::settings::ui::Tab::ALL.into_iter().enumerate() {
             let near = (1.0 - (t - i as f32).abs()).clamp(0.0, 1.0);
             let r = layout.tabs[i];
@@ -251,6 +251,21 @@ impl Gfx {
                             let screen = usize::from(view.settings.monitor);
                             let name = if screen == 0 { "Main".to_string() } else { format!("Screen {}", screen + 1) };
                             self.text_at(&utf16(&name), &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
+                        }
+                        if matches!(control, Control::CheckNow | Control::InstallUpdate | Control::ReleaseNotes) {
+                            use crate::update::Status;
+                            let status = crate::update::status();
+                            let (text, rgb) = match (control, &status) {
+                                (Control::ReleaseNotes, _) => (format!("Version {}", crate::update::current()), muted),
+                                (Control::CheckNow, Status::Checking) => ("Checking…".to_string(), muted),
+                                (Control::CheckNow, Status::UpToDate) => ("Up to date".to_string(), accent),
+                                (Control::CheckNow, Status::Failed(_)) => ("Could not check".to_string(), (1.0, 0.5, 0.55)),
+                                (Control::CheckNow, Status::Available(r)) => (format!("{} is out", r.version), accent),
+                                (Control::InstallUpdate, Status::Available(r)) => (format!("Version {}", r.version), accent),
+                                (Control::InstallUpdate, _) => ("Nothing new".to_string(), muted),
+                                _ => (String::new(), muted),
+                            };
+                            self.text_at(&utf16(&text), &fonts.label, rgb, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
                         }
                         if control == Control::HotkeyCombo {
                             let name = crate::settings::HOTKEYS[usize::from(view.settings.hotkey_combo).min(crate::settings::HOTKEYS.len() - 1)];

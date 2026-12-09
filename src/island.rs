@@ -134,6 +134,8 @@ pub struct Island {
     pub live_downloads: usize,
     /// The chip on show can be clicked: it opens something instead of the island.
     pub live_click: bool,
+    /// A newer version is waiting: the update button shows under the gear.
+    pub update_ready: bool,
     pub live_index: usize,
     pub arrow_hot: i8,
     /// The activity on show is a download, so a button can put it away; and a download is going on but
@@ -187,6 +189,7 @@ impl Island {
             live_count: 0,
             live_downloads: 0,
             live_click: false,
+            update_ready: false,
             live_index: 0,
             arrow_hot: 0,
             live_park: false,

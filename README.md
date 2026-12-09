@@ -2,6 +2,16 @@
 
 A Dynamic Island for Windows, written in Rust. It's a plain Win32 window drawn with DirectComposition and Direct2D, so there's no UI framework in the way.
 
+## Install
+
+Download `Lumi-Setup.exe` from the [latest release](https://github.com/Rykode/Lumi/releases/latest) and run it. It installs Lumi for your user only (no administrator rights) into `%LOCALAPPDATA%\Programs\Lumi`, adds a Start menu shortcut and an entry in Windows' app list, and offers to start Lumi with Windows. The installer is not code-signed yet, so Windows SmartScreen may ask you to confirm ("More info", then "Run anyway").
+
+Run the installer again, or pick Lumi in Windows' app list, to **Repair** or **Uninstall** it; when the installer is newer than what is installed it offers **Update** as well. Uninstalling keeps your settings, notes and pins unless you tick the box to delete them.
+
+**Updates:** Lumi asks GitHub for a newer release when it starts (Settings, About, "Check when Lumi starts"; the "Check" button does it at once). When there is one, an Update button appears under the settings button of the open island. It opens the installer's window, downloads `Lumi-Setup.exe`, checks it against the SHA-256 published with the release, closes Lumi, installs it and opens it again. This only works while the repository is public, because the app asks GitHub without logging in.
+
+`Lumi-Setup.exe` is simply `lumi.exe` under another name: a program named `Lumi-Setup*.exe` (or started with `--setup`) shows the installer instead of the island. `--update` and `--uninstall` are the same window doing the update and the removal.
+
 ## Run
 
 ```
@@ -57,6 +67,17 @@ ote.txt` (the first line of an older `quicknotes.txt` seeds it), so it survives 
 - Files page: drag files or folders onto the notch and they are parked (just their paths, in `%APPDATA%\Lumi\shelf.txt`); drag a row out to drop it in another app, which takes it off the shelf, or click a row to open it. Each row also has buttons to show it in its folder in Explorer, to copy its path, and to take it off the shelf; Clear empties the shelf, the wheel scrolls past four rows, and the header counts what is parked
 - Widgets are the tiles on the Home page: clock, weather, system, music player and the note. Click the clock, weather or system widget and a glance opens under the music player (clock: local time, UTC, the date and a sun wave with sunrise and sunset for your weather city; weather: the next eight hours plus feels like, humidity, wind, chance of rain, UV index and pressure; system: network and drives). Click again to close it. On the weather widget, click the city name to change the city (it opens the settings window with the city ready to type)
 
+## Releasing
+
+Hooks and checks live in the repository: run `sh tools/setup-hooks.sh` once in a clone to turn on `.githooks` (the pre-commit hook keeps AI tool files out and runs `cargo check`, commit-msg wants a first line of up to 100 characters, pre-push runs clippy and the tests and checks a version tag against `Cargo.toml`). CI (`.github/workflows/ci.yml`) runs clippy with warnings as errors and a release build on every push and pull request, and the tests too, though those open real windows and may not run on GitHub's machines.
+
+To make a release:
+
+1. Write what changed under `## [Unreleased]` in `CHANGELOG.md`.
+2. `python tools/release.py 1.0.1` bumps `Cargo.toml`, dates the changelog, commits and tags `v1.0.1` (nothing is pushed).
+3. `git push origin main v1.0.1`. The tag starts `.github/workflows/release.yml`, which checks the tag against `Cargo.toml`, builds in release mode, and drafts a GitHub release with `Lumi-Setup.exe`, its `Lumi-Setup.exe.sha256` and that version's changelog as the text.
+4. Read the draft on GitHub and publish it. The in-app updater only sees published releases.
+
 ## Source
 
 - `main.rs`: DPI setup and the event loop
@@ -70,6 +91,8 @@ ote.txt` (the first line of an older `quicknotes.txt` seeds it), so it survives 
 - `media.rs`: what's playing (Windows media session), cover art, button presses
 - `clipboard.rs`: clipboard history (pins, search, pictures) and the clipboard listener
 - `clip_image.rs`: reads a copied bitmap and makes its thumbnail
+- `setup.rs`: installing, repairing and removing Lumi (files, the Start menu shortcut, the registry entry) and the choice of what the program does from its command line; `installer.rs` is the installer's window and `gfx/dashboard/setup_ui.rs` draws it; `update.rs` asks GitHub for a newer release and downloads it (checked by `sha256.rs`)
+- `picker.rs`: the lists that open at the pointer from settings; `mirror.rs`: the copies of the closed island on other screens
 - `settings.rs`: the settings and their file; `settings/ui.rs` lays out the settings window, `settings/window.rs` runs it (a borderless window with its own title bar, drawn like the island by `gfx/dashboard/settings_ui.rs`)
 - `live.rs`: live activities and the thread that watches the volume and the sensors; `privacy.rs`: which apps use the microphone, camera and location
 - `agents.rs`, `json.rs`, `sqlite.rs`: AI tool usage from their logs, a small JSON reader, and OpenCode's database through the SQLite that ships with Windows

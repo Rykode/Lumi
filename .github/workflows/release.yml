@@ -1,0 +1,57 @@
+name: Release
+
+# Pushing a tag like v1.0.1 builds the installer and drafts a GitHub release with that version's
+# changelog. The draft is published by hand.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag must match the version in Cargo.toml
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(grep -m1 '^version' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
+          if [ "$tag" != "$version" ]; then
+            echo "The tag is v$tag but Cargo.toml says $version"
+            exit 1
+          fi
+
+      - name: This version's changelog
+        shell: bash
+        run: python tools/changelog.py "${GITHUB_REF_NAME#v}" > notes.md
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked
+
+      # The installer is Lumi itself: a copy of the program that installs itself when it is named Lumi-Setup.
+      - name: Installer and checksum
+        shell: bash
+        run: |
+          mkdir dist
+          cp target/release/lumi.exe dist/Lumi-Setup.exe
+          cd dist
+          sha256sum Lumi-Setup.exe > Lumi-Setup.exe.sha256
+          cat Lumi-Setup.exe.sha256
+
+      - name: Draft the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/Lumi-Setup.exe dist/Lumi-Setup.exe.sha256 \
+            --draft --verify-tag \
+            --title "Lumi ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md

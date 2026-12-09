@@ -32,6 +32,18 @@ impl Gfx {
         unsafe { self.ctx.DrawEllipse(&rim, &self.brush, o.scale, None::<&ID2D1StrokeStyle>) };
         self.glyph(icons_data::GEAR, center, 24.0 * o.scale, Ink::new(self.look.suffix, a));
         self.clear_pose();
+
+        // A newer version is waiting: a button in the accent under the gear.
+        if scene.island.update_ready {
+            let f = Floating::Update;
+            let (cx, cy, r) = f.spot();
+            let bubble = scene.motion.bubbles.scale(Target::Floating(f));
+            let (center, radius) = (o.at(cx, cy), r * o.scale);
+            self.set_matrix(pose_matrix(center, Pose { scale: ((0.6 + 0.4 * a) * bubble).max(0.2), dy: 0.0 }));
+            self.disc(center, radius, Tones::of(self.look.accent).primary_lit, a);
+            self.glyph(icons_data::DOWNLOAD, center, 22.0 * o.scale, Ink::new(self.look.accent, a));
+            self.clear_pose();
+        }
     }
 
     /// Two tabs that share the width of the strip. A highlight slides from one to the other with the page.

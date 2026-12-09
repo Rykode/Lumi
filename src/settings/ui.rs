@@ -96,6 +96,11 @@ pub enum Control {
     TabPopups,
     TabWidgets,
     TabAgents,
+    TabAbout,
+    CheckUpdates,
+    CheckNow,
+    InstallUpdate,
+    ReleaseNotes,
     AgentClaude,
     AgentOpenCode,
     AgentCodex,
@@ -137,10 +142,11 @@ pub enum Tab {
     Popups,
     Widgets,
     Agents,
+    About,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Look, Tab::Behavior, Tab::Popups, Tab::Widgets, Tab::Agents];
+    pub const ALL: [Tab; 6] = [Tab::Look, Tab::Behavior, Tab::Popups, Tab::Widgets, Tab::Agents, Tab::About];
 
     pub fn control(self) -> Control {
         match self {
@@ -149,6 +155,7 @@ impl Tab {
             Tab::Popups => Control::TabPopups,
             Tab::Widgets => Control::TabWidgets,
             Tab::Agents => Control::TabAgents,
+            Tab::About => Control::TabAbout,
         }
     }
 
@@ -159,6 +166,7 @@ impl Tab {
             Tab::Popups => "Pop-ups",
             Tab::Widgets => "Widgets",
             Tab::Agents => "Agents",
+            Tab::About => "About",
         }
     }
 
@@ -205,12 +213,17 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 65] = [
+    pub const ALL: [Control; 70] = [
         Control::TabLook,
         Control::TabBehavior,
         Control::TabPopups,
         Control::TabWidgets,
         Control::TabAgents,
+        Control::TabAbout,
+        Control::CheckUpdates,
+        Control::CheckNow,
+        Control::InstallUpdate,
+        Control::ReleaseNotes,
         Control::AgentClaude,
         Control::AgentOpenCode,
         Control::AgentCodex,
@@ -301,6 +314,7 @@ impl Control {
             | Control::PasteClick
             | Control::Hotkey
             | Control::EscCloses
+            | Control::CheckUpdates
             | Control::AllMonitors
             | Control::AgentClaude
             | Control::AgentOpenCode
@@ -308,7 +322,7 @@ impl Control {
             | Control::AgentAntigravity
             | Control::ClaudeLimits => (0.06, -0.1),
             Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
-            Control::TabLook | Control::TabBehavior | Control::TabPopups | Control::TabWidgets | Control::TabAgents => (0.0, -0.03),
+            Control::TabLook | Control::TabBehavior | Control::TabPopups | Control::TabWidgets | Control::TabAgents | Control::TabAbout => (0.0, -0.03),
             // The thumb of a slider.
             Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave => (0.18, 0.35),
             c if c.theme_index().is_some() => (0.14, -0.12),
@@ -344,7 +358,7 @@ pub struct Group {
 
 pub struct Layout {
     /// The page tabs, one under the other in the rail at the left.
-    pub tabs: [Rect; 5],
+    pub tabs: [Rect; Tab::ALL.len()],
     /// The rail itself, behind them.
     pub rail: Rect,
     pub groups: Vec<Group>,
@@ -449,6 +463,14 @@ const AGENTS: &[Band] = &[&[&[
     ),
 ]]];
 
+const ABOUT: &[Band] = &[&[&[
+    (
+        "Updates",
+        &[("Check when Lumi starts", Widget::Toggle(Control::CheckUpdates)), ("Check for updates", Widget::Button(Control::CheckNow, "Check")), ("Install the update", Widget::Button(Control::InstallUpdate, "Update"))],
+    ),
+    ("About", &[("Release notes", Widget::Button(Control::ReleaseNotes, "Open"))]),
+]]];
+
 fn bands_of(tab: Tab) -> &'static [Band] {
     match tab {
         Tab::Look => LOOK,
@@ -456,6 +478,7 @@ fn bands_of(tab: Tab) -> &'static [Band] {
         Tab::Popups => POPUPS,
         Tab::Widgets => WIDGETS,
         Tab::Agents => AGENTS,
+        Tab::About => ABOUT,
     }
 }
 
@@ -701,6 +724,7 @@ impl View {
             Control::PasteClick => s.paste_click,
             Control::Hotkey => s.hotkey,
             Control::EscCloses => s.esc_closes,
+            Control::CheckUpdates => s.check_updates,
             Control::AllMonitors => s.all_monitors,
             Control::AgentClaude => s.agent_claude,
             Control::AgentOpenCode => s.agent_opencode,
@@ -717,7 +741,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 26],
+    toggles: [Spring; 27],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on, from 0 at the top of the rail.
@@ -725,7 +749,8 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 26] = [
+const TOGGLES: [Control; 27] = [
+    Control::CheckUpdates,
     Control::EscCloses,
     Control::AllMonitors,
     Control::PopEvent,

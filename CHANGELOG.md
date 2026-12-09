@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to Lumi. The newest release is at the top; the text under a version is what its
+GitHub release says.
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-09
+
+The first release.
+
+### The island
+- A Dynamic Island for Windows in two styles, a notch or a floating pill, that grows from the top of the
+  screen: the time, the date and the weather when closed, a dashboard when open
+- Widgets for the clock, the weather, the system (CPU, memory, the first drive, network speeds), the
+  music player and a quick note, each with a glance that opens beneath it
+- Pages for the clipboard history, the AI coding tools you use and their plan limits, the Google
+  Calendar, and files parked for later
+- Live chips for the volume, copying, Caps Lock and Insert, the microphone, camera and location, Windows
+  notifications, downloads (several at once, with a wiggly progress bar), the next calendar event, rain
+  coming, and a Claude plan limit that is nearly used
+- Click a clipboard entry to paste it into the window you were in; Esc folds the island and
+  Ctrl+Alt+Space (or another combination you pick) opens it from anywhere
+- Hide until hovered, hide over full-screen apps or chosen apps, a choice of screen, and a copy of the
+  closed island on every other screen
+
+### Settings
+- A wide settings window with a rail of tabs (Look, Behavior, Pop-ups, Widgets, Agents, About), themes,
+  shape and size sliders, and a soft shadow
+- Lists that open from settings are drawn in the app's own look
+
+### Installing and updating
+- A custom installer, `Lumi-Setup.exe`: per user, no administrator rights, a Start menu shortcut and an
+  entry in Windows' app list. When Lumi is already installed it offers Repair and Uninstall, and Update
+  when the installer is newer
+- Lumi checks GitHub for a newer release when it starts (turn it off in Settings, About) and has a
+  button to check now. When one is found an Update button appears under the settings button of the open
+  island; it downloads the installer, checks it against its published SHA-256, closes Lumi, installs it
+  and opens it again
+
+[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Rykode/Lumi/releases/tag/v1.0.0

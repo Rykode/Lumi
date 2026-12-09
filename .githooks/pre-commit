@@ -1,0 +1,18 @@
+#!/bin/sh
+# Keeps AI tool files out of the repo, and checks that it still builds.
+
+for path in $(git diff --cached --name-only --diff-filter=ACMR); do
+  case "$path" in
+    CLAUDE.md | AGENTS.md | .claude/* | .personal/* | */CLAUDE.md | */AGENTS.md)
+      echo "pre-commit: $path is an AI tool file and stays out of the repo (see .gitignore)"
+      exit 1
+      ;;
+  esac
+done
+
+if git diff --cached --name-only | grep -q '\.\(rs\|toml\)$\|^Cargo.lock$'; then
+  cargo check --locked --quiet || {
+    echo "pre-commit: cargo check failed"
+    exit 1
+  }
+fi

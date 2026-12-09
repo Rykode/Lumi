@@ -18,6 +18,7 @@ use windows::{
 
 mod dashboard;
 pub use dashboard::settings_ui::SettingsScene;
+pub use dashboard::setup_ui::SetupScene;
 mod icons;
 mod live_ui;
 mod expressive;
@@ -1204,6 +1205,17 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media, motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.4 })
     }
 
+    /// The open island with an update waiting: the button under the gear.
+    pub fn render_update_ready(scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
+        let mut island = island_with(Style::Notch, true, None);
+        island.update_ready = true;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let (clock, motion) = (Clock::fixed("12:44"), settled(true, "12:44"));
+        shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
+    }
+
     /// The volume glance with the audio sources opened.
     pub fn render_sources(scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
         let mut island = island_with(Style::Notch, true, Some(crate::dashboard::Glance::Music));
@@ -1503,6 +1515,15 @@ mod preview {
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
 
+    /// A screen of the installer.
+    pub fn render_setup(scale: f32, model: &crate::installer::Model, hover: Option<crate::installer::Btn>) -> (u32, u32, Vec<u8>) {
+        use crate::installer::{H, SHADOW, W};
+        let (w, h) = (((W + 2.0 * SHADOW) * scale) as u32, ((H + 2.0 * SHADOW) * scale) as u32);
+        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.render_setup(&SetupScene { model, hover, pressed: None, time: 1.3 }, scale).expect("render");
+        (w, h, gfx.snapshot(w, h).expect("snapshot"))
+    }
+
     /// The settings window with the city being typed.
     pub fn render_settings_city(scale: f32) -> (u32, u32, Vec<u8>) {
         use crate::settings::ui::{Layout, Motion, View};
@@ -1714,6 +1735,26 @@ mod preview {
         }
         shots.push(("settings", render_settings(2.0, None)));
         shots.push(("picker", render_picker(2.0, Some(2))));
+        {
+            use crate::installer::{Btn, Job, Model, Screen};
+            use crate::setup::Situation;
+            let base = |s: Situation| Model::new(s, "1.0.0");
+            shots.push(("setup_fresh", render_setup(2.0, &base(Situation::Fresh), Some(Btn::Install))));
+            shots.push(("setup_same", render_setup(2.0, &base(Situation::Same("1.0.0".into())), None)));
+            shots.push(("setup_older", render_setup(2.0, &base(Situation::Older("0.9.0".into())), Some(Btn::Update))));
+            let mut working = base(Situation::Fresh);
+            (working.screen, working.job, working.progress, working.label) = (Screen::Working, Job::Update, 0.62, "Downloading Lumi 1.0.1".into());
+            shots.push(("setup_working", render_setup(2.0, &working, None)));
+            let mut done = base(Situation::Fresh);
+            (done.screen, done.job) = (Screen::Done, Job::Install);
+            shots.push(("setup_done", render_setup(2.0, &done, None)));
+            let mut confirm = base(Situation::Same("1.0.0".into()));
+            confirm.screen = Screen::ConfirmRemove;
+            shots.push(("setup_confirm", render_setup(2.0, &confirm, Some(Btn::ConfirmUninstall))));
+            let mut failed = base(Situation::Fresh);
+            (failed.screen, failed.message) = (Screen::Failed, "could not copy the program: access is denied".into());
+            shots.push(("setup_failed", render_setup(2.0, &failed, None)));
+        }
         for (name, tab, theme) in [("settings_look", crate::settings::ui::Tab::Look, 0), ("settings_look_sunset", crate::settings::ui::Tab::Look, 3), ("settings_behavior", crate::settings::ui::Tab::Behavior, 0), ("settings_popups", crate::settings::ui::Tab::Popups, 5), ("settings_widgets", crate::settings::ui::Tab::Widgets, 0)] {
             shots.push((name, render_settings_tab(2.0, None, tab, theme)));
         }
@@ -1767,6 +1808,8 @@ mod preview {
         shots.push(("agents_second", render_agents(2.0, false, 1.0)));
         shots.push(("agents_slide", render_agents(2.0, false, 0.4)));
         shots.push(("agents_loading", render_agents(2.0, true, 0.0)));
+        shots.push(("update_ready", render_update_ready(2.0, &ready)));
+        shots.push(("settings_about", render_settings_tab(2.0, None, crate::settings::ui::Tab::About, 0)));
         shots.push(("settings_agents", render_settings_tab(2.0, None, crate::settings::ui::Tab::Agents, 0)));
         {
             let look = crate::island::Appearance { notch: (250.0, 34.0), corner: 0.3, ..Default::default() };

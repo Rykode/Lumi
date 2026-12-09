@@ -1,10 +1,10 @@
 //! Lumi's settings: what they are, where they are saved, and the window that edits them.
 
 mod edit;
-mod startup;
+pub mod startup;
 pub mod ui;
 pub use edit::TextEdit;
-mod window;
+pub mod window;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -77,6 +77,8 @@ pub struct Settings {
     pub esc_closes: bool,
     /// Which of `HOTKEYS` opens and closes the island.
     pub hotkey_combo: u8,
+    /// Look for a newer version when Lumi starts.
+    pub check_updates: bool,
     /// Hide the notch while a full-screen app is in front (the pointer at the top edge brings it back).
     pub hide_fullscreen: bool,
     /// Keep the notch out of sight until the pointer finds the small nudge at the top of the screen.
@@ -120,6 +122,7 @@ impl Default for Settings {
             all_monitors: false,
             esc_closes: true,
             hotkey_combo: 0,
+            check_updates: true,
             wavy_download: true,
             agent_claude: true,
             agent_opencode: true,
@@ -177,6 +180,7 @@ impl Settings {
                 "monitor" => s.monitor = number(range::MONITOR, u16::from(s.monitor)) as u8,
                 "all_monitors" => s.all_monitors = on(value),
                 "esc_closes" => s.esc_closes = on(value),
+                "check_updates" => s.check_updates = on(value),
                 "hotkey_combo" => s.hotkey_combo = number(range::HOTKEY, u16::from(s.hotkey_combo)) as u8,
                 "wavy_download" => s.wavy_download = on(value),
                 "agent_claude" => s.agent_claude = on(value),
@@ -205,7 +209,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_combo={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -226,6 +230,7 @@ impl Settings {
             self.all_monitors,
             self.esc_closes,
             self.hotkey_combo,
+            self.check_updates,
             self.wavy_download,
             self.agent_claude,
             self.agent_opencode,
@@ -383,6 +388,7 @@ mod tests {
             all_monitors: true,
             esc_closes: false,
             hotkey_combo: 3,
+            check_updates: false,
             wavy_download: false,
             agent_claude: false,
             agent_opencode: true,

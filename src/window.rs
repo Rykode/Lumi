@@ -26,6 +26,8 @@ thread_local! {
     pub static ISLAND: RefCell<Island> = RefCell::new(Island::new(Style::Notch));
     pub static RELAYOUT: Cell<bool> = const { Cell::new(false) };
     pub static CLOCK_TICK: Cell<bool> = const { Cell::new(false) };
+    /// A look for updates has finished.
+    pub static UPDATE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static WEATHER_TICK: Cell<bool> = const { Cell::new(false) };
     pub static STATS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static MEDIA_TICK: Cell<bool> = const { Cell::new(false) };
@@ -314,6 +316,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             glance,
             sources: rows,
             floating: i.floating() > 0.6,
+            update: i.update_ready,
             page: i.page,
             clip_rows: crate::clipboard::visible_rows(),
             note: past(&dashboard::notes()),
@@ -723,6 +726,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             end_typing(hwnd);
                             with_island(|i| i.page = page);
                         }
+                        Some(Hit::Floating(Floating::Update)) => {
+                            crate::update::install_now();
+                            with_island(|i| {
+                                i.hovered = false;
+                                i.pinned = false;
+                                i.hover_lock = true;
+                            });
+                        }
                         Some(Hit::Floating(Floating::Settings)) => {
                             crate::settings::open();
                             // The island folds up as the settings open, and stays shut while the pointer is still on it.
@@ -1051,6 +1062,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             WM_WEATHER => {
                 WEATHER_TICK.set(true);
+                LRESULT(0)
+            }
+            crate::update::WM_UPDATE => {
+                UPDATE_TICK.set(true);
                 LRESULT(0)
             }
             WM_TIMECHANGE => {
@@ -1514,7 +1529,7 @@ mod tests {
                 island.w.snap();
                 island.h.snap();
                 let mut shapes = vec![island.outline(scale, 2.0)];
-                shapes.extend(dashboard::floating_region(CANVAS_W, scale, 2.0));
+                shapes.extend(dashboard::floating_region(CANVAS_W, scale, 2.0, false));
                 apply_region(hwnd, &shapes);
 
                 let region = CreateRectRgn(0, 0, 0, 0);
@@ -1524,7 +1539,7 @@ mod tests {
                 };
 
                 assert!(inside(0.0, 100.0), "the body at {scale}x");
-                for f in Floating::ALL {
+                for f in Floating::shown(false) {
                     let (cx, cy, r) = f.spot();
                     assert!(inside(cx, cy), "{f:?} centre at {scale}x");
                     if cx.abs() < 260.0 {
@@ -1538,6 +1553,14 @@ mod tests {
                 assert!(inside(268.0, 34.0), "the strip to the gear");
                 assert!(!inside(-296.0, 34.0), "nothing floats left of the notch any more");
                 assert!(!inside(296.0, 34.0 + 17.0 * BUBBLE_ROOM + 8.0), "under the gear");
+
+                // With an update waiting, the button under the gear is part of the window too.
+                let mut shapes = vec![island.outline(scale, 2.0)];
+                shapes.extend(dashboard::floating_region(CANVAS_W, scale, 2.0, true));
+                apply_region(hwnd, &shapes);
+                GetWindowRgn(hwnd, region);
+                let (ux, uy, _) = Floating::Update.spot();
+                assert!(inside(ux, uy), "the update button at {scale}x");
 
                 let _ = DeleteObject(region.into());
             }

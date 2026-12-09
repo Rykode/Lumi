@@ -25,7 +25,11 @@ mod json;
 mod live;
 mod privacy;
 mod media;
+mod installer;
 mod mirror;
+mod setup;
+mod sha256;
+mod update;
 mod motion;
 mod notes;
 mod picker;
@@ -64,7 +68,7 @@ use clock::Clock;
 use island::Style;
 use motion::Motion;
 use window::{
-    AGENTS_TICK, CALENDAR_TICK, CLIP_TICK, DOWNLOAD_TICK, NOTES_TICK, NOTICE_TICK, SHELF_TICK, TYPING_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
+    AGENTS_TICK, UPDATE_TICK, CALENDAR_TICK, CLIP_TICK, DOWNLOAD_TICK, NOTES_TICK, NOTICE_TICK, SHELF_TICK, TYPING_TICK, CLOCK_TICK, FULLSCREEN_TICK, LIVE_TICK, MEDIA_TICK, PEEK_TICK, VIS_TICK, RELAYOUT, SETTINGS_TICK, STATS_TICK, WAVE_TICK, WEATHER_TICK, apply_region, set_stats_timer, set_wave_timer,
     with_island,
 };
 
@@ -72,6 +76,16 @@ fn main() -> Result<()> {
     unsafe {
         // Must happen before any window exists.
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+    }
+    // The same program is also the installer, the updater and the uninstaller.
+    match setup::mode_from_env() {
+        setup::Mode::Island => {}
+        setup::Mode::Uninstall if setup::running_from(&setup::Target::real()) => {
+            // The installed copy cannot delete itself, so a copy in the temp folder does it.
+            setup::run_from_temp("lumi-uninstall.exe", "--uninstall");
+            return Ok(());
+        }
+        mode => return installer::run(mode),
     }
 
     if std::env::args().any(|a| a == "--pill") {
@@ -86,6 +100,10 @@ fn main() -> Result<()> {
     let mut gfx = Gfx::new(Some(hwnd), w, h, scale)?;
     gfx.set_look(Look { corner: settings::get().appearance().corner, ..theme::look(settings::get().theme) });
     window::arm_clock_timer(hwnd);
+    update::init(hwnd);
+    if settings::get().check_updates {
+        update::start_check();
+    }
     let mut clock = Clock::now();
     let mut motion = Motion::new();
     let mut report = weather::current();
@@ -394,6 +412,16 @@ fn main() -> Result<()> {
                 }
             }
 
+            if UPDATE_TICK.replace(false) {
+                settings::window::redraw();
+            }
+            let ready = update::available().is_some();
+            if with_island(|i| std::mem::replace(&mut i.update_ready, ready)) != ready {
+                // The update button comes or goes, and with it a piece of the window's shape.
+                reshape = true;
+                redraw = true;
+            }
+
             if CLOCK_TICK.replace(false) {
                 clock = Clock::now();
                 motion.on_time(&clock.time);
@@ -607,7 +635,7 @@ fn update_region(hwnd: HWND, scale: f32) {
         shapes.extend(i.hot_zone(scale));
         shapes.extend(i.live_arrow_region(scale, 2.0));
         if i.floating() > 0.0 {
-            shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0));
+            shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0, i.update_ready));
         }
         shapes
     });
