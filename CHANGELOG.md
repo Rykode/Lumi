@@ -5,6 +5,9 @@ GitHub release says.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-09
+
+### Added
 - A Support button in Settings, About opens Lumi's Patreon page
 - Lumi is released under the MIT License
 
@@ -52,6 +55,7 @@ The first release.
   island; it downloads the installer, checks it against its published SHA-256, closes Lumi, installs it
   and opens it again
 
-[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Rykode/Lumi/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Rykode/Lumi/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Rykode/Lumi/releases/tag/v1.0.0
