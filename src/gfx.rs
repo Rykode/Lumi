@@ -516,9 +516,9 @@ impl Gfx {
         }
     }
 
-    /// While an AI tool works: a wave runs along the outside of each side edge of the closed notch, in the
-    /// tool's colour, brightest in the middle of its run and fading to nothing at both ends. `level` is how
-    /// much of it shows (0 to 1) and `time` moves it.
+    /// While an AI tool works: a smooth line runs along the outside of each side edge of the closed notch, in
+    /// the tool's colour, with a gentle sway and fading to nothing at both ends. `level` is how much of it
+    /// shows (0 to 1) and `time` moves the sway.
     fn agent_waves(&self, island: &Island, level: f32, time: f32, scale: f32) {
         if level <= 0.01 {
             return;
@@ -530,46 +530,44 @@ impl Gfx {
             if path.len() < 3 {
                 continue;
             }
-            // The path again with a point every couple of pixels, so the wave runs smoothly round the corners.
-            let path = &resample(path, 2.0 * scale);
-            // Distance along the path of each point, to place the waves by length, not by point count.
-            let mut along = vec![0.0_f32];
-            for pair in path.windows(2) {
-                let last = *along.last().unwrap_or(&0.0);
-                along.push(last + ((pair[1].0 - pair[0].0).powi(2) + (pair[1].1 - pair[0].1).powi(2)).sqrt());
-            }
-            let length = along.last().copied().unwrap_or(1.0).max(1.0);
-            let points: Vec<(f32, f32, f32)> = path
+            // The first stretch of the path from the top, with a point every couple of pixels.
+            let path = resample(path, 2.0 * scale);
+            let reach = (30.0 * scale / (2.0 * scale)) as usize;
+            let path = &path[..path.len().min(reach.max(3))];
+            let count = path.len();
+            let points: Vec<(f32, f32)> = path
                 .iter()
                 .enumerate()
                 .map(|(i, &(x, y))| {
-                    let u = along[i] / length;
-                    // The wave pushes the line out and in along the outward direction of the path.
-                    let (a, b) = (path[i.saturating_sub(1)], path[(i + 1).min(path.len() - 1)]);
+                    let u = i as f32 / (count - 1) as f32;
+                    let (a, b) = (path[i.saturating_sub(1)], path[(i + 1).min(count - 1)]);
                     let (tx, ty) = (b.0 - a.0, b.1 - a.1);
                     let norm = (tx * tx + ty * ty).sqrt().max(1e-3);
                     let side = -outward;
                     let (nx, ny) = (-ty / norm * side, tx / norm * side);
-                    let envelope = (std::f32::consts::PI * u).sin().max(0.0).powf(0.7);
-                    let swing = (2.0 * std::f32::consts::PI * 2.0 * u - phase).sin() + 0.4 * (2.0 * std::f32::consts::PI * 3.0 * u + 2.0 * phase).sin();
-                    let push = 1.8 * scale * envelope * swing / 1.4;
-                    (x + nx * push, y + ny * push, u)
+                    // A slow, small sway that is still at both ends.
+                    let sway = (std::f32::consts::PI * u).sin() * (std::f32::consts::TAU * 1.2 * u - phase).sin();
+                    (x + nx * 0.8 * scale * sway, y + ny * 0.8 * scale * sway)
                 })
                 .collect();
-            // The path is drawn in short pieces so each can have its own strength: a bright stretch runs along it.
-            let pieces = 18;
-            for piece in 0..pieces {
-                let (from, to) = (piece * (points.len() - 1) / pieces, ((piece + 1) * (points.len() - 1) / pieces).min(points.len() - 1) + 1);
-                let chunk: Vec<(f32, f32)> = points[from..to.min(points.len())].iter().map(|p| (p.0, p.1)).collect();
-                if chunk.len() < 2 {
-                    continue;
+            let (Some(first), Some(last)) = (points.first(), points.last()) else { continue };
+            // One gradient along the whole line: solid for most of it, fading out at both ends.
+            let fade = |u: f32| -> f32 {
+                let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+                ease((u / 0.25).clamp(0.0, 1.0)) * ease(((1.0 - u) / 0.45).clamp(0.0, 1.0))
+            };
+            let stops: Vec<D2D1_GRADIENT_STOP> = (0..=12)
+                .map(|k| {
+                    let u = k as f32 / 12.0;
+                    D2D1_GRADIENT_STOP { position: u, color: D2D1_COLOR_F { r: tint.0, g: tint.1, b: tint.2, a: level * 0.95 * fade(u) } }
+                })
+                .collect();
+            unsafe {
+                if let Ok(collection) = self.ctx.CreateGradientStopCollection(&stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_16BPC_FLOAT, D2D1_EXTEND_MODE_CLAMP, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED)
+                    && let Ok(brush) = self.ctx.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { x: first.0, y: first.1 }, endPoint: Vector2 { x: last.0, y: last.1 } }, None, &collection)
+                {
+                    self.stroke_brush(&points, 2.4 * scale, &brush, &self.round);
                 }
-                let u = points[(from + to.min(points.len()) - 1) / 2].2;
-                let fade = (std::f32::consts::PI * u).sin().max(0.0).powf(1.2);
-                let run = ((u * std::f32::consts::TAU * 1.0 - phase).sin() * 0.5 + 0.5).powi(2);
-                let strength = level * fade * (0.45 + 0.55 * run);
-                self.stroke_path(&chunk, 4.4 * scale, tint, strength * 0.18);
-                self.stroke_path(&chunk, 1.8 * scale, tint, strength);
             }
         }
     }
