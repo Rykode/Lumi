@@ -126,6 +126,7 @@ To make a release:
 - Controls for downloads (pause, cancel, open) and a history of notifications
 - Notification sounds and extras Windows' own notifications lack: rules per app (hide, quiet, important), quiet times and snooze, grouping repeats
 - Quick Claude chats in the island with the Haiku model, pinnable across restarts
+- Game mode: while a game runs, the island turns into a pill (whatever style is chosen), moves to the top left and shows the frame rate and other numbers, and can be dragged elsewhere; it will read frame events from Windows and never hook into a game
 - A phone link: scan a QR code, then drag files or text between the PC and the phone's browser
 
 ## License
