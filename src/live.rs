@@ -103,6 +103,9 @@ impl Live {
             _ => {}
         }
         let until = now + kind.hold();
+        // The once-a-second look at a download does not take the stage from "Downloaded" while it is on.
+        let keep = matches!(kind, Kind::Download { .. }) && self.slots.get(self.selected).is_some_and(|s| s.until > now && matches!(s.kind, Kind::Downloaded { .. }));
+        let before = self.selected;
         match self.slots.iter().position(|s| std::mem::discriminant(&s.kind) == std::mem::discriminant(&kind)) {
             Some(at) => {
                 self.slots[at] = Slot { kind: kind.clone(), until };
@@ -112,6 +115,10 @@ impl Live {
                 self.slots.push(Slot { kind: kind.clone(), until });
                 self.selected = self.slots.len() - 1;
             }
+        }
+        if keep {
+            self.selected = before;
+            return;
         }
         self.last = Some(kind);
     }
@@ -348,6 +355,25 @@ mod tests {
         assert_eq!(caps.key(false), None);
         let mut from_on = ToggleTracker::new(true);
         assert_eq!(from_on.key(true), Some(false));
+    }
+
+    #[test]
+    fn the_looks_at_a_download_do_not_take_the_stage_from_downloaded() {
+        let mut live = Live::default();
+        let t0 = Instant::now();
+        let dl = |bytes| Kind::Download { name: "a.iso".into(), bytes, total: None, speed: 1.0, count: 1, paused: false, idle: 0 };
+        live.show(dl(1), t0);
+        live.show(Kind::Downloaded { name: "b.zip".into(), bytes: 5 }, t0 + Duration::from_millis(500));
+        assert!(matches!(live.kind(), Some(Kind::Downloaded { .. })));
+        // The next look at the download, a second on, leaves "Downloaded" showing.
+        live.show(dl(2), t0 + Duration::from_millis(1500));
+        assert!(matches!(live.kind(), Some(Kind::Downloaded { .. })));
+        assert_eq!(live.count(t0 + Duration::from_millis(1500)), 2);
+        // Once it has had its time, the download is what is left.
+        let later = t0 + Duration::from_secs(10);
+        live.show(dl(3), later);
+        live.prune(later);
+        assert!(matches!(live.kind(), Some(Kind::Download { .. })));
     }
 
     #[test]

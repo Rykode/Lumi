@@ -68,11 +68,13 @@ impl Gfx {
             Kind::Download { name, bytes, total, speed, count, paused, idle } => {
                 self.glyph(icons_data::DOWNLOAD, (p(left + 27.0), p(cy - 2.0)), p(18.0), Ink::new(accent, a));
                 let room = right - 22.0 - (left + 50.0);
+                let running = count.saturating_sub(*idle);
                 let label = match (*paused, *count > 1) {
+                    (true, _) if running > 0 => format!("Paused \u{b7} {running} going"),
                     (true, true) => format!("Paused \u{b7} {count} files"),
                     (true, false) => "Paused".to_string(),
                     // Some going, some paused.
-                    (false, _) if *idle > 0 && *count > *idle + 1 => format!("Downloading {} files \u{b7} {idle} paused", count - idle),
+                    (false, _) if *idle > 0 && running > 1 => format!("Downloading {running} files \u{b7} {idle} paused"),
                     (false, _) if *idle > 0 => format!("Downloading \u{b7} {idle} paused"),
                     (false, true) => format!("Downloading {count} files"),
                     (false, false) => "Downloading".to_string(),
@@ -113,6 +115,8 @@ impl Gfx {
                     }
                     // Otherwise a bar that keeps sweeping says it is working: it runs in from the left, across,
                     // and out at the right, once every couple of seconds.
+                    // Paused, it has nothing to sweep: only the track.
+                    None if *paused => {}
                     None => {
                         let seg = (x1 - x0) * 0.3;
                         let travel = (time / crate::dashboard::WAVE_PERIOD).fract();
