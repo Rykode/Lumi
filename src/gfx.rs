@@ -1631,9 +1631,14 @@ mod preview {
 
     /// A tab of the settings window, in colour theme `theme`.
     pub fn render_settings_tab(scale: f32, hover: Option<crate::settings::ui::Control>, tab: crate::settings::ui::Tab, theme: u16) -> (u32, u32, Vec<u8>) {
+        render_settings_with(scale, hover, tab, crate::settings::Settings { music: false, fahrenheit: true, theme, ..Default::default() })
+    }
+
+    /// The settings window on `tab` with exactly these settings.
+    pub fn render_settings_with(scale: f32, hover: Option<crate::settings::ui::Control>, tab: crate::settings::ui::Tab, settings: crate::settings::Settings) -> (u32, u32, Vec<u8>) {
         use crate::settings::ui::{Layout, Motion, View};
         let layout = Layout::for_tab(tab);
-        let settings = crate::settings::Settings { music: false, fahrenheit: true, theme, ..Default::default() };
+        let theme = settings.theme;
         let mut view = View { tab, settings, startup: true, city: Some("Paris".into()), hover, pressed: None, edit: None, caret_on: true };
         let mut motion = Motion::new(&view);
         motion.aim(&view);
@@ -1921,6 +1926,8 @@ mod preview {
         for (name, tab, theme) in [("settings_look", crate::settings::ui::Tab::Look, 0), ("settings_look_sunset", crate::settings::ui::Tab::Look, 3), ("settings_behavior", crate::settings::ui::Tab::Behavior, 0), ("settings_popups", crate::settings::ui::Tab::Popups, 5), ("settings_widgets", crate::settings::ui::Tab::Widgets, 0)] {
             shots.push((name, render_settings_tab(2.0, None, tab, theme)));
         }
+        shots.push(("settings_pill", render_settings_with(2.0, None, crate::settings::ui::Tab::Look, crate::settings::Settings { style: Style::Pill, ..Default::default() })));
+        shots.push(("settings_pill_big", render_settings_with(2.0, None, crate::settings::ui::Tab::Look, crate::settings::Settings { style: Style::Pill, pill_w: 340, pill_h: 80, pill_margin: 40, ..Default::default() })));
         shots.push(("settings_city", render_settings_city(2.0)));
         shots.push(("settings_hover", render_settings(2.0, Some(crate::settings::ui::Control::Quit))));
         shots.push(("settings_hover_tab", render_settings_tab(2.0, Some(crate::settings::ui::Control::TabBehavior), crate::settings::ui::Tab::Look, 0)));

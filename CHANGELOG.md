@@ -19,7 +19,7 @@ GitHub release says.
 - The installer, the settings window and the lists that open from Settings follow the same look
 
 ### Added
-- A preview of the closed island under every page of Settings. It shows the notch or the pill with the look you have chosen (style, sizes, roundness, colour, weather on or off) and moves between sizes as you drag a slider; it never shows the open island
+- A preview of the closed island under every page of Settings. It shows the notch or the pill with the look you have chosen (style, sizes, the pill's gap above, roundness, colour, weather, music and the AI tool wave on or off; a sample stands in when there is no weather, music or AI tool working) and moves between sizes as you drag a slider; it never shows the open island
 - A short, smooth line beside the closed notch while an AI tool is working: it runs along the outside of both side edges in the tool's own colour (Claude orange, OpenCode near white, Codex green, Antigravity blue). Lumi reads the end of the tool's newest log: the line shows while a turn is going and stops as soon as the log says it ended or was interrupted. Turn it off in Settings, Agents ("Wave when an agent works")
 - A Support button in Settings, About opens Lumi's Patreon page
 - Lumi is released under the MIT License

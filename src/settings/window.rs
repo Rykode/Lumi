@@ -196,11 +196,17 @@ fn draw(hwnd: HWND) {
         pv.island.set_style(settings.style);
         pv.island.set_look(settings.appearance());
         pv.clock = crate::clock::Clock::now();
-        pv.report = crate::weather::current();
-        pv.media = crate::media::current();
-        pv.island.player = pv.media.active;
-        pv.motion.set_music(pv.media.active && pv.media.playing && settings.music);
-        pv.motion.set_playing(pv.media.active && pv.media.playing);
+        pv.report = match crate::weather::current() {
+            ready @ crate::weather::Report::Ready(_) => ready,
+            _ => sample_weather(),
+        };
+        pv.media = crate::media::Media { active: true, playing: true, title: "Preview".into(), ..Default::default() };
+        pv.island.player = true;
+        pv.motion.set_music(settings.music);
+        pv.motion.set_playing(true);
+        pv.motion.set_working(settings.agent_glow);
+        pv.island.agent_color = crate::agents::Provider::ClaudeCode.color();
+        pv.island.agent_room = settings.agent_glow || pv.motion.working.value > 0.005;
         pv.island.retarget();
         let moving_island = pv.island.animating() || pv.motion.animating();
         if moving_island {
@@ -230,6 +236,32 @@ fn draw(hwnd: HWND) {
             }
         }
     }
+}
+
+/// Stands in for the weather while there is none, so the temperature can still be switched on and off.
+fn sample_weather() -> crate::weather::Report {
+    crate::weather::Report::Ready(crate::weather::Weather {
+        temp: 21,
+        code: 1,
+        is_day: true,
+        city: String::new(),
+        high: 24,
+        low: 14,
+        hours: Vec::new(),
+        now_index: 0,
+        minute: 0,
+        hour: 12,
+        sunrise: None,
+        sunset: None,
+        feels: 21,
+        humidity: None,
+        wind_kmh: None,
+        wind_from: None,
+        pressure: None,
+        uv: None,
+        rain_chance: None,
+        fetched: Instant::now(),
+    })
 }
 
 fn dip(lparam: LPARAM) -> (f32, f32) {

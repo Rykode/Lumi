@@ -366,12 +366,12 @@ impl Gfx {
         let p = |v: f32| v * scale;
         self.fill_round((p(r.x), p(r.y)), (p(r.w), p(r.h)), p(ds::R_CARD), ds::SURFACE_UP, 1.0);
         self.text_at(&utf16("Preview"), &self.fonts.side_text, ds::TEXT_3, 1.0, (p(r.x + 16.0), p(r.y + r.h - 14.0)), Align::Left);
-        // The island is drawn at the size it has on the screen, hanging from the top edge of the panel; what
+        // The island is drawn at the size it has on the screen, hanging from the top edge of the panel, the pill a little below it; what
         // would reach outside the panel is cut.
         let clip = D2D_RECT_F { left: p(r.x), top: p(r.y), right: p(r.x + r.w), bottom: p(r.y + r.h) };
         unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
         let m = crate::settings::ui::SHADOW * scale;
-        self.origin.set((m + p(r.x + r.w / 2.0 - crate::island::CANVAS_W / 2.0), m + p(r.y)));
+        self.origin.set((m + p(r.x + r.w / 2.0 - crate::island::CANVAS_W / 2.0), m + p(r.y + pv.island.top_margin())));
         self.clear_pose();
         let shown = Scene { island: pv.island, clock: pv.clock, report: pv.report, stats: pv.stats, media: pv.media, motion: pv.motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: pv.time };
         let _ = self.island_layers(&shown, scale);

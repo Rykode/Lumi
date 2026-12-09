@@ -20,7 +20,7 @@ pub const TITLE_H: f32 = 56.0;
 pub const RAIL_W: f32 = 184.0;
 const MARGIN: f32 = 16.0;
 /// The preview of the closed island under every page: its height and the room above it.
-pub const PREVIEW_H: f32 = 104.0;
+pub const PREVIEW_H: f32 = 132.0;
 const PREVIEW_GAP: f32 = 12.0;
 const ROW_H: f32 = 36.0;
 const HEAD_H: f32 = 28.0;
