@@ -368,7 +368,7 @@ const BEHAVIOR: &[Band] = &[&[
     &[
         (
             "Closed island",
-            &[("Date and weather when closed", Widget::Toggle(Control::Flanks)), ("Music when closed", Widget::Toggle(Control::Music)), ("Music waves", Widget::Slider(Control::Wave))],
+            &[("Weather when closed", Widget::Toggle(Control::Flanks)), ("Music when closed", Widget::Toggle(Control::Music)), ("Music waves", Widget::Slider(Control::Wave))],
         ),
         ("Windows", &[("Start with Windows", Widget::Toggle(Control::Startup))]),
         (

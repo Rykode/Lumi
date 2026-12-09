@@ -41,7 +41,7 @@ pub mod range {
 pub struct Settings {
     pub style: Style,
     pub fahrenheit: bool,
-    /// The date and the weather beside the time in the closed notch.
+    /// The weather beside the date and the time in the closed notch.
     pub flanks: bool,
     /// The cover and bars in the closed notch while music plays.
     pub music: bool,
