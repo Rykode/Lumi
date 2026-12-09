@@ -61,11 +61,7 @@ impl Gfx {
             self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), self.r_row() * scale, rgb, a * 0.85);
             let centre = row.y + row.h / 2.0;
             let icon = if path.is_dir() { icons_data::FOLDER } else { icons_data::FILE };
-            // The icon sits in a cookie, folders in one tone and files in the other.
-            let tones = Tones::of(accent);
-            let (fill, ink) = if path.is_dir() { (tones.tertiary_lit, tones.on_tertiary) } else { (tones.primary_lit, accent) };
-            self.cookie(o.at(row.x + 24.0, centre), 15.0 * scale, 8.0, 0.08, 0.0, fill, a);
-            self.glyph(icon, o.at(row.x + 24.0, centre), 16.0 * scale, Ink::new(ink, a * 0.95));
+            self.glyph(icon, o.at(row.x + 24.0, centre), 18.0 * scale, Ink::new(accent, a * 0.9));
             let (name, parent) = crate::shelf::names(path);
             let ink_y = centre + 4.5;
             let fitted = self.fit_text(&name, &fonts.label, 170.0, scale);

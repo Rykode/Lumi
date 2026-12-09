@@ -121,10 +121,9 @@ impl Gfx {
         unsafe { self.ctx.DrawRoundedRectangle(&rim, &self.brush, 1.0, None::<&ID2D1StrokeStyle>) };
 
         // Title bar.
-        // The title in heavy type over a big gear in a deeper tint.
         let tones = Tones::of(accent);
-        self.glyph(icons_data::GEAR, at(44.0, 28.0), p(46.0), Ink::new((accent.0 * 0.4, accent.1 * 0.4, accent.2 * 0.4), 1.0));
-        self.text_at(&utf16("Settings"), &fonts.m3_temp, white, 1.0, at(40.0, 37.0), Align::Left);
+        self.glyph(icons_data::GEAR, at(34.0, 26.0), p(20.0), Ink::new(accent, 1.0));
+        self.text_at(&utf16("Settings"), &fonts.track, white, 1.0, at(52.0, 31.0), Align::Left);
         for control in [Control::Minimize, Control::Close] {
             let Some(r) = layout.rect_of(control) else { continue };
             pose(&r, control);
@@ -155,10 +154,8 @@ impl Gfx {
         }
 
         for group in &layout.groups {
-            // A small cookie before each heading, and the card tinted with the accent.
-            self.cookie(at(group.heading.x + 9.0, group.heading.y + 13.0), p(4.5), 8.0, 0.12, 0.0, accent, 1.0);
-            self.text_at(&utf16(group.title), &fonts.greeting, tones.quiet, 1.0, at(group.heading.x + 20.0, group.heading.y + 17.0), Align::Left);
-            self.fill_round(at(group.card.x, group.card.y), size(&group.card), p(22.0), tones.secondary, 1.0);
+            self.text_at(&utf16(group.title), &fonts.side_text, muted, 1.0, at(group.heading.x + 4.0, group.heading.y + 17.0), Align::Left);
+            self.fill_round(at(group.card.x, group.card.y), size(&group.card), p(16.0), self.look.card, 1.0);
 
             for (i, row) in group.rows.iter().enumerate() {
                 let r = row.rect;

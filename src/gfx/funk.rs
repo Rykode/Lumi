@@ -14,7 +14,6 @@ pub(super) struct Tones {
     pub primary_lit: Rgb,
     pub tertiary: Rgb,
     pub tertiary_lit: Rgb,
-    pub secondary: Rgb,
     pub secondary_lit: Rgb,
     /// The accent turned to the other hue, bright: for icons on the tertiary fill.
     pub on_tertiary: Rgb,
@@ -31,7 +30,6 @@ impl Tones {
             primary_lit: deep(accent, 0.04),
             tertiary: deep(turned, 0.0),
             tertiary_lit: deep(turned, 0.04),
-            secondary: (0.10 + accent.0 * 0.06, 0.11 + accent.1 * 0.06, 0.14 + accent.2 * 0.07),
             secondary_lit: (0.14 + accent.0 * 0.06, 0.15 + accent.1 * 0.06, 0.18 + accent.2 * 0.07),
             on_tertiary: (0.66 + turned.0 * 0.34, 0.66 + turned.1 * 0.34, 0.66 + turned.2 * 0.34),
             quiet: (0.74 + accent.0 * 0.1, 0.78 + accent.1 * 0.1, 0.86 + accent.2 * 0.1),

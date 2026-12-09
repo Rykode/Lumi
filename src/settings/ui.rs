@@ -366,7 +366,7 @@ const POPUPS: &[(&str, &[RowSpec])] = &[
 ];
 
 const AGENTS: &[(&str, &[RowSpec])] = &[
-    ("Claude plan limits (asks Anthropic with your Claude login)", &[("Show 5 h and weekly use", Widget::Toggle(Control::ClaudeLimits))]),
+    ("Claude plan limits", &[("Ask Anthropic with your Claude login", Widget::Toggle(Control::ClaudeLimits))]),
     (
     "Watch these tools",
     &[

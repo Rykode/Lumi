@@ -101,7 +101,7 @@ impl Gfx {
                 }
             }
             Some(Status::Loading) if events.is_empty() => centred("Reading your calendar\u{2026}", "", ""),
-            Some(Status::Failed(_)) if events.is_empty() => centred("Could not read the calendar", "The link may be wrong or revoked.", "Copy a fresh secret address, then Paste link"),
+            Some(Status::Failed(_)) if events.is_empty() => centred("Could not read the calendar", "The link may be wrong or revoked", "Copy a fresh secret address, then Paste link"),
             _ if calendar::on_range(events, start, calendar::AHEAD_DAYS) == 0 => {
                 let day = if start == now { "Nothing coming up".to_string() } else { format!("Nothing on from {}", calendar::day_label(now, start)) };
                 centred(&day, "No events in the next two weeks", "");

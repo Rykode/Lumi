@@ -146,8 +146,7 @@ impl Gfx {
 
     /// Sets the card's pop transform, draws its background and returns the transform.
     fn begin_card(&self, c: &Card, o: Origin, alpha: f32, pose: Pose) -> Matrix3x2 {
-        // Every page's cards are tinted with the accent.
-        self.begin_card_with(c, o, alpha, pose, Tones::of(self.look.accent).secondary)
+        self.begin_card_with(c, o, alpha, pose, self.look.card)
     }
 
     fn begin_card_with(&self, c: &Card, o: Origin, alpha: f32, pose: Pose, fill: (f32, f32, f32)) -> Matrix3x2 {
@@ -223,7 +222,7 @@ impl Gfx {
         }
         let c = layout::MEDIA;
         let tones = Tones::of(self.look.accent);
-        let m = self.begin_card_with(&c, o, a, pose, tones.secondary);
+        let m = self.begin_card(&c, o, a, pose);
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
         let (white, muted) = (look.hour, tones.quiet);
         let s = o.scale;
@@ -374,7 +373,7 @@ impl Gfx {
         let c = layout::SYSTEM;
         let lit = scene.island.glance == Some(layout::Glance::System);
         let tones = Tones::of(self.look.accent);
-        self.begin_card_with(&c, o, a, pose, if lit { tones.secondary_lit } else { tones.secondary });
+        self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
         let (look, fonts, stats) = (&self.look, &self.fonts, scene.stats);
         let (white, accent, muted) = (look.hour, look.accent, tones.quiet);
         let (left, right, inner) = (c.x + 14.0, c.x + c.w - 14.0, c.w - 28.0);
