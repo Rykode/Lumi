@@ -174,14 +174,16 @@ impl Gfx {
 
         // Seven days, today on the right, each growing in turn, with today's figure on top.
         let top = u.days.iter().copied().max().unwrap_or(0);
-        let (base, tall, pitch, bar) = (c.y + c.h - 28.0, 36.0, (c.w - 32.0) / 7.0, 16.0);
+        let (base, tall, pitch) = (c.y + c.h - 28.0, 36.0, (c.w - 32.0) / 7.0);
+        // The bars take most of their column, with a gap of a few pixels between them.
+        let bar = (pitch - 12.0).clamp(16.0, 56.0);
         for (d, &tokens) in u.days.iter().enumerate() {
             let middle = left + pitch * (d as f32 + 0.5);
             let full = if top == 0 { 2.0 } else { (tall * tokens as f32 / top as f32).max(2.0) };
             let h = 2.0 + (full - 2.0) * ease(arrive * 1.5 - 0.06 * d as f32);
             let today = d == 6;
             let (rgb, alpha) = if today { (accent, a) } else { (ds::TEXT_3, a * 0.6) };
-            self.fill_round(o.at(middle - bar / 2.0, base - h), (bar * scale, h * scale), 2.0 * scale, rgb, alpha);
+            self.fill_round(o.at(middle - bar / 2.0, base - h), (bar * scale, h * scale), 4.0 * scale, rgb, alpha);
             let weekday = (scene.clock.weekday + 7 * 7 - (6 - d)) % 7;
             let initial = scene.clock.initials.get(weekday).map_or("", String::as_str);
             self.text_at(&utf16(initial), &fonts.label, if today { ds::TEXT } else { ds::TEXT_3 }, a, o.at(middle, base + 16.0), Align::Center);
