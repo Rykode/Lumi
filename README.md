@@ -71,7 +71,7 @@ ote.txt` (the first line of an older `quicknotes.txt` seeds it), so it survives 
 
 ## Releasing
 
-Hooks and checks live in the repository: run `sh tools/setup-hooks.sh` once in a clone to turn on `.githooks` (the pre-commit hook keeps AI tool files out and runs `cargo check`, commit-msg wants a first line of up to 100 characters, pre-push runs clippy and the tests and checks a version tag against `Cargo.toml`). CI (`.github/workflows/ci.yml`) runs clippy with warnings as errors and a release build on every push and pull request, and the tests too, though those open real windows and may not run on GitHub's machines.
+Hooks and checks live in the repository: run `sh tools/setup-hooks.sh` once in a clone to turn on `.githooks` (the pre-commit hook keeps AI tool files out and runs `cargo check`, commit-msg wants a first line of up to 100 characters, pre-push runs clippy and the tests and checks a version tag against `Cargo.toml`). CI (`.github/workflows/ci.yml`) runs clippy with warnings as errors and a release build on every push and pull request, and the tests too.
 
 To make a release:
 
