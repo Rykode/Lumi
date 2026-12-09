@@ -105,7 +105,7 @@ fn main() -> Result<()> {
     let (w, h, mut scale) = window::layout(hwnd, top_margin())?;
     window::set_scale(scale);
     let mut gfx = Gfx::new(Some(hwnd), w, h, scale)?;
-    gfx.set_look(Look { corner: settings::get().appearance().corner, ..theme::look(settings::get().theme) });
+    gfx.set_look(Look { corner: settings::get().appearance().corner, ..theme::look(settings::get().theme, settings::get().hue) });
     window::arm_clock_timer(hwnd);
     update::init(hwnd);
     if settings::get().check_updates {
@@ -218,7 +218,9 @@ fn main() -> Result<()> {
                 if with_island(|i| i.top_margin()) != margin || with_island(|i| i.style) != now.style || std::mem::replace(&mut monitor_was, now.monitor) != now.monitor {
                     RELAYOUT.set(true);
                 }
-                let look = Look { corner: now.appearance().corner, ..theme::look(now.theme) };
+                // The clock's format and the date may have changed.
+                CLOCK_TICK.set(true);
+                let look = Look { corner: now.appearance().corner, ..theme::look(now.theme, now.hue) };
                 gfx.set_look(look);
                 screens.set_look(look);
                 screens.each_island(|i| {
@@ -455,7 +457,8 @@ fn main() -> Result<()> {
             }
 
             let now = Instant::now();
-            let dt = (now - last).as_secs_f32();
+            // The animation speed setting runs every spring faster or slower.
+            let dt = (now - last).as_secs_f32() * f32::from(settings::get().speed) / 100.0;
             last = now;
 
             live.prune(now);

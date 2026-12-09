@@ -196,6 +196,7 @@ impl Gfx {
         let selected = Rect { y: first.y + (second.y - first.y) * t, ..first };
         self.fill_round(at(selected.x, selected.y), size(&selected), p(ds::R_CONTROL), ds::SURFACE_SEL, 1.0);
         let icons = [icons_data::PALETTE, icons_data::EYE, icons_data::BELL, icons_data::GRID, icons_data::ROBOT, icons_data::REFRESH];
+        let icons = [icons[0], icons_data::CLOCK, icons[1], icons[2], icons[3], icons[4], icons[5]];
         for (i, tab) in crate::settings::ui::Tab::ALL.into_iter().enumerate() {
             let near = (1.0 - (t - i as f32).abs()).clamp(0.0, 1.0);
             let r = layout.tabs[i];
@@ -249,7 +250,7 @@ impl Gfx {
                 let baseline = r.y + r.h / 2.0 + 4.5;
                 if matches!(row.widget, Widget::Swatches) {
                     // The theme's own name stands in for the label.
-                    let name = crate::theme::NAMES[view.settings.theme.min(7) as usize];
+                    let name = crate::theme::NAMES[view.settings.theme.min(8) as usize];
                     self.text_at(&utf16(name), &fonts.date, ds::TEXT, 1.0, at(r.x + 16.0, baseline), Align::Left);
                 } else if !row.label.is_empty() {
                     self.text_at(&utf16(row.label), &fonts.date, ds::TEXT, 1.0, at(r.x + 16.0, baseline), Align::Left);
@@ -277,7 +278,7 @@ impl Gfx {
                     Widget::Swatches => {
                         for (i, control) in Control::THEMES.into_iter().enumerate() {
                             let (cx, cy) = row.swatch(i).centre();
-                            self.dot(at(cx, cy), p(8.0), crate::theme::accent(i as u16), 1.0);
+                            self.dot(at(cx, cy), p(8.0), crate::theme::accent(i as u16, view.settings.hue), 1.0);
                             if view.is_on(control) {
                                 self.color(ds::TEXT, 1.0);
                                 let ring = D2D1_ELLIPSE { point: Vector2 { x: p(cx), y: p(cy) }, radiusX: p(11.25), radiusY: p(11.25) };

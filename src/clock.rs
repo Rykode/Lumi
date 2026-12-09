@@ -39,10 +39,16 @@ impl Clock {
         unsafe {
             let st = GetLocalTime();
             let utc_now = GetSystemTime();
+            // The regional format, unless the setting asks for the other kind of clock.
+            let (flags, pattern) = match crate::settings::get().hour24 {
+                want if want == crate::settings::system_24h() => (TIME_NOSECONDS, PCWSTR::null()),
+                true => (TIME_FORMAT_FLAGS(0), w!("HH:mm")),
+                false => (TIME_FORMAT_FLAGS(0), w!("h:mm tt")),
+            };
             let mut utc = [0u16; 64];
-            let m = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&utc_now), PCWSTR::null(), Some(&mut utc));
+            let m = GetTimeFormatEx(PCWSTR::null(), flags, Some(&utc_now), pattern, Some(&mut utc));
             let mut time = [0u16; 64];
-            let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&st), PCWSTR::null(), Some(&mut time));
+            let n = GetTimeFormatEx(PCWSTR::null(), flags, Some(&st), pattern, Some(&mut time));
 
             // The shortest day names are one distinct character in CJK and Arabic, unlike the first letter of "ddd".
             let initials = (0..7)

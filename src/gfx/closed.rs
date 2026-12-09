@@ -41,10 +41,11 @@ impl Gfx {
         let (name, number) = day.split_once(' ').unwrap_or((day.as_str(), ""));
         let date = utf16(&format!("{} {number:0>2}", name.trim_end_matches('.').to_uppercase()));
         let date_w = wide(&date, &fonts.closed_date);
-        let block_w = time_w.max(date_w);
-        let block_h = cap(&fonts.closed_date) + LINE_GAP + cap(time_font);
+        let settings = crate::settings::get();
+        let block_w = if settings.show_date { time_w.max(date_w) } else { time_w };
+        let block_h = if settings.show_date { cap(&fonts.closed_date) + LINE_GAP + cap(time_font) } else { cap(time_font) };
 
-        let sides = look.flanks && crate::settings::get().flanks;
+        let sides = look.flanks && settings.flanks;
         let weather = match scene.report {
             Report::Ready(report) if sides => {
                 let temp: Vec<u16> = format!("{}\u{b0}", crate::settings::temp(report.temp)).encode_utf16().collect();
@@ -62,15 +63,19 @@ impl Gfx {
 
         self.set_pose_at(centre, pose);
         // The date over the time, each centred on the block, with a margin below it.
-        let block_top = cy + crate::island::CLOSED_HEIGHT / 2.0 - BOTTOM_MARGIN - block_h;
+        // With the date the block sits on the bottom margin; the time alone is centred.
+        let block_top = if settings.show_date { cy + crate::island::CLOSED_HEIGHT / 2.0 - BOTTOM_MARGIN - block_h } else { cy - block_h / 2.0 };
         let date_base = block_top + cap(&fonts.closed_date);
-        let time_base = date_base + LINE_GAP + cap(time_font);
+        let time_base = if settings.show_date { date_base + LINE_GAP + cap(time_font) } else { block_top + cap(time_font) };
+        let time_ink = if settings.accent_time { look.accent } else { ds::TEXT };
         let block_mid = left + block_w / 2.0;
-        self.text_at(&date, &fonts.closed_date, ds::TEXT_2, alpha, (px(block_mid), px(date_base)), Align::Center);
+        if settings.show_date {
+            self.text_at(&date, &fonts.closed_date, ds::TEXT_2, alpha, (px(block_mid), px(date_base)), Align::Center);
+        }
         let start = block_mid - time_w / 2.0;
-        self.text_at(&hours, time_font, ds::TEXT, alpha, (px(start), px(time_base)), Align::Left);
-        self.text_at(&colon, time_font, ds::TEXT, alpha, (px(start + hours_w), px(time_base)), Align::Left);
-        self.text_at(&minutes, time_font, ds::TEXT, alpha, (px(start + hours_w + colon_w), px(time_base)), Align::Left);
+        self.text_at(&hours, time_font, time_ink, alpha, (px(start), px(time_base)), Align::Left);
+        self.text_at(&colon, time_font, time_ink, alpha, (px(start + hours_w), px(time_base)), Align::Left);
+        self.text_at(&minutes, time_font, time_ink, alpha, (px(start + hours_w + colon_w), px(time_base)), Align::Left);
 
         if let Some((report, temp, _)) = weather {
             let at = left + block_w + GAP;

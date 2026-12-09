@@ -449,7 +449,7 @@ pub fn run(mode: Mode) -> Result<()> {
         let hwnd = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP, class_name, w!("Lumi setup"), WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, x, y, w, h, None, None, Some(hinstance), None)?;
         let gfx = match Gfx::new(Some(hwnd), w as u32, h as u32, scale) {
             Ok(mut gfx) => {
-                gfx.set_look(crate::theme::look(crate::settings::get().theme));
+                gfx.set_look(crate::theme::look(crate::settings::get().theme, crate::settings::get().hue));
                 gfx
             }
             Err(e) => {

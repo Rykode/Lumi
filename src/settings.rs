@@ -34,7 +34,11 @@ pub mod range {
     /// Percent.
     pub const BOUNCE: (u16, u16) = (0, 100);
     pub const WAVE: (u16, u16) = (0, 200);
-    pub const THEME: (u16, u16) = (0, 7);
+    pub const THEME: (u16, u16) = (0, 8);
+    /// The hue of the custom colour, in degrees.
+    pub const HUE: (u16, u16) = (0, 359);
+    /// Percent of the normal animation speed.
+    pub const SPEED: (u16, u16) = (50, 200);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -100,7 +104,17 @@ pub struct Settings {
     pub bounce: u16,
     /// How strongly the notch's bottom edge ripples to music, in percent.
     pub wave: u16,
+    /// 0 to 7 are the named colours, 8 is the custom one, made from `hue`.
     pub theme: u16,
+    pub hue: u16,
+    /// The closed island's time on a 24-hour clock.
+    pub hour24: bool,
+    /// The date above the time in the closed island.
+    pub show_date: bool,
+    /// The closed island's time in the accent colour.
+    pub accent_time: bool,
+    /// How fast the island moves, in percent.
+    pub speed: u16,
 }
 
 impl Default for Settings {
@@ -147,6 +161,11 @@ impl Default for Settings {
             bounce: 0,
             wave: 100,
             theme: 0,
+            hue: 165,
+            hour24: system_24h(),
+            show_date: true,
+            accent_time: false,
+            speed: 100,
         }
     }
 }
@@ -210,6 +229,11 @@ impl Settings {
                 "bounce" => s.bounce = number(range::BOUNCE, s.bounce),
                 "wave" => s.wave = number(range::WAVE, s.wave),
                 "theme" => s.theme = number(range::THEME, s.theme),
+                "hue" => s.hue = number(range::HUE, s.hue),
+                "hour24" => s.hour24 = on(value),
+                "show_date" => s.show_date = on(value),
+                "accent_time" => s.accent_time = on(value),
+                "speed" => s.speed = number(range::SPEED, s.speed),
                 "look" => look = number((0, 99), 0),
                 _ => {}
             }
@@ -224,7 +248,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
+            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -264,7 +288,12 @@ impl Settings {
             self.corner,
             self.bounce,
             self.wave,
-            self.theme
+            self.theme,
+            self.hue,
+            self.hour24,
+            self.show_date,
+            self.accent_time,
+            self.speed
         )
     }
 
@@ -290,6 +319,15 @@ impl Settings {
             autohide: self.autohide,
         }
     }
+}
+
+/// Whether Windows is set to a 24-hour clock.
+pub fn system_24h() -> bool {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_ITIME};
+    use windows::core::PCWSTR;
+    let mut buf = [0u16; 4];
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_ITIME, Some(&mut buf)) };
+    n > 0 && buf[0] == u16::from(b'1')
 }
 
 /// A Celsius reading as it should be shown.
@@ -451,7 +489,12 @@ wavy_download=true");
             corner: 60,
             bounce: 80,
             wave: 150,
-            theme: 3,
+            theme: 8,
+            hue: 300,
+            hour24: !Settings::default().hour24,
+            show_date: false,
+            accent_time: true,
+            speed: 140,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(&Settings::default().to_text()), Settings::default());

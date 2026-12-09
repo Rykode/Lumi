@@ -2,7 +2,7 @@
 
 use crate::gfx::Look;
 
-pub const NAMES: [&str; 8] = ["Blue", "Teal", "Green", "Orange", "Pink", "Violet", "Yellow", "Silver"];
+pub const NAMES: [&str; 9] = ["Blue", "Teal", "Green", "Orange", "Pink", "Violet", "Yellow", "Silver", "Custom"];
 
 /// The accent of each theme, which is also its colour in the settings swatches.
 const ACCENTS: [(f32, f32, f32); 8] = [
@@ -17,13 +17,32 @@ const ACCENTS: [(f32, f32, f32); 8] = [
 ];
 
 
-pub fn accent(theme: u16) -> (f32, f32, f32) {
-    ACCENTS[theme.min(7) as usize]
+/// The accent of `theme`; the custom one (8) is a soft colour of the given hue in degrees.
+pub fn accent(theme: u16, hue: u16) -> (f32, f32, f32) {
+    if theme >= 8 { from_hue(hue) } else { ACCENTS[theme as usize] }
 }
 
 /// The colours of `theme`; the weights and the rest of the look stay as they are.
-pub fn look(theme: u16) -> Look {
-    Look { accent: ACCENTS[theme.min(7) as usize], ..Look::default() }
+pub fn look(theme: u16, hue: u16) -> Look {
+    Look { accent: accent(theme, hue), ..Look::default() }
+}
+
+/// A colour as soft and light as the named accents, at hue `degrees`.
+fn from_hue(degrees: u16) -> (f32, f32, f32) {
+    let (sat, val) = (0.55_f32, 1.0_f32);
+    let h = f32::from(degrees % 360) / 60.0;
+    let c = val * sat;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let (r, g, b) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = val - c;
+    (r + m, g + m, b + m)
 }
 
 #[cfg(test)]
@@ -32,22 +51,23 @@ mod tests {
 
     #[test]
     fn the_first_theme_is_the_shipped_look() {
-        let (shipped, first) = (Look::default(), look(0));
+        let (shipped, first) = (Look::default(), look(0, 0));
         assert_eq!(first.accent, shipped.accent);
         // Only the accent changes between themes: the surfaces and the text are one neutral ramp.
-        for i in 0..8u16 {
-            let l = look(i);
+        for i in 0..9u16 {
+            let l = look(i, 165);
             assert_eq!((l.track, l.hour, l.suffix), (shipped.track, shipped.hour, shipped.suffix));
         }
     }
 
     #[test]
     fn every_theme_has_a_name_and_distinct_accent() {
-        for i in 0..8u16 {
+        for i in 0..9u16 {
             for j in 0..i {
-                assert_ne!(accent(i), accent(j), "{} and {}", NAMES[i as usize], NAMES[j as usize]);
+                assert_ne!(accent(i, 165), accent(j, 165), "{} and {}", NAMES[i as usize], NAMES[j as usize]);
             }
         }
-        assert_eq!(accent(99), accent(7), "out of range is clamped");
+        assert_eq!(accent(99, 165), accent(8, 165), "out of range is the custom colour");
+        assert_ne!(accent(8, 20), accent(8, 200), "the hue moves it");
     }
 }

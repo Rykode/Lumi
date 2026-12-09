@@ -137,6 +137,14 @@ pub enum Control {
     Theme5,
     Theme6,
     Theme7,
+    /// The custom colour, and the hue it is made from.
+    Theme8,
+    Hue,
+    Hour24,
+    ShowDate,
+    AccentTime,
+    Speed,
+    TabDisplay,
 }
 
 /// A slider's range and how its value is written.
@@ -150,6 +158,7 @@ pub struct SliderSpec {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
     Look,
+    Display,
     Behavior,
     Popups,
     Widgets,
@@ -158,11 +167,12 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [Tab::Look, Tab::Behavior, Tab::Popups, Tab::Widgets, Tab::Agents, Tab::About];
+    pub const ALL: [Tab; 7] = [Tab::Look, Tab::Display, Tab::Behavior, Tab::Popups, Tab::Widgets, Tab::Agents, Tab::About];
 
     pub fn control(self) -> Control {
         match self {
             Tab::Look => Control::TabLook,
+            Tab::Display => Control::TabDisplay,
             Tab::Behavior => Control::TabBehavior,
             Tab::Popups => Control::TabPopups,
             Tab::Widgets => Control::TabWidgets,
@@ -174,6 +184,7 @@ impl Tab {
     pub fn label(self) -> &'static str {
         match self {
             Tab::Look => "Look",
+            Tab::Display => "Display",
             Tab::Behavior => "Behavior",
             Tab::Popups => "Pop-ups",
             Tab::Widgets => "Widgets",
@@ -188,7 +199,7 @@ impl Tab {
 }
 
 impl Control {
-    pub const THEMES: [Control; 8] = [
+    pub const THEMES: [Control; 9] = [
         Control::Theme0,
         Control::Theme1,
         Control::Theme2,
@@ -197,6 +208,7 @@ impl Control {
         Control::Theme5,
         Control::Theme6,
         Control::Theme7,
+        Control::Theme8,
     ];
 
     pub fn theme_index(self) -> Option<usize> {
@@ -220,13 +232,16 @@ impl Control {
             Control::Corner => (r::CORNER, "%"),
             Control::Bounce => (r::BOUNCE, "%"),
             Control::Wave => (r::WAVE, "%"),
+            Control::Hue => (r::HUE, "°"),
+            Control::Speed => (r::SPEED, "%"),
             _ => return None,
         };
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 74] = [
+    pub const ALL: [Control; 81] = [
         Control::TabLook,
+        Control::TabDisplay,
         Control::TabBehavior,
         Control::TabPopups,
         Control::TabWidgets,
@@ -261,6 +276,12 @@ impl Control {
         Control::Theme5,
         Control::Theme6,
         Control::Theme7,
+        Control::Theme8,
+        Control::Hue,
+        Control::Hour24,
+        Control::ShowDate,
+        Control::AccentTime,
+        Control::Speed,
         Control::Notch,
         Control::Pill,
         Control::Celsius,
@@ -309,7 +330,7 @@ impl Control {
     /// How much the control scales when pressed (nothing on hover).
     fn swell(self) -> (f32, f32) {
         match self {
-            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave => (0.0, 0.0),
+            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave | Control::Hue | Control::Speed => (0.0, 0.0),
             // A hair above rest: not a size change, a level the drawing reads as how much the pointer is on it.
             _ => (0.001, -0.03),
         }
@@ -363,7 +384,7 @@ type GroupSpec = (&'static str, &'static [RowSpec]);
 type Band = &'static [&'static [GroupSpec]];
 
 const LOOK: &[Band] = &[
-    &[&[("Colours", &[("", Widget::Swatches)])]],
+    &[&[("Colours", &[("", Widget::Swatches), ("Custom hue", Widget::Slider(Control::Hue))])]],
     &[
         &[
             (
@@ -378,6 +399,14 @@ const LOOK: &[Band] = &[
         ],
     ],
 ];
+
+const DISPLAY: &[Band] = &[&[
+    &[(
+        "Time and date",
+        &[("24-hour clock", Widget::Toggle(Control::Hour24)), ("Show the date", Widget::Toggle(Control::ShowDate)), ("Time in the accent colour", Widget::Toggle(Control::AccentTime))],
+    )],
+    &[("Motion", &[("Speed", Widget::Slider(Control::Speed))])],
+]];
 
 const BEHAVIOR: &[Band] = &[&[
     &[
@@ -463,6 +492,7 @@ const ABOUT: &[Band] = &[&[&[
 fn bands_of(tab: Tab) -> &'static [Band] {
     match tab {
         Tab::Look => LOOK,
+        Tab::Display => DISPLAY,
         Tab::Behavior => BEHAVIOR,
         Tab::Popups => POPUPS,
         Tab::Widgets => WIDGETS,
@@ -480,7 +510,7 @@ impl Row {
     /// Swatch `i` of a `Swatches` row.
     pub fn swatch(&self, i: usize) -> Rect {
         let r = self.widget_rect;
-        let step = (r.w - 24.0) / 7.0;
+        let step = (r.w - 24.0) / 8.0;
         Rect { x: r.x + step * i as f32, y: r.y, w: 24.0, h: 24.0 }
     }
 }
@@ -532,7 +562,7 @@ impl Layout {
                                 Widget::Segmented(..) => (128.0, 28.0),
                                 Widget::Button(..) => (80.0, 28.0),
                                 Widget::Slider(_) => (136.0, 24.0),
-                                Widget::Swatches => (220.0, 24.0),
+                                Widget::Swatches => (252.0, 24.0),
                             };
                             let widget_rect = Rect { x: rect.x + rect.w - ROW_INSET - w, y: rect.y + (ROW_H - h) / 2.0, w, h };
                             Row { label, widget, rect, widget_rect }
@@ -619,7 +649,7 @@ impl Layout {
                 Widget::Button(control, _) if row.widget_rect.contains(x, y) => return Some(control),
                 Widget::Slider(control) if row.widget_rect.contains(x, y) => return Some(control),
                 Widget::Swatches => {
-                    if let Some(i) = (0..8).find(|&i| row.swatch(i).contains(x, y)) {
+                    if let Some(i) = (0..Control::THEMES.len()).find(|&i| row.swatch(i).contains(x, y)) {
                         return Some(Control::THEMES[i]);
                     }
                 }
@@ -700,6 +730,8 @@ impl View {
             Control::Corner => s.corner,
             Control::Bounce => s.bounce,
             Control::Wave => s.wave,
+            Control::Hue => s.hue,
+            Control::Speed => s.speed,
             _ => 0,
         }
     }
@@ -712,6 +744,9 @@ impl View {
             Control::Celsius => !s.fahrenheit,
             Control::Fahrenheit => s.fahrenheit,
             Control::Flanks => s.flanks,
+            Control::Hour24 => s.hour24,
+            Control::ShowDate => s.show_date,
+            Control::AccentTime => s.accent_time,
             Control::Music => s.music,
             Control::Clipboard => s.clipboard,
             Control::Startup => self.startup,
@@ -749,7 +784,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the press on every control. All are critically damped, so nothing overshoots.
 pub struct Motion {
-    toggles: [Spring; 28],
+    toggles: [Spring; 31],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on, from 0 at the top of the rail.
@@ -757,7 +792,10 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 28] = [
+const TOGGLES: [Control; 31] = [
+    Control::Hour24,
+    Control::ShowDate,
+    Control::AccentTime,
     Control::AgentGlow,
     Control::CheckUpdates,
     Control::EscCloses,
@@ -1058,7 +1096,7 @@ mod tests {
             top = top.max(m.tab.value).max(m.toggle(Control::Music));
             low = low.min(m.scale(Control::Quit));
         }
-        assert!(top <= 5.0 + 1e-3, "{top}");
+        assert!(top <= 6.0 + 1e-3, "{top}");
         assert!(low >= 0.97 - 1e-3, "{low}");
     }
 }

@@ -182,7 +182,7 @@ unsafe fn create() -> Result<()> {
 fn draw(hwnd: HWND) {
     let moving = with_ui(|ui| {
         ui.view.saved = super::get();
-        ui.gfx.set_look(crate::theme::look(ui.view.settings.theme));
+        ui.gfx.set_look(crate::theme::look(ui.view.settings.theme, ui.view.settings.hue));
         ui.motion.aim(&ui.view);
         let now = Instant::now();
         let dt = (now - ui.last).as_secs_f32().min(0.05);
@@ -347,6 +347,12 @@ fn drag_slider(control: Control, lparam: LPARAM) {
         Control::Corner => s.corner = value,
         Control::Bounce => s.bounce = value,
         Control::Wave => s.wave = value,
+        Control::Speed => s.speed = value,
+        // Moving the hue picks the custom colour.
+        Control::Hue => {
+            s.hue = value;
+            s.theme = 8;
+        }
         _ => {}
     });
 }
@@ -362,6 +368,9 @@ fn activate(hwnd: HWND, control: Control) {
         Control::Clipboard => change(|s| s.clipboard = !s.clipboard),
         Control::HideFullscreen => change(|s| s.hide_fullscreen = !s.hide_fullscreen),
         Control::AutoHide => change(|s| s.autohide = !s.autohide),
+        Control::Hour24 => change(|s| s.hour24 = !s.hour24),
+        Control::ShowDate => change(|s| s.show_date = !s.show_date),
+        Control::AccentTime => change(|s| s.accent_time = !s.accent_time),
         Control::ChooseFolders => {
             crate::downloads::choose_folders(hwnd);
         }

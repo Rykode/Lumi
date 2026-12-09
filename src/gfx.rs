@@ -1648,14 +1648,14 @@ mod preview {
         view.hover = hover;
         let (w, h) = crate::settings::ui::frame(&layout, scale);
         let mut gfx = Gfx::new(None, w, h, scale).expect("gfx");
-        gfx.set_look(crate::theme::look(theme));
+        gfx.set_look(crate::theme::look(theme, view.settings.hue));
         let mut island = Island::with_look(view.settings.style, view.settings.appearance());
         island.retarget();
         island.w.snap();
         island.h.snap();
         let (clock, closed, report, shown_media, numbers) = (Clock::fixed("12:44"), settled(false, "12:44"), weather(), media(true), stats());
         let preview = Preview { island: &island, clock: &clock, report: &report, media: &shown_media, motion: &closed, stats: &numbers, time: 0.4 };
-        gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion, preview: Some(preview) }, scale).expect("render");
+        crate::settings::with_draft(settings, || gfx.render_settings(&SettingsScene { layout: &layout, view: &view, motion: &motion, preview: Some(preview) }, scale)).expect("render");
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
 
@@ -1928,6 +1928,8 @@ mod preview {
         }
         shots.push(("settings_pill", render_settings_with(2.0, None, crate::settings::ui::Tab::Look, crate::settings::Settings { style: Style::Pill, ..Default::default() })));
         shots.push(("settings_pill_big", render_settings_with(2.0, None, crate::settings::ui::Tab::Look, crate::settings::Settings { style: Style::Pill, pill_w: 340, pill_h: 80, pill_margin: 40, ..Default::default() })));
+        shots.push(("settings_custom", render_settings_with(2.0, None, crate::settings::ui::Tab::Look, crate::settings::Settings { theme: 8, hue: 300, accent_time: true, show_date: false, ..Default::default() })));
+        shots.push(("settings_display", render_settings_with(2.0, None, crate::settings::ui::Tab::Display, crate::settings::Settings { accent_time: true, hue: 300, theme: 8, ..Default::default() })));
         shots.push(("settings_city", render_settings_city(2.0)));
         shots.push(("settings_hover", render_settings(2.0, Some(crate::settings::ui::Control::Quit))));
         shots.push(("settings_hover_tab", render_settings_tab(2.0, Some(crate::settings::ui::Control::TabBehavior), crate::settings::ui::Tab::Look, 0)));

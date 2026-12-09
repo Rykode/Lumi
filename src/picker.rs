@@ -246,7 +246,7 @@ pub fn choose(title: &str, items: Vec<Item>) -> Option<usize> {
             let _ = DestroyWindow(hwnd);
             return None;
         };
-        gfx.set_look(crate::theme::look(crate::settings::get().theme));
+        gfx.set_look(crate::theme::look(crate::settings::get().theme, crate::settings::get().hue));
         STATE.with(|s| {
             *s.borrow_mut() = Some(State { gfx, title: title.to_string(), items, hover: None, scale, started: Instant::now(), done: None, keys: [true; 4] });
         });
