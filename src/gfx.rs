@@ -21,9 +21,10 @@ pub use dashboard::settings_ui::SettingsScene;
 pub use dashboard::setup_ui::SetupScene;
 mod icons;
 mod live_ui;
-mod expressive;
-mod funk;
+mod closed;
+mod design;
 use icons::Ink;
+use design::ds;
 mod icons_data;
 
 use crate::clock::Clock;
@@ -291,7 +292,7 @@ impl Gfx {
         parts(text)
             .into_iter()
             .zip(text)
-            .map(|(part, ch)| self.measure(std::slice::from_ref(ch), fonts.of(part)))
+            .map(|(part, ch)| self.measure(std::slice::from_ref(ch), fonts.of(part)) * if part == Part::Colon { COLON_SHARE } else { 1.0 })
             .sum()
     }
 
@@ -322,16 +323,18 @@ impl Gfx {
                 Part::Minute => look.minute,
                 Part::Suffix => look.suffix,
             };
-            cells.push((layout, width, baseline, rgb, hop * fonts.hour.px));
+            // The colon of a monospaced face has a whole digit's room; it takes less, centred in what it keeps.
+            let advance = if part == Part::Colon { width * COLON_SHARE } else { width };
+            cells.push((layout, advance, (advance - width) / 2.0, baseline, rgb, hop * fonts.hour.px));
         }
 
         let total: f32 = cells.iter().map(|c| c.1).sum();
         let mut x = at.0 - total / 2.0;
-        for (layout, width, baseline, rgb, dy) in &cells {
+        for (layout, width, inset, baseline, rgb, dy) in &cells {
             self.color(*rgb, alpha);
             unsafe {
                 self.ctx.DrawTextLayout(
-                    Vector2 { x, y: at.1 - baseline + dy },
+                    Vector2 { x: x + inset, y: at.1 - baseline + dy },
                     layout,
                     &self.brush,
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
@@ -339,42 +342,6 @@ impl Gfx {
             }
             x += width;
         }
-    }
-
-    /// The collapsed notch while music plays: the cover as a big round picture that turns slowly all the
-    /// time, with its middle on the top edge of the island so only its lower half shows, behind the
-    /// clock. It is dimmed so the time stays easy to read.
-    #[allow(clippy::too_many_arguments)]
-    fn now_playing(&self, media: &Media, alpha: f32, (mid, cy): (f32, f32), clip_top: f32, diameter: f32, scale: f32, pose: Pose) {
-        if alpha <= 0.0 {
-            return;
-        }
-        let px = |v: f32| v * scale;
-        let (centre, radius) = ((px(mid), px(cy)), px(diameter / 2.0));
-        self.set_pose_at(centre, pose);
-        let ellipse = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius, radiusY: radius };
-        // Nothing above the island's top edge (the pill floats a little below the top of the screen).
-        let clip = D2D_RECT_F { left: centre.0 - radius - 2.0, top: px(clip_top), right: centre.0 + radius + 2.0, bottom: centre.1 + radius + 2.0 };
-        unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
-        // One turn every twelve seconds, from the wall clock so it never restarts or jumps.
-        let turn = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 12_000) as f32 / 12_000.0) * std::f32::consts::TAU;
-        let brush = media.art.as_deref().and_then(|art| {
-            // The picture is turned about its own middle and laid so that middle is the disc's.
-            let (fit, half) = (2.0 * radius / art.size as f32, art.size as f32 / 2.0);
-            let (c, s) = (turn.cos() * fit, turn.sin() * fit);
-            let place = Matrix3x2 { m11: c, m12: s, m21: -s, m22: c, m31: centre.0 - half * (c - s), m32: centre.1 - half * (s + c) };
-            self.art_brush(art, place, alpha * 0.55)
-        });
-        match brush {
-            Some(brush) => unsafe { self.ctx.FillEllipse(&ellipse, &brush) },
-            None => {
-                self.color(self.look.track, alpha * 0.5);
-                unsafe { self.ctx.FillEllipse(&ellipse, &self.brush) };
-                self.glyph(icons_data::MUSIC_NOTE, centre, radius * 1.1, Ink::new(self.look.suffix, alpha * 0.5));
-            }
-        }
-        unsafe { self.ctx.PopAxisAlignedClip() };
-        self.clear_pose();
     }
 
     fn set_matrix(&self, m: Matrix3x2) {
@@ -461,38 +428,12 @@ impl Gfx {
         cache.as_ref().and_then(|(_, c)| *c).unwrap_or(self.look.accent)
     }
 
-    /// The ambience of the song on the closed island: a faded gradient of the cover's colour that rises
-    /// from the middle of the bottom edge and dies away upwards and sideways, and a thin line of the
-    /// same colour along the middle of the bottom edge that fades to nothing at both ends, so it
-    /// merges with the black. The light on the line rides the wave crests; a beat lights it all.
+    /// What is playing, on the closed island: a thin line in the cover's colour along the middle of the
+    /// bottom edge, fading to nothing at both ends so it merges with the black. The light on the line rides
+    /// the wave crests; a beat lights it all.
     fn wave_line(&self, island: &Island, media: &Media, ripple: f32, wave: crate::island::Wave, scale: f32) {
         let tint = self.cover_accent(media);
         let beat = wave.sound.pulse;
-        let (l, top, r, bottom) = island.rect();
-        let (l, top, r, bottom) = (l * scale, top * scale, r * scale, bottom * scale);
-        // The gradient fills the body's own shape; the line is drawn wholly inside it, so nothing needs clipping.
-        let shape = self.shape(&island.outline_waved(scale, 0.0, Some(wave)));
-        if let Ok(shape) = &shape {
-            let strength = ripple * (0.2 + 0.3 * wave.sound.loud.clamp(0.0, 1.0) + 0.15 * beat);
-            let stop = |position: f32, fade: f32| D2D1_GRADIENT_STOP { position, color: D2D1_COLOR_F { r: tint.0, g: tint.1, b: tint.2, a: strength * fade } };
-            let stops = [stop(0.0, 1.0), stop(0.35, 0.55), stop(0.7, 0.18), stop(1.0, 0.0)];
-            unsafe {
-                if let Ok(collection) = self.ctx.CreateGradientStopCollection(&stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_16BPC_FLOAT, D2D1_EXTEND_MODE_CLAMP, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED)
-                    && let Ok(brush) = self.ctx.CreateRadialGradientBrush(
-                        &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
-                            center: Vector2 { x: (l + r) / 2.0, y: bottom },
-                            gradientOriginOffset: Vector2 { x: 0.0, y: 0.0 },
-                            radiusX: (r - l) * 0.42,
-                            radiusY: (bottom - top) * 1.15,
-                        },
-                        None,
-                        &collection,
-                    )
-                {
-                    self.ctx.FillGeometry(shape, &brush, None);
-                }
-            }
-        }
         // The line: strongest in the middle, nothing at the ends, brighter on the crests of the waves.
         // One path painted with a gradient along it, so the light changes smoothly with no seams.
         let line = island.bottom_line(scale, Some(wave), 0.0);
@@ -697,14 +638,7 @@ impl Gfx {
             // A live activity takes the closed notch over, so the clock and the rest step aside.
             let live_a = motion.live.value.clamp(0.0, 1.0);
             let idle_alpha = (1.0 - p * 3.0) * (1.0 - live_a) * island.revealed();
-            // While music plays its cover turns behind the clock.
-            let music = motion.music.value.clamp(0.0, 1.0);
-            if music > 0.01 {
-                // Its middle sits a little above the top edge, so only the lower part shows, and it ends well
-                // short of the bottom of the notch.
-                self.now_playing(media, music * idle_alpha, (mid, top - 7.0), top, 2.0 * (island.collapsed_height().min(40.0) - 2.0), scale, idle_pose);
-            }
-            self.expressive_idle(scene, idle_alpha, (mid, top), idle_pose, scale);
+            self.closed_idle(scene, idle_alpha, (mid, top), idle_pose, scale);
 
             if !scene.sensors.is_empty() {
                 let wing = island.wing();
@@ -743,7 +677,7 @@ impl Gfx {
                     -1 => (icons_data::CARET_LEFT, 17.0, if hot { self.look.hour } else { self.look.suffix }),
                     1 => (icons_data::CARET_RIGHT, 17.0, if hot { self.look.hour } else { self.look.suffix }),
                     2 => (icons_data::CARET_UP, 17.0, if hot { self.look.hour } else { self.look.suffix }),
-                    _ => (icons_data::DOWNLOAD, 16.0, self.look.accent),
+                    _ => (icons_data::DOWNLOAD, 16.0, ds::TEXT_2),
                 };
                 let (centre, radius) = (((mid + dx) * scale, (top + dy) * scale), r * scale);
                 self.set_matrix(pose_matrix(centre, Pose { scale: ((0.6 + 0.4 * a) * if hot { 1.12 } else { 1.0 }).max(0.2), dy: 0.0 }));
@@ -793,8 +727,8 @@ impl Gfx {
                     let hours: Vec<u16> = hours.encode_utf16().collect();
                     let minutes: Vec<u16> = minutes.encode_utf16().collect();
                     let fonts = &self.fonts.idle;
-                    self.text_at(&hours, &fonts.hour, if hot { (1.0, 1.0, 1.0) } else { self.look.hour }, a, (centre.0, centre.1 - 1.5 * scale), Align::Center);
-                    self.text_at(&minutes, &fonts.minute, self.look.accent, a, (centre.0, centre.1 + 14.5 * scale), Align::Center);
+                    self.text_at(&hours, &fonts.hour, if hot { ds::TEXT } else { self.look.hour }, a, (centre.0, centre.1 - 1.5 * scale), Align::Center);
+                    self.text_at(&minutes, &fonts.minute, ds::TEXT_2, a, (centre.0, centre.1 + 14.5 * scale), Align::Center);
                 } else {
                     self.glyph(icon, (centre.0 + f32::from(id.clamp(-1, 1)) * -0.5 * scale, centre.1), size * scale, Ink::new(ink, a));
                 }
@@ -896,9 +830,7 @@ pub struct Look {
     pub swell: f32,
     /// Short date and temperature either side of the time when collapsed.
     pub flanks: bool,
-    /// The fill of the cards, of a lit card, and of empty tracks and chips.
-    pub card: (f32, f32, f32),
-    pub card_active: (f32, f32, f32),
+    /// The colour of hairlines and empty tracks.
     pub track: (f32, f32, f32),
     /// Multiplies the corner radii of the cards and rows in the open notch, like the notch's own.
     pub corner: f32,
@@ -908,17 +840,15 @@ impl Default for Look {
     fn default() -> Self {
         let accent = (0.50, 0.69, 1.0);
         Self {
-            hour: (0.96, 0.97, 1.0),
-            minute: accent,
-            colon: (0.33, 0.40, 0.55),
-            suffix: (0.56, 0.59, 0.65),
+            hour: design::ds::TEXT,
+            minute: design::ds::TEXT,
+            colon: design::ds::TEXT_3,
+            suffix: design::ds::TEXT_2,
             accent,
-            idle: (520.0, 420.0, 520.0),
-            swell: 180.0,
+            idle: (500.0, 400.0, 500.0),
+            swell: 0.0,
             flanks: true,
-            card: (0.082, 0.084, 0.09),
-            card_active: (0.12, 0.13, 0.15),
-            track: (0.165, 0.17, 0.19),
+            track: design::ds::HAIRLINE,
             corner: 1.0,
         }
     }
@@ -945,9 +875,9 @@ struct Fonts {
     temp: Font,
     side_text: Font,
     side_num: Font,
-    m3_time: Font,
-    m3_date: Font,
-    m3_temp: Font,
+    closed_time: Font,
+    closed_date: Font,
+    closed_temp: Font,
     greeting: Font,
     display: Font,
     label: Font,
@@ -968,33 +898,29 @@ impl TimeFonts {
 impl Fonts {
     fn new(dwrite: &IDWriteFactory, scale: f32, look: &Look) -> Result<Self> {
         let f6: IDWriteFactory6 = dwrite.cast()?;
-        let numerals = |weight: f32, dip: f32| font(&f6, w!("Bahnschrift"), weight, dip * scale);
+        // Figures are in a monospaced face, so they do not shift as they change; words are in the system's text face.
+        let numerals = |weight: f32, dip: f32| font(&f6, w!("Cascadia Mono"), weight, dip * scale);
         let words = |weight: f32, dip: f32| font(&f6, w!("Segoe UI Variable Text"), weight, dip * scale);
+        let display = |weight: f32, dip: f32| font(&f6, w!("Segoe UI Variable Display"), weight, dip * scale);
         Ok(Self {
             idle: TimeFonts {
-                hour: numerals(look.idle.0, 15.0)?,
-                colon: numerals(look.idle.1, 15.0)?,
-                minute: numerals(look.idle.2, 15.0)?,
-                suffix: words(600.0, 10.0)?,
+                hour: numerals(look.idle.0, 14.0)?,
+                colon: numerals(look.idle.1, 14.0)?,
+                minute: numerals(look.idle.2, 14.0)?,
+                suffix: words(500.0, 10.0)?,
             },
-            // The big numbers are in the heaviest face, which has no weights to change.
-            big: TimeFonts {
-                hour: font(&f6, w!("Segoe UI Black"), 900.0, 46.0 * scale)?,
-                colon: font(&f6, w!("Segoe UI Black"), 900.0, 46.0 * scale)?,
-                minute: font(&f6, w!("Segoe UI Black"), 900.0, 46.0 * scale)?,
-                suffix: words(600.0, 16.0)?,
-            },
-            date: words(500.0, 13.0)?,
-            temp: font(&f6, w!("Segoe UI Black"), 900.0, 30.0 * scale)?,
-            side_text: words(600.0, 11.0)?,
-            side_num: numerals(700.0, 12.0)?,
-            m3_time: font(&f6, w!("Segoe UI Black"), 900.0, 36.0 * scale)?,
-            m3_date: words(600.0, 14.0)?,
-            m3_temp: font(&f6, w!("Segoe UI Black"), 900.0, 27.0 * scale)?,
-            greeting: words(700.0, 12.0)?,
-            label: words(450.0, 12.0)?,
-            track: words(700.0, 14.0)?,
-            display: font(&f6, w!("Segoe UI Variable Display"), 700.0, 22.0 * scale)?,
+            big: TimeFonts { hour: numerals(400.0, 44.0)?, colon: numerals(400.0, 44.0)?, minute: numerals(400.0, 44.0)?, suffix: words(500.0, 14.0)? },
+            date: words(400.0, 13.0)?,
+            temp: display(400.0, 30.0)?,
+            side_text: words(500.0, 11.0)?,
+            side_num: numerals(500.0, 12.0)?,
+            closed_time: numerals(500.0, 30.0)?,
+            closed_date: words(500.0, 13.0)?,
+            closed_temp: display(400.0, 24.0)?,
+            greeting: words(500.0, 12.0)?,
+            label: words(400.0, 12.0)?,
+            track: words(500.0, 13.0)?,
+            display: display(500.0, 20.0)?,
         })
     }
 }
@@ -1018,6 +944,9 @@ enum Part {
 }
 
 /// Which part of the time each UTF-16 unit belongs to: "12:44 PM" -> hour, hour, colon, minute, minute, suffix...
+/// How much of a digit's width the colon between the hour and the minutes takes.
+const COLON_SHARE: f32 = 0.5;
+
 fn parts(text: &[u16]) -> Vec<Part> {
     let colon = text.iter().position(|&u| u == u16::from(b':'));
     let mut in_suffix = false;
@@ -1760,6 +1689,9 @@ mod preview {
         }
         shots.push(("settings_city", render_settings_city(2.0)));
         shots.push(("settings_hover", render_settings(2.0, Some(crate::settings::ui::Control::Quit))));
+        shots.push(("settings_hover_tab", render_settings_tab(2.0, Some(crate::settings::ui::Control::TabBehavior), crate::settings::ui::Tab::Look, 0)));
+        shots.push(("settings_hover_toggle", render_settings_tab(2.0, Some(crate::settings::ui::Control::Music), crate::settings::ui::Tab::Behavior, 0)));
+        shots.push(("settings_hover_close", render_settings_tab(2.0, Some(crate::settings::ui::Control::Close), crate::settings::ui::Tab::About, 0)));
         {
             use crate::live::Kind;
             shots.push(("live_volume", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: false })));
@@ -1796,11 +1728,11 @@ mod preview {
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
-        shots.push(("expressive", render_look(false, 3.0, crate::island::Appearance { notch: (180.0, 45.0), ..Default::default() })));
+        shots.push(("closed", render_look(false, 3.0, crate::island::Appearance { notch: (180.0, 45.0), ..Default::default() })));
         shots.push(("open_round", render_look(true, 2.0, crate::island::Appearance { corner: 3.0, ..Default::default() })));
         shots.push(("open_480", render_look(true, 2.0, crate::island::Appearance { open_w: 480.0, ..Default::default() })));
         shots.push(("open_570", render_look(true, 2.0, crate::island::Appearance { open_w: 570.0, ..Default::default() })));
-        shots.push(("expressive_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), ..Default::default() })));
+        shots.push(("closed_small", render_look(false, 3.0, crate::island::Appearance { notch: (150.0, 35.0), ..Default::default() })));
         shots.push(("nudge", render_look(false, 3.0, crate::island::Appearance { autohide: true, ..Default::default() })));
         shots.push(("slide_dip", render_slide_dip(2.0, 6.0, 1.0)));
         shots.push(("slide_dip_round", render_slide_dip(2.0, 6.0, 1.5)));

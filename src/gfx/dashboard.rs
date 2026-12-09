@@ -11,7 +11,7 @@ pub mod setup_ui;
 
 use crate::dashboard::{self as layout, Card};
 use crate::media::Art;
-use super::funk::{Shape, Tones, compose, turn_about};
+use super::design::ds;
 
 
 fn utf16(s: &str) -> Vec<u16> {
@@ -33,15 +33,10 @@ impl Origin {
 }
 
 impl Gfx {
-    /// The corner of a card, one step inside the open body's own (26 x roundness) by the edge gap, so the
+    /// The corner of a card, one step inside the open body's own (24 x roundness) by the edge gap, so the
     /// two curves run parallel at any roundness.
     pub(super) fn r_card(&self) -> f32 {
-        (26.0 * self.look.corner.min(1.5) - layout::EDGE).max(0.0)
-    }
-
-    /// The corner of a row or chip inside a card.
-    pub(super) fn r_row(&self) -> f32 {
-        (self.r_card() - 8.0).max(0.0)
+        (24.0 * self.look.corner.min(1.5) - layout::EDGE).max(0.0)
     }
 
     pub(super) fn floating(&self, scene: &Scene, (mid, top): (f32, f32), scale: f32) {
@@ -68,8 +63,8 @@ impl Gfx {
         let sliding = (page - page.round()).abs() > 0.001;
         // Keep the sliding pages inside the body's own shape (its rounded bottom corners too), clear of the top strip.
         let masked = sliding && self.push_body_mask(mid, half, top, height, scale);
-        // `bubble` is the pointer's swell or squash on top of the pop-in.
-        let pop = |spring: f32, bubble: f32| Pose { scale: ((0.85 + 0.15 * spring) * bubble).max(0.2), dy: (1.0 - spring) * -8.0 * scale };
+        // A card arrives by rising a few pixels and growing a hair; `bubble` is the pointer's small size change on top.
+        let pop = |spring: f32, bubble: f32| Pose { scale: ((0.97 + 0.03 * spring) * bubble).max(0.2), dy: (1.0 - spring) * -6.0 * scale };
         let bubble = |t: layout::Target| scene.motion.bubbles.scale(t);
 
         let motion = scene.motion;
@@ -101,7 +96,7 @@ impl Gfx {
     /// like the body itself. Returns whether a mask was pushed (pop it with `PopLayer`).
     fn push_body_mask(&self, mid: f32, half: f32, top: f32, height: f32, scale: f32) -> bool {
         let inset = 6.0;
-        let radius = ((26.0 * self.look.corner.min(1.5) - inset).max(0.0)) * scale;
+        let radius = ((24.0 * self.look.corner.min(1.5) - inset).max(0.0)) * scale;
         let rect = D2D_RECT_F {
             left: (mid - half + inset) * scale,
             top: (top - 40.0) * scale,
@@ -146,10 +141,17 @@ impl Gfx {
         }
     }
 
+    /// A one pixel line round a rounded rectangle, just inside its edge.
+    pub(super) fn rim(&self, (x, y): (f32, f32), (w, h): (f32, f32), radius: f32, rgb: (f32, f32, f32), alpha: f32) {
+        self.color(rgb, alpha);
+        let rect = D2D_RECT_F { left: x + 0.5, top: y + 0.5, right: x + w - 0.5, bottom: y + h - 0.5 };
+        let r = (radius - 0.5).max(0.0);
+        unsafe { self.ctx.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: r, radiusY: r }, &self.brush, 1.0, None::<&ID2D1StrokeStyle>) };
+    }
+
     /// Sets the card's pop transform, draws its background and returns the transform.
     fn begin_card(&self, c: &Card, o: Origin, alpha: f32, pose: Pose) -> Matrix3x2 {
-        // Surfaces are the accent-tinted neutral; the moments take the stronger containers.
-        self.begin_card_with(c, o, alpha, pose, Tones::of(self.look.accent).secondary)
+        self.begin_card_with(c, o, alpha, pose, ds::SURFACE)
     }
 
     fn begin_card_with(&self, c: &Card, o: Origin, alpha: f32, pose: Pose, fill: (f32, f32, f32)) -> Matrix3x2 {
@@ -157,45 +159,29 @@ impl Gfx {
         let size = (c.w * o.scale, c.h * o.scale);
         let m = pose_matrix((x + size.0 / 2.0, y + size.1 / 2.0), pose);
         self.set_matrix(m);
-        self.fill_round((x, y), size, self.r_card() * o.scale, fill, alpha);
+        let radius = self.r_card() * o.scale;
+        self.fill_round((x, y), size, radius, fill, alpha);
+        self.rim((x, y), size, radius, ds::HAIRLINE, alpha);
         m
     }
 
-    /// Material 3 Expressive style progress: the played part is a moving wave, the rest a flat
-    /// track, with a thumb between them. The wave flattens when paused.
+    /// The progress line of the player: a thin track with the played part in the accent and a small thumb.
     fn progress_wave(&self, scene: &Scene, o: Origin, a: f32) {
         let (media, accent) = (scene.media, self.look.accent);
         let c = layout::media();
         let s = o.scale;
         let (x0, x1, cy) = (c.x + 72.0, c.x + 292.0, c.y + 52.0);
-        let amplitude = 3.0 * scene.motion.wave.value.clamp(0.0, 1.0);
-        let phase = scene.time / layout::WAVE_PERIOD * std::f32::consts::TAU;
-        let to_px = |points: Vec<(f32, f32)>| -> Vec<(f32, f32)> { points.into_iter().map(|(x, y)| o.at(x, y)).collect() };
-        let width = 3.4 * s;
-
+        let height = 3.0 * s;
+        self.fill_round(o.at(x0, cy - 1.5), ((x1 - x0) * s, height), height / 2.0, ds::SURFACE_SEL, a);
         let Some(done) = media.progress().filter(|_| media.active) else {
-            // Nothing playing or no length: a flat track, or a wave across the whole line for a live stream.
-            let points = if media.active {
-                layout::wave(x0, x1, cy, amplitude, 40.0, phase, 1.0)
-            } else {
-                vec![(x0, cy), (x1, cy)]
-            };
-            let (rgb, alpha) = if media.active { (accent, a) } else { (self.look.track, a) };
-            self.stroke_path(&to_px(points), width, rgb, alpha);
             return;
         };
-
         let at = x0 + (x1 - x0) * done;
-        let gap = 5.0;
-        if at - gap > x0 {
-            self.stroke_path(&to_px(layout::wave(x0, at - gap, cy, amplitude, 40.0, phase, 1.0)), width, accent, a);
-        }
-        if at + gap < x1 {
-            self.stroke_path(&to_px(vec![(at + gap, cy), (x1, cy)]), width, self.look.track, a);
-        }
-        // The thumb swells when the pointer is on the line and more while it is dragged.
+        self.fill_round(o.at(x0, cy - 1.5), ((at - x0) * s, height), height / 2.0, accent, a);
+        // The thumb is a little bigger when the pointer is on the line, and more while it is dragged.
         let g = scene.motion.bubbles.scale(layout::Target::Seek);
-        self.fill_round(o.at(at - 2.0 * g, cy - 8.0 * g), (4.0 * s * g, 16.0 * s * g), 2.0 * s * g, accent, a);
+        let centre = o.at(at, cy);
+        self.disc(centre, 4.0 * s * g, ds::TEXT, a);
     }
 
     /// Cover art in a rounded square at `(x, y)` pixels, or a note on a tile when there is none.
@@ -224,19 +210,15 @@ impl Gfx {
             return;
         }
         let c = layout::media();
-        let tones = Tones::of(self.look.accent);
-        let m = self.begin_card(&c, o, a, pose);
+        let m = self.begin_card_with(&c, o, a, pose, Self::mix3(ds::SURFACE, ds::SURFACE_UP, Self::hover_of(scene, layout::Target::Player)));
         let (media, look, fonts) = (scene.media, &self.look, &self.fonts);
-        let (white, muted) = (look.hour, tones.quiet);
+        let (white, muted) = (ds::TEXT, ds::TEXT_2);
         let s = o.scale;
         let left = c.x + 72.0;
 
         // Cover art, or a placeholder when nothing is playing or the app sends none.
-        // The cover is a soft square set a little crooked.
         let art_at = o.at(c.x + 10.0, c.y + 8.0);
-        self.set_matrix(compose(turn_about((art_at.0 + 25.0 * s, art_at.1 + 25.0 * s), -0.09), m));
-        self.draw_art(media.art.as_deref(), art_at, 50.0 * s, 18.0 * s, a);
-        self.set_matrix(m);
+        self.draw_art(media.art.as_deref(), art_at, 48.0 * s, 8.0 * s, a);
 
         let (title, artist) = match (media.active, media.title.as_str(), media.artist.as_str()) {
             (false, _, _) => ("Nothing playing", "Start music in any app"),
@@ -251,7 +233,7 @@ impl Gfx {
         if media.active && media.duration_ms > 0 {
             let times = utf16(&format!("{} / {}", crate::media::clock_text(media.position_now()), crate::media::clock_text(media.duration_ms)));
             artist_room -= self.measure(&times, &fonts.side_num) / s + 10.0;
-            self.text_at(&times, &fonts.side_num, muted, a, o.at(left + text_w, c.y + 41.0), Align::Right);
+            self.text_at(&times, &fonts.side_num, ds::TEXT_3, a, o.at(left + text_w, c.y + 41.0), Align::Right);
         }
         let artist = self.cached_fit(2, artist, &fonts.label, artist_room.max(40.0), s);
         self.text_at(&artist, &fonts.label, muted, a, o.at(left, c.y + 41.0), Align::Left);
@@ -267,31 +249,27 @@ impl Gfx {
                 };
             let alpha = a * if on { 1.0 } else { 0.3 };
             let centre = o.at(cx, cy);
-            // The button swells and squashes about its own centre, inside the card's transform.
+            // The button grows a touch on hover and shrinks a touch when pressed, about its own centre.
             let swell = scene.motion.bubbles.scale(layout::Target::Button(control));
             self.set_matrix(then(pose_matrix(o.at(cx, cy), Pose { scale: swell, dy: 0.0 }), m));
             match control {
-                // Previous and next are one connected group with the play button: round at the outer ends,
-                // small corners where they meet.
-                layout::Button::Previous => {
-                    self.round_rect_radii((centre.0 - 17.0 * s, centre.1 - 17.0 * s), (34.0 * s, 34.0 * s), [17.0 * s, 6.0 * s, 6.0 * s, 17.0 * s], tones.secondary_lit, alpha);
-                    self.glyph(icons_data::SKIP_BACK, centre, 18.0 * s, Ink::new(white, alpha));
-                }
-                layout::Button::Next => {
-                    self.round_rect_radii((centre.0 - 17.0 * s, centre.1 - 17.0 * s), (34.0 * s, 34.0 * s), [6.0 * s, 17.0 * s, 17.0 * s, 6.0 * s], tones.secondary_lit, alpha);
-                    self.glyph(icons_data::SKIP_FORWARD, centre, 18.0 * s, Ink::new(white, alpha));
+                layout::Button::Previous | layout::Button::Next => {
+                    if on && swell > 1.01 {
+                        self.fill_round((centre.0 - 17.0 * s, centre.1 - 17.0 * s), (34.0 * s, 34.0 * s), ds::R_CONTROL * s, ds::SURFACE_UP, alpha);
+                    }
+                    let icon = if control == layout::Button::Previous { icons_data::SKIP_BACK } else { icons_data::SKIP_FORWARD };
+                    self.glyph(icon, centre, 18.0 * s, Ink::new(white, alpha));
                 }
                 _ => {
-                    // The play button is a sunny shape in the accent colour that turns slowly while music plays.
-                    let turn = if media.playing { scene.time * 0.6 } else { 0.0 };
-                    self.shape_of(Shape::Sunny, centre, 21.0 * s, turn, look.accent, alpha);
-                    let ink = (0.04, 0.07, 0.16);
+                    // The play button is the one solid thing in the row: an off-white disc with a dark icon.
+                    self.disc(centre, 18.0 * s, white, alpha);
                     let glyph = if media.playing { icons_data::PAUSE } else { icons_data::PLAY };
-                    self.glyph(glyph, centre, 20.0 * s, Ink::new(ink, alpha));
+                    self.glyph(glyph, centre, 18.0 * s, Ink::new((0.04, 0.04, 0.05), alpha));
                 }
             }
             self.set_matrix(m);
         }
+        let _ = look;
         self.clear_pose();
     }
 
@@ -301,13 +279,12 @@ impl Gfx {
         }
         let c = layout::clock();
         let lit = scene.island.glance == Some(layout::Glance::Clock);
-        let tones = Tones::of(self.look.accent);
-        let m = self.begin_card_with(&c, o, a, pose, if lit { tones.primary_lit } else { tones.primary });
-        let (clock, look, fonts) = (scene.clock, &self.look, &self.fonts);
-        let (white, accent, muted) = (look.hour, look.accent, tones.quiet);
+        let m = self.begin_card_with(&c, o, a, pose, if lit { ds::SURFACE_SEL } else { Self::mix3(ds::SURFACE, ds::SURFACE_UP, Self::hover_of(scene, layout::Target::Card(layout::Glance::Clock))) });
+        let (clock, fonts) = (scene.clock, &self.fonts);
         let left = c.x + 14.0;
 
-        self.text_at(&utf16("Local time"), &fonts.greeting, muted, a, o.at(left, c.y + 26.0), Align::Left);
+        self.text_at(&utf16("Local time"), &fonts.greeting, ds::TEXT_2, a, o.at(left, c.y + 26.0), Align::Left);
+        self.text_at(&utf16(&format!("Week {}", clock.week)), &fonts.label, ds::TEXT_3, a, o.at(c.x + c.w - 14.0, c.y + 26.0), Align::Right);
 
         // The time is left-aligned; a long 12-hour time is scaled down to fit.
         let hops: Vec<f32> = scene.motion.hops.iter().map(|s| s.value).collect();
@@ -320,20 +297,18 @@ impl Gfx {
         self.time_raw(&clock.time, &fonts.big, a, center, &hops);
         self.set_matrix(m);
 
-        self.text_at(&clock.date, &fonts.date, muted, a, o.at(left, c.y + 104.0), Align::Left);
-        // The week number lies along the right edge.
-        self.text_up(&utf16(&format!("Week {}", clock.week)), &fonts.side_text, muted, a * 0.8, o.at(c.x + c.w - 17.0, c.y + 52.0), m);
+        self.text_at(&clock.date, &fonts.date, ds::TEXT_2, a, o.at(left, c.y + 104.0), Align::Left);
 
-        // The week, with today in a circle.
+        // The week, with today on a quiet square.
         let cell = inner / 7.0;
         for (i, initial) in clock.initials.iter().enumerate().take(7) {
             let x = left + cell * (i as f32 + 0.5);
             let today = i == clock.weekday;
             if today {
-                let at = o.at(x, c.y + 125.0);
-                self.cookie(at, 12.5 * o.scale, 8.0, 0.09, 0.0, accent, a * 0.4);
+                let at = o.at(x - 10.0, c.y + 115.0);
+                self.fill_round(at, (20.0 * o.scale, 20.0 * o.scale), 6.0 * o.scale, ds::SURFACE_SEL, a);
             }
-            let rgb = if today { white } else { muted };
+            let rgb = if today { ds::TEXT } else { ds::TEXT_3 };
             self.text_at(&utf16(initial), &fonts.side_text, rgb, a, o.at(x, c.y + 129.0), Align::Center);
         }
         self.clear_pose();
@@ -345,36 +320,32 @@ impl Gfx {
         }
         let c = layout::weather();
         let lit = scene.island.glance == Some(layout::Glance::Weather);
-        let tones = Tones::of(self.look.accent);
-        self.begin_card_with(&c, o, a, pose, if lit { tones.tertiary_lit } else { tones.tertiary });
-        let (look, fonts) = (&self.look, &self.fonts);
-        let (white, muted) = (look.hour, tones.quiet);
+        self.begin_card_with(&c, o, a, pose, if lit { ds::SURFACE_SEL } else { Self::mix3(ds::SURFACE, ds::SURFACE_UP, Self::hover_of(scene, layout::Target::Card(layout::Glance::Weather))) });
+        let fonts = &self.fonts;
         let left = c.x + 14.0;
 
         match scene.report {
             Report::Ready(w) => {
-                // A big icon in a deeper tint, with the number over its right half.
                 let glyph = Self::weather_glyph(weather::kind(w.code), w.is_day);
-                let dim = (tones.on_tertiary.0 * 0.6, tones.on_tertiary.1 * 0.6, tones.on_tertiary.2 * 0.6);
-                self.glyph(glyph, o.at(c.x + 46.0, c.y + 48.0), 70.0 * o.scale, Ink::new(dim, a));
+                self.glyph(glyph, o.at(left + 12.0, c.y + 38.0), 24.0 * o.scale, Ink::new(ds::TEXT_2, a));
                 let temp = utf16(&format!("{}\u{b0}", crate::settings::temp(w.temp)));
-                self.text_at(&temp, &fonts.temp, white, a, o.at(c.x + 56.0, c.y + 62.0), Align::Left);
-                self.text_at(&utf16(weather::label(w.code)), &fonts.date, muted, a, o.at(left, c.y + 92.0), Align::Left);
+                self.text_at(&temp, &fonts.temp, ds::TEXT, a, o.at(left + 34.0, c.y + 50.0), Align::Left);
+                self.text_at(&utf16(weather::label(w.code)), &fonts.date, ds::TEXT_2, a, o.at(left, c.y + 92.0), Align::Left);
                 let city = self.cached_fit(0, &w.city, &fonts.label, c.w - 28.0, o.scale);
-                self.text_at(&city, &fonts.label, white, a, o.at(left, c.y + 112.0), Align::Left);
-                let range = utf16(&format!("H {}\u{b0}   L {}\u{b0}", crate::settings::temp(w.high), crate::settings::temp(w.low)));
-                self.text_at(&range, &fonts.side_num, muted, a, o.at(left, c.y + 131.0), Align::Left);
+                self.text_at(&city, &fonts.label, ds::TEXT, a, o.at(left, c.y + 112.0), Align::Left);
+                let range = utf16(&format!("H {}\u{b0}  L {}\u{b0}", crate::settings::temp(w.high), crate::settings::temp(w.low)));
+                self.text_at(&range, &fonts.side_num, ds::TEXT_3, a, o.at(left, c.y + 131.0), Align::Left);
             }
             other => {
                 let (first, second) = match other {
-                    Report::NoCity => ("No city set", "Click to add one"),
-                    Report::UnknownCity => ("City not found", "Click to change it"),
+                    Report::NoCity => ("No city set", "Set a city"),
+                    Report::UnknownCity => ("City not found", "Change the city"),
                     Report::Offline => ("Weather offline", ""),
                     _ => ("Loading\u{2026}", ""),
                 };
                 let middle = c.x + c.w / 2.0;
-                self.text_at(&utf16(first), &fonts.date, white, a, o.at(middle, c.y + 70.0), Align::Center);
-                self.text_at(&utf16(second), &fonts.label, muted, a, o.at(middle, c.y + 90.0), Align::Center);
+                self.text_at(&utf16(first), &fonts.date, ds::TEXT, a, o.at(middle, c.y + 70.0), Align::Center);
+                self.text_at(&utf16(second), &fonts.label, ds::TEXT_2, a, o.at(middle, c.y + 90.0), Align::Center);
             }
         }
         self.clear_pose();
@@ -386,15 +357,13 @@ impl Gfx {
         }
         let c = layout::system();
         let lit = scene.island.glance == Some(layout::Glance::System);
-        let tones = Tones::of(self.look.accent);
-        self.begin_card_with(&c, o, a, pose, if lit { self.look.card_active } else { self.look.card });
-        let (look, fonts, stats) = (&self.look, &self.fonts, scene.stats);
-        let (white, accent, muted) = (look.hour, look.accent, tones.quiet);
+        self.begin_card_with(&c, o, a, pose, if lit { ds::SURFACE_SEL } else { Self::mix3(ds::SURFACE, ds::SURFACE_UP, Self::hover_of(scene, layout::Target::Card(layout::Glance::System))) });
+        let (fonts, stats) = (&self.fonts, scene.stats);
         let (left, right, inner) = (c.x + 14.0, c.x + c.w - 14.0, c.w - 28.0);
 
-        self.text_at(&utf16("System"), &fonts.side_text, muted, a, o.at(left, c.y + 22.0), Align::Left);
+        self.text_at(&utf16("System"), &fonts.side_text, ds::TEXT_2, a, o.at(left, c.y + 22.0), Align::Left);
         let up = utf16(&format!("Up {}", layout::uptime(stats.uptime_secs)));
-        self.text_at(&up, &fonts.label, muted, a, o.at(right, c.y + 22.0), Align::Right);
+        self.text_at(&up, &fonts.label, ds::TEXT_3, a, o.at(right, c.y + 22.0), Align::Right);
 
         let disk = stats.drives.first().map(|d| (format!("Disk {}", d.letter), d.used()));
         let bars = [("CPU".to_string(), stats.cpu), ("Memory".to_string(), stats.ram)];
@@ -402,23 +371,23 @@ impl Gfx {
             let base = c.y + 46.0 + 28.0 * i as f32;
             let name = name.as_str();
             let value = value.clamp(0.0, 1.0);
-            self.text_at(&utf16(name), &fonts.label, muted, a, o.at(left, base), Align::Left);
+            self.text_at(&utf16(name), &fonts.label, ds::TEXT_2, a, o.at(left, base), Align::Left);
             let percent = utf16(&format!("{}%", (value * 100.0).round() as u32));
-            self.text_at(&percent, &fonts.side_num, white, a, o.at(right, base), Align::Right);
+            self.text_at(&percent, &fonts.side_num, ds::TEXT, a, o.at(right, base), Align::Right);
 
-            let height = 6.0 * o.scale;
-            let track = o.at(left, base + 8.0);
-            self.fill_round(track, (inner * o.scale, height), height / 2.0, self.look.track, a);
+            let height = 3.0 * o.scale;
+            let track = o.at(left, base + 9.0);
+            self.fill_round(track, (inner * o.scale, height), height / 2.0, ds::SURFACE_SEL, a);
             if value > 0.0 {
                 let filled = (inner * value * o.scale).max(height);
-                self.fill_round(track, (filled, height), height / 2.0, accent, a);
+                self.fill_round(track, (filled, height), height / 2.0, ds::TEXT_2, a);
             }
         }
 
         let (down, upload) = (layout::speed_text(stats.net_down), layout::speed_text(stats.net_up));
         let (down, upload) = (down.trim_end_matches("/s"), upload.trim_end_matches("/s"));
-        self.text_at(&utf16(&format!("\u{2193} {down}")), &fonts.label, muted, a, o.at(left, c.y + 133.0), Align::Left);
-        self.text_at(&utf16(&format!("\u{2191} {upload}")), &fonts.label, muted, a, o.at(right, c.y + 133.0), Align::Right);
+        self.text_at(&utf16(&format!("\u{2193} {down}")), &fonts.label, ds::TEXT_3, a, o.at(left, c.y + 133.0), Align::Left);
+        self.text_at(&utf16(&format!("\u{2191} {upload}")), &fonts.label, ds::TEXT_3, a, o.at(right, c.y + 133.0), Align::Right);
         self.clear_pose();
     }
 }

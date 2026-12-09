@@ -20,9 +20,9 @@ use crate::gfx::Gfx;
 pub const W: f32 = 300.0;
 pub const SHADOW: f32 = 24.0;
 pub const PAD: f32 = 8.0;
-pub const TITLE_H: f32 = 38.0;
-pub const ROW_H: f32 = 38.0;
-pub const RULE_H: f32 = 12.0;
+pub const TITLE_H: f32 = 32.0;
+pub const ROW_H: f32 = 36.0;
+pub const RULE_H: f32 = 8.0;
 const OPEN_MS: f32 = 160.0;
 const TIMER: usize = 1;
 

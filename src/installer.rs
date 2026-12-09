@@ -82,7 +82,7 @@ pub const CONTENT_X: f32 = 236.0;
 pub const CONTENT_W: f32 = 304.0;
 
 fn button(x: f32, w: f32) -> Rect {
-    Rect { x, y: H - 76.0, w, h: 44.0 }
+    Rect { x, y: H - 68.0, w, h: 36.0 }
 }
 
 impl Model {
@@ -116,7 +116,14 @@ impl Model {
                 Job::Update => ("Lumi is up to date".into(), vec![self.message.clone()]),
                 Job::Remove => ("Lumi is removed".into(), lines(&["Thanks for trying it."])),
             },
-            Screen::Failed => ("That did not work".into(), self.message.split('\n').map(str::to_string).collect()),
+            Screen::Failed => {
+                let mut lines: Vec<String> = self.message.split('\n').map(str::to_string).collect();
+                if let Some(first) = lines.first_mut() {
+                    let mut chars = first.chars();
+                    *first = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+                }
+                ("That did not work".into(), lines)
+            }
         }
     }
 
@@ -124,13 +131,13 @@ impl Model {
     pub fn toggle(&self) -> Option<(Btn, &'static str, bool)> {
         match (self.screen, &self.situation) {
             (Screen::Choose, Situation::Fresh) => Some((Btn::ToggleStartup, "Start with Windows", self.start_with_windows)),
-            (Screen::ConfirmRemove, _) => Some((Btn::ToggleData, "Also delete my settings, notes and pins", self.delete_data)),
+            (Screen::ConfirmRemove, _) => Some((Btn::ToggleData, "Delete my settings, notes and pins", self.delete_data)),
             _ => None,
         }
     }
 
     pub fn toggle_rect(&self) -> Rect {
-        Rect { x: CONTENT_X, y: 196.0, w: CONTENT_W, h: 40.0 }
+        Rect { x: CONTENT_X, y: 188.0, w: CONTENT_W, h: 40.0 }
     }
 
     /// The buttons of this screen, left to right, each with its label and look.
@@ -140,8 +147,8 @@ impl Model {
             items
                 .iter()
                 .map(|&(btn, label, look)| {
-                    let w = 40.0 + label.len() as f32 * 7.4;
-                    let rect = button(x, w.max(84.0));
+                    let w = 32.0 + label.len() as f32 * 7.0;
+                    let rect = button(x, w.max(88.0));
                     x += rect.w + 8.0;
                     (btn, label, look, rect)
                 })
@@ -164,7 +171,7 @@ impl Model {
 
     /// The close button in the corner (there is none while work is going on).
     pub fn corner_rect(&self) -> Option<Rect> {
-        (self.screen != Screen::Working).then_some(Rect { x: W - 52.0, y: 20.0, w: 32.0, h: 32.0 })
+        (self.screen != Screen::Working).then_some(Rect { x: W - 48.0, y: 16.0, w: 32.0, h: 32.0 })
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<Btn> {

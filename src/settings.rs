@@ -123,7 +123,7 @@ impl Default for Settings {
             esc_closes: true,
             hotkey_combo: 0,
             check_updates: true,
-            wavy_download: true,
+            wavy_download: false,
             agent_claude: true,
             agent_opencode: true,
             agent_codex: true,
@@ -138,7 +138,7 @@ impl Default for Settings {
             pill_h: 52,
             pill_margin: 8,
             corner: 300,
-            bounce: 50,
+            bounce: 0,
             wave: 100,
             theme: 0,
         }

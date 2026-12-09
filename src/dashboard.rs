@@ -50,7 +50,7 @@ pub fn system() -> Card {
 }
 /// The music player, a full-width row under the other cards.
 pub fn media() -> Card {
-    Card { x: -half(), y: 162.0 + BAR, w: 2.0 * half(), h: 66.0 }
+    Card { x: -half(), y: 162.0 + BAR, w: 2.0 * half(), h: 64.0 }
 }
 /// The room the title and the progress line have in the player row: what is left of its width after the cover
 /// at the left and the buttons at the right.
@@ -58,12 +58,12 @@ pub fn media_text_w() -> f32 {
     2.0 * half() - 276.0
 }
 /// How far the glances (and the bottom of the body) move up when the player row is not shown.
-pub const PLAYER_SHIFT: f32 = 66.0 + 8.0;
+pub const PLAYER_SHIFT: f32 = 64.0 + 8.0;
 /// Where a glance starts: under the player row.
 pub const GLANCE_Y: f32 = 298.0 + BAR;
 /// The note, a full-width row under the player.
 pub fn notes() -> Card {
-    Card { x: -half(), y: 236.0 + BAR, w: 2.0 * half(), h: 54.0 }
+    Card { x: -half(), y: 234.0 + BAR, w: 2.0 * half(), h: 56.0 }
 }
 
 /// More detail for one part of the dashboard, shown under the player when its card is clicked.
@@ -114,7 +114,7 @@ impl Button {
     /// Centre of the button and the radius that hits it, in DIPs from the notch's centre.
     pub fn spot(self) -> (f32, f32, f32) {
         let m = media();
-        let (y, right) = (m.y + 33.0, m.x + m.w);
+        let (y, right) = (m.y + 32.0, m.x + m.w);
         match self {
             Button::Previous => (right - 116.0, y, 15.0),
             Button::PlayPause => (right - 70.0, y, 19.0),
@@ -223,7 +223,7 @@ pub enum Hit {
     ShelfClear,
 }
 
-/// A part of the open notch that answers the pointer with a bubbly swell and squash.
+/// A part of the open notch that answers the pointer, with a small size change or a quiet highlight.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Target {
     Button(Button),
@@ -240,7 +240,7 @@ pub enum Target {
     NoteCard,
 }
 
-/// Rows of any list that swell on hover.
+/// Rows of any list that take a highlight on hover.
 const ROW_SLOTS: usize = 6;
 
 impl Target {
@@ -285,30 +285,30 @@ impl Target {
     /// How much bigger it gets while the pointer is over it (0.1 = 10 %).
     pub fn hover(self) -> f32 {
         match self {
-            Target::Button(_) => 0.10,
-            Target::Arrow => 0.12,
-            Target::Player | Target::Card(_) => 0.012,
-            Target::Seek | Target::Volume | Target::Source(_) => 0.25,
-            Target::Floating(Floating::Settings | Floating::Update) => 0.12,
-            Target::Floating(Floating::Page(_)) => 0.025,
-            Target::ClipClear => 0.08,
-            Target::AgentCard | Target::NoteCard => 0.01,
-            Target::ClipRow(_) => 0.012,
+            Target::Button(_) => 0.04,
+            Target::Arrow => 0.04,
+            Target::Player | Target::Card(_) => 0.001,
+            Target::Seek | Target::Volume | Target::Source(_) => 0.15,
+            Target::Floating(Floating::Settings | Floating::Update) => 0.04,
+            Target::Floating(Floating::Page(_)) => 0.001,
+            Target::ClipClear => 0.001,
+            Target::AgentCard | Target::NoteCard => 0.001,
+            Target::ClipRow(_) => 0.001,
         }
     }
 
-    /// The same while pressed: buttons squash, slider thumbs swell.
+    /// The same while pressed: buttons shrink a little, slider thumbs grow.
     pub fn press(self) -> f32 {
         match self {
-            Target::Button(_) => -0.16,
-            Target::Arrow => -0.18,
-            Target::Player | Target::Card(_) => -0.025,
-            Target::Seek | Target::Volume | Target::Source(_) => 0.5,
-            Target::Floating(Floating::Settings | Floating::Update) => -0.18,
-            Target::Floating(Floating::Page(_)) => -0.05,
-            Target::ClipClear => -0.14,
-            Target::AgentCard | Target::NoteCard => -0.015,
-            Target::ClipRow(_) => -0.03,
+            Target::Button(_) => -0.05,
+            Target::Arrow => -0.05,
+            Target::Player | Target::Card(_) => -0.01,
+            Target::Seek | Target::Volume | Target::Source(_) => 0.3,
+            Target::Floating(Floating::Settings | Floating::Update) => -0.05,
+            Target::Floating(Floating::Page(_)) => -0.02,
+            Target::ClipClear => -0.03,
+            Target::AgentCard | Target::NoteCard => -0.01,
+            Target::ClipRow(_) => -0.01,
         }
     }
 
@@ -409,8 +409,8 @@ impl Floating {
     }
 }
 
-/// How much bigger than its button the region around it is, so a button swelling under the
-/// pointer (and bouncing on release) is not cut off by the window region.
+/// How much bigger than its button the region around it is, so a button growing under the
+/// pointer is not cut off by the window region.
 pub const BUBBLE_ROOM: f32 = 1.25;
 
 /// Outlines (in pixels) of the buttons outside the body and of the strips joining each to it, so
@@ -804,7 +804,7 @@ mod tests {
         let mid = |s: Slider| (s.x0 + s.x1) / 2.0;
         assert_eq!(hit(mid(seek()), seek().y, BOTH), Some(Hit::Seek));
         assert_eq!(hit(mid(volume()), volume().y, BOTH), Some(Hit::Volume));
-        assert_eq!(hit(media().x + 40.0, media().y + 33.0, BOTH), Some(Hit::Player));
+        assert_eq!(hit(media().x + 40.0, media().y + 32.0, BOTH), Some(Hit::Player));
         // Parts that are not drawn cannot be hit.
         let no_glance = Shown { glance: None, ..BOTH };
         assert_eq!(hit(mid(volume()), volume().y, no_glance), None);

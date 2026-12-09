@@ -1,7 +1,7 @@
 use crate::dashboard::Target;
 use crate::spring::Spring;
 
-const HOP_START: f32 = -0.22;
+const HOP_START: f32 = -0.12;
 
 pub struct Motion {
     pub open_time: Spring,
@@ -24,15 +24,15 @@ pub struct Motion {
     last: Vec<u16>,
 }
 
-/// A bouncy size change for every interactive part: bigger on hover, squashed on press, and a
-/// springy overshoot when it lets go.
+/// A small size change for every interactive part: a touch bigger on hover and smaller on press, with no
+/// overshoot.
 pub struct Bubbles {
     springs: [Spring; Target::COUNT],
 }
 
 impl Bubbles {
     fn new() -> Self {
-        Self { springs: std::array::from_fn(|_| Spring::new(0.0, 520.0, 15.0).with_epsilon(0.002, 0.05)) }
+        Self { springs: std::array::from_fn(|_| Spring::new(0.0, 520.0, 46.0).with_epsilon(0.002, 0.05)) }
     }
 
     /// Points each spring at where it should be for what the pointer is doing.
@@ -59,21 +59,22 @@ fn pop(value: f32, stiffness: f32, damping: f32) -> Spring {
 }
 
 fn hop() -> Spring {
-    Spring::new(0.0, 520.0, 15.0).with_epsilon(0.002, 0.05)
+    Spring::new(0.0, 520.0, 46.0).with_epsilon(0.002, 0.05)
 }
 
 impl Motion {
     pub fn new() -> Self {
         Self {
-            open_time: pop(0.0, 260.0, 12.0),
+            // All of them are critically damped (damping = 2 x the square root of the stiffness): they arrive without overshoot.
+            open_time: pop(0.0, 260.0, 32.0),
             // Softer, so the date trails the time.
-            open_date: pop(0.0, 180.0, 11.0),
-            closed_time: pop(1.0, 260.0, 12.0),
-            wave: pop(0.0, 120.0, 18.0),
-            music: pop(0.0, 170.0, 20.0),
-            page: pop(0.0, 260.0, 26.0),
-            live: pop(0.0, 260.0, 26.0),
-            agent: pop(0.0, 260.0, 26.0),
+            open_date: pop(0.0, 180.0, 27.0),
+            closed_time: pop(1.0, 260.0, 32.0),
+            wave: pop(0.0, 120.0, 22.0),
+            music: pop(0.0, 170.0, 26.0),
+            page: pop(0.0, 260.0, 32.0),
+            live: pop(0.0, 260.0, 32.0),
+            agent: pop(0.0, 260.0, 32.0),
             bubbles: Bubbles::new(),
             hops: Vec::new(),
             last: Vec::new(),
@@ -176,31 +177,33 @@ mod tests {
     }
 
     #[test]
-    fn a_pressed_button_squashes_and_bounces_back_past_its_hover_size() {
+    fn a_pressed_button_shrinks_a_touch_and_never_overshoots() {
         use crate::dashboard::Button;
         let target = Target::Button(Button::PlayPause);
         let mut m = Motion::new();
-        m.bubbles.aim(Some(target), None);
-        for _ in 0..240 {
-            m.step(1.0 / 120.0);
-        }
-        assert!((m.bubbles.scale(target) - 1.10).abs() < 0.01);
-        m.bubbles.aim(Some(target), Some(target));
-        let mut low = f32::MAX;
-        for _ in 0..60 {
-            m.step(1.0 / 120.0);
-            low = low.min(m.bubbles.scale(target));
-        }
-        assert!(low < 0.9, "pressed it should squash, got {low}");
-        // Letting go springs back past the hover size before settling there.
         m.bubbles.aim(Some(target), None);
         let mut high = 0.0_f32;
         for _ in 0..240 {
             m.step(1.0 / 120.0);
             high = high.max(m.bubbles.scale(target));
         }
-        assert!(high > 1.12, "it should overshoot, got {high}");
-        assert!((m.bubbles.scale(target) - 1.10).abs() < 0.01);
+        assert!((m.bubbles.scale(target) - 1.04).abs() < 0.005);
+        assert!(high < 1.045, "hover must not overshoot, got {high}");
+        m.bubbles.aim(Some(target), Some(target));
+        let mut low = f32::MAX;
+        for _ in 0..240 {
+            m.step(1.0 / 120.0);
+            low = low.min(m.bubbles.scale(target));
+        }
+        assert!((0.94..0.96).contains(&low), "pressed it shrinks by about 5%, got {low}");
+        // Letting go goes back to the hover size without passing it.
+        m.bubbles.aim(Some(target), None);
+        let mut high = 0.0_f32;
+        for _ in 0..240 {
+            m.step(1.0 / 120.0);
+            high = high.max(m.bubbles.scale(target));
+        }
+        assert!(high < 1.045, "no overshoot on release, got {high}");
         m.bubbles.aim(None, None);
         for _ in 0..600 {
             m.step(1.0 / 120.0);
@@ -252,20 +255,20 @@ mod tests {
     }
 
     #[test]
-    fn a_hop_bounces_past_zero() {
+    fn a_hop_settles_without_overshoot() {
         let mut m = Motion::new();
         m.on_time(&utf16("9:59"));
         m.on_time(&utf16("10:00"));
-        let mut crossed = false;
+        let mut over = false;
         for _ in 0..240 {
             m.step(1.0 / 120.0);
-            crossed |= m.hops.iter().any(|s| s.value > 0.01);
+            over |= m.hops.iter().any(|s| s.value > 0.001);
         }
-        assert!(crossed, "digits should overshoot and come back");
+        assert!(!over, "digits arrive without passing their place");
     }
 
     #[test]
-    fn open_pop_overshoots_then_settles_at_one() {
+    fn open_pop_settles_at_one_without_overshoot() {
         let mut m = Motion::new();
         m.set_open(true);
         let mut peak = 0.0_f32;
@@ -273,7 +276,7 @@ mod tests {
             m.step(1.0 / 120.0);
             peak = peak.max(m.open_time.value);
         }
-        assert!(peak > 1.02, "peak {peak}");
+        assert!(peak <= 1.001, "peak {peak}");
         assert_eq!(m.open_time.value, 1.0);
         assert_eq!(m.closed_time.value, 0.0);
     }

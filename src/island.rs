@@ -69,20 +69,20 @@ pub struct Appearance {
     pub wave: f32,
 }
 
-/// The height the expressive look is drawn for.
-pub const EXPRESSIVE_HEIGHT: f32 = 56.0;
+/// The height the closed notch is drawn for.
+pub const CLOSED_HEIGHT: f32 = 56.0;
 
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { notch: (180.0, 30.0), open_w: dashboard::DEFAULT_OPEN_W, pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5, autohide: false, wave: 1.0 }
+        Self { notch: (180.0, 30.0), open_w: dashboard::DEFAULT_OPEN_W, pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.0, autohide: false, wave: 1.0 }
     }
 }
 
 impl Appearance {
     /// Spring damping for the body: lower bounces more.
     fn damping(&self) -> f32 {
-        36.0 - 22.0 * self.bounce.clamp(0.0, 1.0)
+        39.0 - 25.0 * self.bounce.clamp(0.0, 1.0)
     }
 }
 
@@ -486,7 +486,7 @@ impl Island {
             // The closed notch takes the whole roundness; the open one stops at 150% so its cards still fit.
             Style::Notch => {
                 let (c, open) = (self.look.corner, self.look.corner.min(1.5));
-                (10.0 * c * (1.0 - p) + 26.0 * open * p, 8.0 * c * (1.0 - p) + 14.0 * open * p)
+                (10.0 * c * (1.0 - p) + 24.0 * open * p, 8.0 * c * (1.0 - p) + 14.0 * open * p)
             }
             Style::Pill => ((self.h.value / 2.0).min(34.0) * self.look.corner.min(1.0), 0.0),
         }

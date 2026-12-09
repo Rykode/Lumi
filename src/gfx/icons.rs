@@ -6,8 +6,9 @@ use windows::{
 use super::{Gfx, icons_data};
 use crate::weather::Kind;
 
-const CLOUD: (f32, f32, f32) = (0.82, 0.89, 1.0);
-const SKY: (f32, f32, f32) = (0.55, 0.74, 1.0);
+// Weather icons are neutral: the accent is kept for the few things that are selected or in progress.
+const CLOUD: (f32, f32, f32) = super::design::ds::TEXT_2;
+const SKY: (f32, f32, f32) = super::design::ds::TEXT_2;
 
 /// The colour and opacity an icon is filled with.
 #[derive(Clone, Copy)]

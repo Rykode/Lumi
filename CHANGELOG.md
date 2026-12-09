@@ -7,6 +7,16 @@ GitHub release says.
 
 ## [1.2.0] - 2026-12-09
 
+### Changed
+- A new look across the whole app, professional and minimal: one neutral graphite ramp with hairline borders, a single accent
+  (the theme only changes the accent), figures in a monospaced face, thin line icons, small rounded controls, no glows and no
+  bounce. This replaces the earlier Material 3 Expressive look
+- The theme colours are now named by their accent (Blue, Teal, Green, Orange, Pink, Violet, Yellow, Silver)
+- "Bounciness" and "Wavy download bar" are off by default (still in Settings)
+- While music plays, the closed island shows a thin line in the cover's colour that follows the sound, without the glow and the
+  spinning cover behind the clock
+- The installer, the settings window and the lists that open from Settings follow the same look
+
 ### Added
 - A Support button in Settings, About opens Lumi's Patreon page
 - Lumi is released under the MIT License

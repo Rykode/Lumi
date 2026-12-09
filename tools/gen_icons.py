@@ -1,4 +1,4 @@
-"""Turns Solar "bold" SVG icons into src/gfx/icons_data.rs: every shape flattened to a closed polyline on
+"""Turns Solar "outline" SVG icons into src/gfx/icons_data.rs: every shape flattened to a closed polyline on
 a 24x24 grid, so the app needs no SVG parser.
 
     python -I tools/gen_icons.py <folder with the .svg files> <output .rs>
@@ -225,7 +225,7 @@ def convert(svg):
 def main():
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
     lines = [
-        "//! Icons from the Solar Icon Set, bold (https://www.figma.com/community/file/1166831539721848736),",
+        "//! Icons from the Solar Icon Set, outline (https://www.figma.com/community/file/1166831539721848736),",
         "//! by 480 Design, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), flattened to",
         "//! closed polylines on a 24x24 grid by tools/gen_icons.py. Fill them with the even-odd rule.",
         "//! The icons are used as they are, only converted to polylines.",

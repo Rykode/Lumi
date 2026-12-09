@@ -19,15 +19,17 @@ pub const TITLE_H: f32 = 56.0;
 /// The rail of tab buttons down the left side.
 pub const RAIL_W: f32 = 184.0;
 const MARGIN: f32 = 16.0;
-const ROW_H: f32 = 34.0;
-const HEAD_H: f32 = 24.0;
-const GAP: f32 = 10.0;
+const ROW_H: f32 = 36.0;
+const HEAD_H: f32 = 28.0;
+const GAP: f32 = 12.0;
 const PAD: f32 = 4.0;
-const QUIT_H: f32 = 40.0;
+const QUIT_H: f32 = 36.0;
 /// One tab button in the rail, the room between them, and where the first starts.
-const TAB_H: f32 = 44.0;
-const TAB_GAP: f32 = 6.0;
-const TABS_TOP: f32 = 80.0;
+const TAB_H: f32 = 36.0;
+const TAB_GAP: f32 = 4.0;
+const TABS_TOP: f32 = 64.0;
+/// The room between a widget and the right edge of its row.
+const ROW_INSET: f32 = 16.0;
 /// The room between the two columns of a page.
 const COL_GAP: f32 = 16.0;
 
@@ -293,43 +295,11 @@ impl Control {
         Self::ALL.iter().position(|&c| c == self).unwrap_or(0)
     }
 
-    /// How much the control swells under the pointer and squashes when pressed.
+    /// How much the control scales when pressed (nothing on hover).
     fn swell(self) -> (f32, f32) {
         match self {
-            Control::Minimize | Control::Close | Control::CitySave | Control::CityCancel => (0.08, -0.1),
-            Control::Flanks
-            | Control::Music
-            | Control::Clipboard
-            | Control::Startup
-            | Control::HideFullscreen
-            | Control::AutoHide
-            | Control::PopVolume
-            | Control::PopCopy
-            | Control::PopCaps
-            | Control::PopPrivacy
-            | Control::PopInsert
-            | Control::PopNotify
-            | Control::PopDownload
-            | Control::WavyBar
-            | Control::PopEvent
-            | Control::PopRain
-            | Control::PopLimits
-            | Control::PasteClick
-            | Control::Hotkey
-            | Control::EscCloses
-            | Control::CheckUpdates
-            | Control::AllMonitors
-            | Control::AgentClaude
-            | Control::AgentOpenCode
-            | Control::AgentCodex
-            | Control::AgentAntigravity
-            | Control::ClaudeLimits => (0.06, -0.1),
-            Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
-            Control::TabLook | Control::TabBehavior | Control::TabPopups | Control::TabWidgets | Control::TabAgents | Control::TabAbout => (0.0, -0.03),
-            // The thumb of a slider.
-            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave => (0.18, 0.35),
-            c if c.theme_index().is_some() => (0.14, -0.12),
-            _ => (0.04, -0.07),
+            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave => (0.0, 0.0),
+            _ => (0.0, -0.03),
         }
     }
 }
@@ -362,8 +332,6 @@ pub struct Group {
 pub struct Layout {
     /// The page tabs, one under the other in the rail at the left.
     pub tabs: [Rect; Tab::ALL.len()],
-    /// The rail itself, behind them.
-    pub rail: Rect,
     pub groups: Vec<Group>,
     /// The row that holds the city, which turns into a text field while it is edited.
     pub city_row: Rect,
@@ -449,12 +417,12 @@ const WIDGETS: &[Band] = &[&[
     ],
     &[(
         "Google Calendar",
-        &[("Link", Widget::Button(Control::CalendarPaste, "Paste link")), ("Forget the link", Widget::Button(Control::CalendarClear, "Remove"))],
+        &[("Link", Widget::Button(Control::CalendarPaste, "Paste link")), ("Remove link", Widget::Button(Control::CalendarClear, "Remove"))],
     )],
 ]];
 
 const AGENTS: &[Band] = &[&[&[
-    ("Claude plan limits", &[("Ask Anthropic with your Claude login", Widget::Toggle(Control::ClaudeLimits)), ("Alert near a limit", Widget::Toggle(Control::PopLimits))]),
+    ("Claude plan limits", &[("Fetch limits from Anthropic", Widget::Toggle(Control::ClaudeLimits)), ("Alert near a limit", Widget::Toggle(Control::PopLimits))]),
     (
         "Watch these tools",
         &[
@@ -489,7 +457,7 @@ fn bands_of(tab: Tab) -> &'static [Band] {
 impl Row {
     /// The part of a slider row that follows the pointer; the value is written to its right.
     pub fn slider_track(&self) -> Rect {
-        Rect { w: 100.0, ..self.widget_rect }
+        Rect { w: 88.0, ..self.widget_rect }
     }
 
     /// Swatch `i` of a `Swatches` row.
@@ -543,13 +511,13 @@ impl Layout {
                         .map(|(i, &(label, widget))| {
                             let rect = Rect { x: card.x, y: card.y + PAD + i as f32 * ROW_H, w: card.w, h: ROW_H };
                             let (w, h) = match widget {
-                                Widget::Toggle(_) => (44.0, 24.0),
+                                Widget::Toggle(_) => (36.0, 20.0),
                                 Widget::Segmented(..) => (128.0, 28.0),
-                                Widget::Button(..) => (92.0, 28.0),
-                                Widget::Slider(_) => (150.0, 24.0),
-                                Widget::Swatches => (212.0, 24.0),
+                                Widget::Button(..) => (80.0, 28.0),
+                                Widget::Slider(_) => (136.0, 24.0),
+                                Widget::Swatches => (220.0, 24.0),
                             };
-                            let widget_rect = Rect { x: rect.x + rect.w - 14.0 - w, y: rect.y + (ROW_H - h) / 2.0, w, h };
+                            let widget_rect = Rect { x: rect.x + rect.w - ROW_INSET - w, y: rect.y + (ROW_H - h) / 2.0, w, h };
                             Row { label, widget, rect, widget_rect }
                         })
                         .collect();
@@ -565,11 +533,10 @@ impl Layout {
             .flat_map(|g| &g.rows)
             .find(|r| matches!(r.widget, Widget::Button(Control::City, _)))
             .map_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, |r| r.rect);
-        let quit = Rect { x: MARGIN, y: height - MARGIN - QUIT_H, w: RAIL_W - 2.0 * MARGIN, h: QUIT_H };
+        let quit = Rect { x: 12.0, y: height - MARGIN - QUIT_H, w: RAIL_W - 24.0, h: QUIT_H };
         let button = |from_right: f32| Rect { x: W - 12.0 - from_right, y: 12.0, w: 32.0, h: 32.0 };
         let tabs = std::array::from_fn(|i| Rect { x: 12.0, y: TABS_TOP + i as f32 * (TAB_H + TAB_GAP), w: RAIL_W - 24.0, h: TAB_H });
-        let rail = Rect { x: 8.0, y: 8.0, w: RAIL_W - 8.0, h: height - 16.0 };
-        Self { tabs, rail, groups, city_row, quit, minimize: button(68.0), close: button(32.0), height }
+        Self { tabs, groups, city_row, quit, minimize: button(68.0), close: button(32.0), height }
     }
 
     /// The value a slider takes for a pointer at `x` (DIPs): clamped to its ends.
@@ -584,11 +551,11 @@ impl Layout {
     /// The text field, accept and cancel buttons that replace the city row while it is edited.
     pub fn city_edit(&self) -> (Rect, Rect, Rect) {
         let r = self.city_row;
-        let button = |x: f32| Rect { x, y: r.y + 5.0, w: 30.0, h: 30.0 };
-        let cancel = button(r.x + r.w - 12.0 - 30.0);
-        let save = button(cancel.x - 6.0 - 30.0);
+        let button = |x: f32| Rect { x, y: r.y + 4.0, w: 28.0, h: 28.0 };
+        let cancel = button(r.x + r.w - 12.0 - 28.0);
+        let save = button(cancel.x - 4.0 - 28.0);
         let left = r.x + 12.0;
-        (Rect { x: left, y: r.y + 6.0, w: save.x - 8.0 - left, h: 28.0 }, save, cancel)
+        (Rect { x: left, y: r.y + 4.0, w: save.x - 8.0 - left, h: 28.0 }, save, cancel)
     }
 
     /// The control under a point, in DIPs from the window's top left. While the city is edited its
@@ -743,7 +710,7 @@ impl View {
 }
 
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
-/// the pointer's swell on every control.
+/// the press on every control. All are critically damped, so nothing overshoots.
 pub struct Motion {
     toggles: [Spring; 27],
     pub style: Spring,
@@ -791,11 +758,11 @@ impl Motion {
     /// Starts settled on `view`, so opening the window does not play an animation.
     pub fn new(view: &View) -> Self {
         let mut m = Self {
-            toggles: std::array::from_fn(|_| spring(0.0, 380.0, 26.0)),
-            style: spring(0.0, 380.0, 26.0),
-            unit: spring(0.0, 380.0, 26.0),
-            tab: spring(0.0, 380.0, 26.0),
-            swells: std::array::from_fn(|_| spring(0.0, 520.0, 15.0)),
+            toggles: std::array::from_fn(|_| spring(0.0, 420.0, 42.0)),
+            style: spring(0.0, 420.0, 42.0),
+            unit: spring(0.0, 420.0, 42.0),
+            tab: spring(0.0, 420.0, 42.0),
+            swells: std::array::from_fn(|_| spring(0.0, 600.0, 50.0)),
         };
         m.aim(view);
         for s in m.springs() {
@@ -1015,7 +982,7 @@ mod tests {
     }
 
     #[test]
-    fn controls_swell_under_the_pointer_and_squash_when_pressed() {
+    fn controls_only_shrink_a_little_when_pressed() {
         let mut v = view();
         let mut m = Motion::new(&v);
         v.hover = Some(Control::Quit);
@@ -1023,13 +990,32 @@ mod tests {
         for _ in 0..240 {
             m.step(1.0 / 120.0);
         }
-        assert!((m.scale(Control::Quit) - 1.04).abs() < 0.005);
+        assert_eq!(m.scale(Control::Quit), 1.0, "no swell on hover");
         assert_eq!(m.scale(Control::City), 1.0);
         v.pressed = Some(Control::Quit);
         m.aim(&v);
         for _ in 0..240 {
             m.step(1.0 / 120.0);
         }
-        assert!(m.scale(Control::Quit) < 0.95);
+        let pressed = m.scale(Control::Quit);
+        assert!((0.96..0.98).contains(&pressed), "{pressed}");
+    }
+
+    #[test]
+    fn nothing_overshoots() {
+        let mut v = view();
+        let mut m = Motion::new(&v);
+        v.settings.music = true;
+        v.tab = Tab::About;
+        v.pressed = Some(Control::Quit);
+        m.aim(&v);
+        let (mut top, mut low) = (0.0f32, 1.0f32);
+        for _ in 0..480 {
+            m.step(1.0 / 240.0);
+            top = top.max(m.tab.value).max(m.toggle(Control::Music));
+            low = low.min(m.scale(Control::Quit));
+        }
+        assert!(top <= 5.0 + 1e-3, "{top}");
+        assert!(low >= 0.97 - 1e-3, "{low}");
     }
 }
