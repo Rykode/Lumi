@@ -49,7 +49,7 @@ impl Gfx {
         let weather = match scene.report {
             Report::Ready(report) if sides => {
                 let temp: Vec<u16> = format!("{}\u{b0}", crate::settings::temp(report.temp)).encode_utf16().collect();
-                let temp_w = wide(&temp, &fonts.m3_date);
+                let temp_w = wide(&temp, &fonts.m3_temp);
                 Some((report, temp, ICON + NEAR + temp_w))
             }
             _ => None,
@@ -69,19 +69,19 @@ impl Gfx {
         };
 
         self.set_pose_at(centre, pose);
+        // One baseline for all three groups: the time's digits are centred on the middle line and the date
+        // number and the temperature stand on the same line.
+        let base = cy + cap(time_font) / 2.0;
         if sides {
-            // The weekday over the date number, as one block centred on the middle line.
+            // The weekday over the date number.
             let left = place(date_w);
-            let (label_cap, number_cap) = (cap(&fonts.side_text), cap(&fonts.m3_date));
-            let block = label_cap + NEAR / 2.0 + number_cap;
             let mid_x = px(left + date_w / 2.0);
-            self.text_at(&name, &fonts.side_text, LABEL, alpha, (mid_x, px(cy - block / 2.0 + label_cap)), Align::Center);
-            self.text_at(&number, &fonts.m3_date, TEXT, alpha, (mid_x, px(cy + block / 2.0)), Align::Center);
+            self.text_at(&name, &fonts.side_text, LABEL, alpha, (mid_x, px(base - cap(&fonts.m3_date) - NEAR / 2.0)), Align::Center);
+            self.text_at(&number, &fonts.m3_date, TEXT, alpha, (mid_x, px(base)), Align::Center);
         }
 
         // The hour, a colon and the minutes, centred on the middle line by the height of the digits.
         let left = place(time_w);
-        let base = cy + cap(time_font) / 2.0;
         self.text_at(&hours, time_font, TEXT, alpha, (px(left), px(base)), Align::Left);
         for dy in [-5.0, 5.0] {
             self.fill_round((px(left + hours_w + COLON / 2.0 - 2.0), px(cy + dy - 2.0)), (px(4.0), px(4.0)), px(2.0), LABEL, alpha);
@@ -91,8 +91,8 @@ impl Gfx {
         if let Some((report, temp, width)) = weather {
             let left = place(width);
             let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
-            self.glyph(glyph, (px(left + ICON / 2.0), px(cy)), px(ICON), Ink::new(look.accent, alpha));
-            self.text_at(&temp, &fonts.m3_date, TEXT, alpha, (px(left + ICON + NEAR), px(cy + cap(&fonts.m3_date) / 2.0)), Align::Left);
+            self.glyph(glyph, (px(left + ICON / 2.0), px(base - cap(&fonts.m3_temp) / 2.0)), px(ICON), Ink::new(look.accent, alpha));
+            self.text_at(&temp, &fonts.m3_temp, TEXT, alpha, (px(left + ICON + NEAR), px(base)), Align::Left);
         }
         self.clear_pose();
     }

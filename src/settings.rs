@@ -96,7 +96,7 @@ impl Default for Settings {
             hide_fullscreen: true,
             autohide: false,
             notch_w: 220,
-            notch_h: 56,
+            notch_h: 45,
             pill_w: 220,
             pill_h: 52,
             pill_margin: 8,
@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(a.notch.0, 200.0);
         assert_eq!(a.corner, 0.5);
         assert_eq!(a.bounce, 1.0);
-        assert_eq!(Settings::default().appearance(), crate::island::Appearance { notch: (220.0, 56.0), pill: (220.0, 52.0), ..Default::default() });
+        assert_eq!(Settings::default().appearance(), crate::island::Appearance { notch: (220.0, 45.0), pill: (220.0, 52.0), ..Default::default() });
     }
 
     #[test]
