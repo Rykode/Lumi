@@ -63,6 +63,19 @@ fn icon_pixels() -> Vec<u8> {
     px
 }
 
+/// Lumi's icon from the program's own resources, at `size` pixels square.
+pub fn app_icon(size: i32) -> Option<HICON> {
+    use windows::Win32::{System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::{IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW}};
+    unsafe {
+        let module = GetModuleHandleW(None).ok()?;
+        // The icon is resource number 1 (see build.rs): a resource number goes where a name would.
+        #[allow(clippy::manual_dangling_ptr)]
+        let id = PCWSTR(1usize as *const u16);
+        let image = LoadImageW(Some(module.into()), id, IMAGE_ICON, size, size, LR_DEFAULTCOLOR).ok()?;
+        Some(HICON(image.0))
+    }
+}
+
 fn make_icon() -> Option<HICON> {
     let mut bits = icon_pixels();
     unsafe {
@@ -92,7 +105,8 @@ fn data(hwnd: HWND) -> NOTIFYICONDATAW {
 
 /// Adds the icon. Called again when Explorer restarts and the tray is rebuilt.
 pub fn add(hwnd: HWND) {
-    let Some(icon) = make_icon() else {
+    let small = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CXSMICON) };
+    let Some(icon) = app_icon(small).or_else(make_icon) else {
         return;
     };
     let mut nid = data(hwnd);

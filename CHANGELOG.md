@@ -33,6 +33,7 @@ The first release.
 - A custom installer, `Lumi-Setup.exe`: per user, no administrator rights, a Start menu shortcut and an
   entry in Windows' app list. When Lumi is already installed it offers Repair and Uninstall, and Update
   when the installer is newer
+- Lumi has an icon, in the program, the tray, the taskbar buttons of its windows and the Start menu shortcut
 - Lumi checks GitHub for a newer release when it starts (turn it off in Settings, About) and has a
   button to check now. When one is found an Update button appears under the settings button of the open
   island; it downloads the installer, checks it against its published SHA-256, closes Lumi, installs it

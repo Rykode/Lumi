@@ -95,6 +95,8 @@ unsafe fn create() -> Result<()> {
             lpfnWndProc: Some(proc),
             hInstance: hinstance,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hIcon: crate::tray::app_icon(32).unwrap_or_default(),
+            hIconSm: crate::tray::app_icon(16).unwrap_or_default(),
             lpszClassName: class_name,
             ..Default::default()
         };

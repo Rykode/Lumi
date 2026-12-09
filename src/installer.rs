@@ -420,7 +420,7 @@ pub fn run(mode: Mode) -> Result<()> {
     unsafe {
         let hinstance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class_name = w!("LumiSetupWindow");
-        let class = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(proc), hInstance: hinstance, hCursor: LoadCursorW(None, IDC_ARROW)?, lpszClassName: class_name, ..Default::default() };
+        let class = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(proc), hInstance: hinstance, hCursor: LoadCursorW(None, IDC_ARROW)?, hIcon: crate::tray::app_icon(32).unwrap_or_default(), hIconSm: crate::tray::app_icon(16).unwrap_or_default(), lpszClassName: class_name, ..Default::default() };
         RegisterClassExW(&class);
 
         let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
