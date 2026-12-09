@@ -56,7 +56,7 @@ impl Gfx {
             let hover = Self::hover_of(scene, layout::Target::ClipRow(i)).max(tools(RowTool::Reveal)).max(tools(RowTool::Copy)).max(tools(RowTool::Delete));
             self.set_matrix(then(pose_matrix(o.at(row.x + row.w / 2.0, row.y + row.h / 2.0), Pose { scale: 1.0, dy: (1.0 - came) * 8.0 * scale }), m));
             if hover > 0.0 {
-                self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), ds::R_CONTROL * scale, ds::SURFACE_UP, a * hover);
+                self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), ds::R_ROW * scale, ds::SURFACE_UP, a * hover);
             }
             if i + 1 < shown {
                 self.fill_round(o.at(row.x + 8.0, row.y + row.h + 1.5), ((row.w - 16.0) * scale, 1.0), 0.0, ds::HAIRLINE, a);

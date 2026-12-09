@@ -86,7 +86,9 @@ impl Gfx {
                     (false, true) => format!("Downloading {count} files"),
                     (false, false) => "Downloading".to_string(),
                 };
-                self.text_at(&utf16(&label), &fonts.side_text, look.suffix, a, (p(left + 50.0), p(cy - 10.0)), Align::Left);
+                // The status dot: the accent while it goes, grey while it is paused.
+                self.fill_round((p(left + 50.0), p(cy - 16.5)), (p(6.0), p(6.0)), p(3.0), if *paused { ds::TEXT_3 } else { accent }, a);
+                self.text_at(&utf16(&label), &fonts.side_text, look.suffix, a, (p(left + 64.0), p(cy - 10.0)), Align::Left);
                 // With a known size: how far along it is, and of how much.
                 let amount = match total {
                     Some(t) => format!("{} of {}", crate::downloads::bytes_text(*bytes), crate::downloads::bytes_text(*t)),

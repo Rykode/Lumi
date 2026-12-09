@@ -216,7 +216,7 @@ impl Gfx {
         let left = c.x + 72.0;
 
         // Cover art, or a placeholder when nothing is playing or the app sends none.
-        let art_at = o.at(c.x + 10.0, c.y + 8.0);
+        let art_at = o.at(c.x + 8.0, c.y + 8.0);
         self.draw_art(media.art.as_deref(), art_at, 48.0 * s, 8.0 * s, a);
 
         let (title, artist) = match (media.active, media.title.as_str(), media.artist.as_str()) {
@@ -282,10 +282,10 @@ impl Gfx {
         let lit = scene.island.glance == Some(layout::Glance::Clock);
         let m = self.begin_card_with(&c, o, a, pose, if lit { ds::SURFACE_SEL } else { Self::mix3(ds::SURFACE, ds::SURFACE_UP, Self::hover_of(scene, layout::Target::Card(layout::Glance::Clock))) });
         let (clock, fonts) = (scene.clock, &self.fonts);
-        let left = c.x + 14.0;
+        let left = c.x + 16.0;
 
         self.text_at(&utf16("Local time"), &fonts.greeting, ds::TEXT_2, a, o.at(left, c.y + 26.0), Align::Left);
-        self.text_at(&utf16(&format!("Week {}", clock.week)), &fonts.label, ds::TEXT_3, a, o.at(c.x + c.w - 14.0, c.y + 26.0), Align::Right);
+        self.text_at(&utf16(&format!("Week {}", clock.week)), &fonts.label, ds::TEXT_3, a, o.at(c.x + c.w - 16.0, c.y + 26.0), Align::Right);
 
         // The time is left-aligned; a long 12-hour time is scaled down to fit.
         let hops: Vec<f32> = scene.motion.hops.iter().map(|s| s.value).collect();
@@ -323,7 +323,7 @@ impl Gfx {
         let lit = scene.island.glance == Some(layout::Glance::Weather);
         self.begin_card_with(&c, o, a, pose, if lit { ds::SURFACE_SEL } else { Self::mix3(ds::SURFACE, ds::SURFACE_UP, Self::hover_of(scene, layout::Target::Card(layout::Glance::Weather))) });
         let fonts = &self.fonts;
-        let left = c.x + 14.0;
+        let left = c.x + 16.0;
 
         match scene.report {
             Report::Ready(w) => {
@@ -332,7 +332,7 @@ impl Gfx {
                 let temp = utf16(&format!("{}\u{b0}", crate::settings::temp(w.temp)));
                 self.text_at(&temp, &fonts.temp, ds::TEXT, a, o.at(left + 34.0, c.y + 50.0), Align::Left);
                 self.text_at(&utf16(weather::label(w.code)), &fonts.date, ds::TEXT_2, a, o.at(left, c.y + 92.0), Align::Left);
-                let city = self.cached_fit(0, &w.city, &fonts.label, c.w - 28.0, o.scale);
+                let city = self.cached_fit(0, &w.city, &fonts.label, c.w - 32.0, o.scale);
                 self.text_at(&city, &fonts.label, ds::TEXT, a, o.at(left, c.y + 112.0), Align::Left);
                 let range = utf16(&format!("H {}\u{b0}  L {}\u{b0}", crate::settings::temp(w.high), crate::settings::temp(w.low)));
                 self.text_at(&range, &fonts.side_num, ds::TEXT_3, a, o.at(left, c.y + 131.0), Align::Left);
@@ -360,7 +360,7 @@ impl Gfx {
         let lit = scene.island.glance == Some(layout::Glance::System);
         self.begin_card_with(&c, o, a, pose, if lit { ds::SURFACE_SEL } else { Self::mix3(ds::SURFACE, ds::SURFACE_UP, Self::hover_of(scene, layout::Target::Card(layout::Glance::System))) });
         let (fonts, stats) = (&self.fonts, scene.stats);
-        let (left, right, inner) = (c.x + 14.0, c.x + c.w - 14.0, c.w - 28.0);
+        let (left, right, inner) = (c.x + 16.0, c.x + c.w - 16.0, c.w - 32.0);
 
         self.text_at(&utf16("System"), &fonts.side_text, ds::TEXT_2, a, o.at(left, c.y + 22.0), Align::Left);
         let up = utf16(&format!("Up {}", layout::uptime(stats.uptime_secs)));

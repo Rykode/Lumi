@@ -62,7 +62,7 @@ impl Gfx {
         self.disc(center, radius, ds::BG, a);
         let hot = Self::hover_of(scene, Target::Floating(f));
         // The gear turns a sixth of a turn as the pointer comes on it, and back as it leaves.
-        self.glyph_turned(icons_data::GEAR, center, 20.0 * o.scale, Ink::new(Self::mix3(ds::TEXT_2, ds::TEXT, hot), a), hot * std::f32::consts::FRAC_PI_3);
+        self.glyph_turned(icons_data::GEAR, center, 18.0 * o.scale, Ink::new(Self::mix3(ds::TEXT_2, ds::TEXT, hot), a), hot * std::f32::consts::FRAC_PI_3);
         self.clear_pose();
 
         // A newer version is waiting: a button in the accent under the gear.
@@ -131,7 +131,7 @@ impl Gfx {
 
         let copied = clipboard::just_copied();
         let title = if copied { "Copied" } else { "Clipboard" };
-        self.text_at(&utf16(title), &fonts.greeting, if copied { accent } else { muted }, a, o.at(c.x + 18.0, c.y + 26.5), Align::Left);
+        self.text_at(&utf16(title), &fonts.greeting, if copied { accent } else { muted }, a, o.at(c.x + 16.0, c.y + 26.5), Align::Left);
 
         // Each part is placed about its own centre, on top of the card's pose.
         let place = |card: &Card, bubble: f32| {
@@ -177,7 +177,7 @@ impl Gfx {
             let flash = copied && first == 0 && i == 0;
             let rgb = if flash { ds::SURFACE_SEL } else { ds::SURFACE_UP };
             let strength = if flash { 1.0 } else { lit };
-            self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), ds::R_CONTROL * scale, rgb, a * strength);
+            self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), ds::R_ROW * scale, rgb, a * strength);
 
             let mut text_x = row.x + 14.0;
             if let Some(image) = &clip.image {

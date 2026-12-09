@@ -38,7 +38,7 @@ impl Gfx {
             }
             let lit = item.enabled && scene.hover == Some(i);
             if lit {
-                self.fill_round(at(PAD, top + 2.0), at(W - 2.0 * PAD, h - 4.0), p(ds::R_CONTROL), ds::SURFACE_UP, a);
+                self.fill_round(at(PAD, top + 2.0), at(W - 2.0 * PAD, h - 4.0), p(ds::R_ROW), ds::SURFACE_UP, a);
             }
             let cy = top + h / 2.0;
             let mark = at(PAD + 20.0, cy);

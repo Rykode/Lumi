@@ -23,6 +23,8 @@ pub(super) mod ds {
     pub const TEXT_3: Rgb = (0.43, 0.44, 0.47);
     /// Radii in DIPs: controls, cards, panels.
     pub const R_CONTROL: f32 = 8.0;
+    /// A highlighted row inside a card: the card's radius less the padding between them, but not below 4.
+    pub const R_ROW: f32 = 4.0;
     pub const R_CARD: f32 = 12.0;
     pub const R_PANEL: f32 = 16.0;
 }
