@@ -305,6 +305,9 @@ fn activate(hwnd: HWND, control: Control) {
         Control::CheckUpdates => super::update(|s| s.check_updates = !s.check_updates),
         Control::CheckNow => crate::update::start_check(),
         Control::InstallUpdate => crate::update::install_now(),
+        Control::Support => unsafe {
+            windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), w!("https://www.patreon.com/theryko"), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        },
         Control::ReleaseNotes => unsafe {
             windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &HSTRING::from(format!("https://github.com/{}/releases", crate::update::REPO)), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
         },

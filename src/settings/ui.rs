@@ -101,6 +101,8 @@ pub enum Control {
     CheckNow,
     InstallUpdate,
     ReleaseNotes,
+    /// Opens Lumi's Patreon page.
+    Support,
     AgentClaude,
     AgentOpenCode,
     AgentCodex,
@@ -213,7 +215,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 70] = [
+    pub const ALL: [Control; 71] = [
         Control::TabLook,
         Control::TabBehavior,
         Control::TabPopups,
@@ -224,6 +226,7 @@ impl Control {
         Control::CheckNow,
         Control::InstallUpdate,
         Control::ReleaseNotes,
+        Control::Support,
         Control::AgentClaude,
         Control::AgentOpenCode,
         Control::AgentCodex,
@@ -468,7 +471,7 @@ const ABOUT: &[Band] = &[&[&[
         "Updates",
         &[("Check when Lumi starts", Widget::Toggle(Control::CheckUpdates)), ("Check for updates", Widget::Button(Control::CheckNow, "Check")), ("Install the update", Widget::Button(Control::InstallUpdate, "Update"))],
     ),
-    ("About", &[("Release notes", Widget::Button(Control::ReleaseNotes, "Open"))]),
+    ("About", &[("Release notes", Widget::Button(Control::ReleaseNotes, "Open")), ("Support Lumi on Patreon", Widget::Button(Control::Support, "Support"))]),
 ]]];
 
 fn bands_of(tab: Tab) -> &'static [Band] {

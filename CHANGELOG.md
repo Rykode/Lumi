@@ -5,6 +5,7 @@ GitHub release says.
 
 ## [Unreleased]
 
+- A Support button in Settings, About opens Lumi's Patreon page
 - Lumi is released under the MIT License
 
 ## [1.1.0] - 2026-12-09
