@@ -922,7 +922,7 @@ impl Fonts {
             temp: display(400.0, 30.0)?,
             side_text: words(500.0, 11.0)?,
             side_num: numerals(500.0, 12.0)?,
-            closed_time: numerals(500.0, 28.0)?,
+            closed_time: numerals(600.0, 32.0)?,
             closed_date: words(400.0, 13.0)?,
             closed_temp: display(400.0, 22.0)?,
             greeting: words(500.0, 12.0)?,

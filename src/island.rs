@@ -70,7 +70,7 @@ pub struct Appearance {
 }
 
 /// The height the closed notch is drawn for.
-pub const CLOSED_HEIGHT: f32 = 56.0;
+pub const CLOSED_HEIGHT: f32 = 44.0;
 
 
 impl Default for Appearance {
