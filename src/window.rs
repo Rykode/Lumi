@@ -628,7 +628,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             end_typing(hwnd);
                             with_island(|i| i.page = page);
                         }
-                        Some(Hit::Floating(Floating::Settings)) => crate::settings::open(),
+                        Some(Hit::Floating(Floating::Settings)) => {
+                            crate::settings::open();
+                            // The island folds up as the settings open, and stays shut while the pointer is still on it.
+                            with_island(|i| {
+                                i.hovered = false;
+                                i.pinned = false;
+                                i.hover_lock = true;
+                            });
+                        }
                         Some(Hit::ClipRow(i)) => {
                             if let Some(entry) = crate::clipboard::resolve(i) {
                                 crate::clipboard::copy_back(hwnd, entry);
@@ -1049,6 +1057,28 @@ mod tests {
             SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(at));
             SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(at));
         }
+    }
+
+    #[test]
+    fn opening_the_settings_folds_the_open_island() {
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.hovered = true;
+            i.pinned = true;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let (x, y, _) = crate::dashboard::Floating::Settings.spot();
+        click(hwnd, x, y);
+        assert!(with_island(|i| !i.expanded()), "the island is shut");
+        // The pointer is still on the island, which must not open it again until it has left.
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(LPARAM(0x0014_0000 | 400)));
+        }
+        assert!(with_island(|i| !i.expanded()));
     }
 
     #[test]
