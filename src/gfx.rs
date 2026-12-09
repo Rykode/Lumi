@@ -999,6 +999,9 @@ struct Fonts {
     poster_day: Font,
     poster_num: Font,
     poster_temp: Font,
+    wide_time: Font,
+    wide_side: Font,
+    wide_temp: Font,
     greeting: Font,
     label: Font,
     track: Font,
@@ -1041,6 +1044,9 @@ impl Fonts {
             poster_day: font(&f6, w!("Segoe UI Black"), 900.0, 14.0 * scale)?,
             poster_num: font(&f6, w!("Segoe UI Black"), 900.0, 17.0 * scale)?,
             poster_temp: font(&f6, w!("Segoe UI Black"), 900.0, 19.0 * scale)?,
+            wide_time: font(&f6, w!("Segoe UI Black"), 900.0, 40.0 * scale)?,
+            wide_side: font(&f6, w!("Segoe UI Black"), 900.0, 18.0 * scale)?,
+            wide_temp: font(&f6, w!("Segoe UI Black"), 900.0, 24.0 * scale)?,
             greeting: words(500.0, 12.0)?,
             label: words(400.0, 12.0)?,
             track: words(500.0, 14.0)?,
@@ -1784,6 +1790,7 @@ mod preview {
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
         shots.push(("poster", render_look(false, 3.0, crate::island::Appearance { poster: true, ..Default::default() })));
+        shots.push(("poster_wide", render_look(false, 3.0, crate::island::Appearance { poster: true, wide: true, ..Default::default() })));
         shots.push(("nudge", render_look(false, 3.0, crate::island::Appearance { autohide: true, ..Default::default() })));
         shots.push(("slide_dip", render_slide_dip(2.0, 6.0, 1.0)));
         shots.push(("slide_dip_round", render_slide_dip(2.0, 6.0, 1.5)));

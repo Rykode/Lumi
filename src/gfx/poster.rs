@@ -14,6 +14,9 @@ impl Gfx {
         if alpha <= 0.0 {
             return;
         }
+        if scene.island.look.wide {
+            return self.poster_wide(scene, alpha, (mid, top), pose, scale);
+        }
         let (island, clock) = (scene.island, scene.clock);
         let (w, h) = island.collapsed_size();
         let cy = top + h / 2.0;
@@ -85,6 +88,81 @@ impl Gfx {
             let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
             self.glyph(glyph, ((left + group - ICON / 2.0) * scale, (cy + 0.5) * scale), ICON * scale, Ink::new(look.accent, alpha));
             self.text_at(&temp, &fonts.poster_temp, look.hour, alpha, (left * scale, (cy + 7.5) * scale), Align::Left);
+        }
+        self.clear_pose();
+    }
+
+    /// The wide look: one row, with the day and date in grey, a big hour over the minutes, and the
+    /// temperature in grey over a dim weather icon.
+    fn poster_wide(&self, scene: &Scene, alpha: f32, (mid, top): (f32, f32), pose: Pose, scale: f32) {
+        let (island, clock) = (scene.island, scene.clock);
+        let (w, h) = island.collapsed_size();
+        let cy = top + h / 2.0;
+        let look = &self.look;
+        let fonts = &self.fonts;
+        let centre = (mid * scale, cy * scale);
+        let wide = |text: &[u16], font: &Font| self.measure(text, font) / scale;
+        let grey = (0.55, 0.55, 0.58);
+        let dim = (look.accent.0 * 0.42, look.accent.1 * 0.42, look.accent.2 * 0.42);
+
+        let text = String::from_utf16_lossy(&clock.time);
+        let digits = text.split_whitespace().next().unwrap_or("");
+        let (hours, minutes) = digits.split_once(':').unwrap_or((digits, ""));
+        let two = |s: &str| -> Vec<u16> { format!("{s:0>2}").encode_utf16().collect() };
+        let (hours, minutes) = (two(hours), two(minutes));
+        let time_w = wide(&hours, &fonts.wide_time).max(wide(&minutes, &fonts.wide_time)) + 6.0;
+
+        let sides = look.flanks && crate::settings::get().flanks;
+        let day = String::from_utf16_lossy(&clock.day);
+        let (name, number) = day.split_once(' ').unwrap_or((day.as_str(), ""));
+        let name: Vec<u16> = name.trim_end_matches('.').to_uppercase().encode_utf16().collect();
+        let number: Vec<u16> = format!("{number:0>2}").encode_utf16().collect();
+        let (name_w, number_w) = (wide(&name, &fonts.wide_side), wide(&number, &fonts.wide_side));
+        // The date tucks in behind the last letter of the day.
+        let tuck = number_w * 0.3;
+        let date_w = name_w + number_w - tuck;
+        let weather = match scene.report {
+            Report::Ready(report) if sides => {
+                let temp: Vec<u16> = format!("{}\u{b0}", crate::settings::temp(report.temp)).encode_utf16().collect();
+                let temp_w = wide(&temp, &fonts.wide_temp);
+                let icon = 0.36 * h;
+                Some((report, temp, temp_w, icon, temp_w * 0.78 + icon))
+            }
+            _ => None,
+        };
+
+        let widths: Vec<f32> = if sides { [Some(date_w), Some(time_w), weather.as_ref().map(|w| w.4)].into_iter().flatten().collect() } else { vec![time_w] };
+        let gap = (w - widths.iter().sum::<f32>()) / (widths.len() as f32 + 1.0);
+        let mut x = mid - w / 2.0 + gap;
+        let mut place = |width: f32| {
+            let at = x;
+            x += width + gap;
+            at
+        };
+        let date_x = if sides { place(date_w) } else { 0.0 };
+        let time_x = place(time_w);
+
+        let cap = 0.72 * fonts.wide_time.px / scale;
+        let pitch = 0.87 * cap;
+        let first = cy - (cap + pitch) / 2.0 + cap;
+        let time_mid = time_x + time_w / 2.0;
+        self.slanted(&hours, &fonts.wide_time, look.hour, alpha, (time_mid, first), centre, pose, scale);
+        self.slanted(&minutes, &fonts.wide_time, look.minute, alpha, (time_mid, first + pitch), centre, pose, scale);
+        if !sides {
+            return;
+        }
+
+        self.set_pose_at(centre, pose);
+        let side_base = (cy + 0.36 * fonts.wide_side.px / scale) * scale;
+        self.text_at(&number, &fonts.wide_side, dim, alpha, ((date_x + name_w - tuck) * scale, side_base), Align::Left);
+        self.text_at(&name, &fonts.wide_side, grey, alpha, (date_x * scale, side_base), Align::Left);
+
+        if let Some((report, temp, temp_w, icon, group)) = weather {
+            let left = place(group);
+            let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
+            self.glyph(glyph, ((left + group - icon / 2.0) * scale, (cy + 0.5) * scale), icon * scale, Ink::new(dim, alpha));
+            let _ = temp_w;
+            self.text_at(&temp, &fonts.wide_temp, grey, alpha, (left * scale, (cy + 0.36 * fonts.wide_temp.px / scale) * scale), Align::Left);
         }
         self.clear_pose();
     }

@@ -64,14 +64,18 @@ pub struct Appearance {
     pub wave: f32,
     /// The closed notch in heavy type, stacked: it needs more room, so it is at least this big.
     pub poster: bool,
+    /// With `poster`: the wide look, one row with a big stacked time.
+    pub wide: bool,
 }
 
 /// The least size of the closed notch in the stacked look.
 pub const POSTER_MIN: (f32, f32) = (300.0, 56.0);
+/// The same for the wide look.
+pub const WIDE_MIN: (f32, f32) = (330.0, 66.0);
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { notch: (180.0, 30.0), pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5, autohide: false, wave: 1.0, poster: false }
+        Self { notch: (180.0, 30.0), pill: (140.0, 36.0), margin: 8.0, corner: 1.0, bounce: 0.5, autohide: false, wave: 1.0, poster: false, wide: false }
     }
 }
 
@@ -100,7 +104,10 @@ impl Style {
 
     pub fn collapsed_size(self, a: &Appearance) -> (f32, f32) {
         match self {
-            Style::Notch if a.poster => (a.notch.0.max(POSTER_MIN.0), a.notch.1.max(POSTER_MIN.1)),
+            Style::Notch if a.poster => {
+                let least = if a.wide { WIDE_MIN } else { POSTER_MIN };
+                (a.notch.0.max(least.0), a.notch.1.max(least.1))
+            }
             Style::Notch => a.notch,
             Style::Pill => a.pill,
         }
@@ -709,7 +716,7 @@ mod tests {
 
     #[test]
     fn the_chosen_sizes_gap_roundness_and_bounce_are_followed() {
-        let look = Appearance { notch: (220.0, 40.0), pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0, autohide: false, wave: 1.0, poster: false };
+        let look = Appearance { notch: (220.0, 40.0), pill: (170.0, 44.0), margin: 24.0, corner: 0.5, bounce: 1.0, autohide: false, wave: 1.0, poster: false, wide: false };
         let mut island = Island::with_look(Style::Notch, look);
         assert_eq!((island.w.value, island.h.value), (220.0, 40.0));
         assert_eq!(island.top_margin(), 0.0);

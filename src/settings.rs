@@ -34,6 +34,8 @@ pub struct Settings {
     pub fahrenheit: bool,
     /// The date and the weather beside the time in the closed notch.
     pub flanks: bool,
+    /// The closed notch's clock in the wide look (one row, big stacked time) instead of the stacked one.
+    pub wide_clock: bool,
     /// The cover and bars in the closed notch while music plays.
     pub music: bool,
     /// Whether copies are added to the clipboard history.
@@ -78,6 +80,7 @@ impl Default for Settings {
             style: Style::Notch,
             fahrenheit: false,
             flanks: true,
+            wide_clock: false,
             music: true,
             clipboard: true,
             pop_volume: true,
@@ -126,6 +129,7 @@ impl Settings {
                 }
                 "fahrenheit" => s.fahrenheit = on(value),
                 "flanks" => s.flanks = on(value),
+                "wide_clock" => s.wide_clock = on(value),
                 "music" => s.music = on(value),
                 "clipboard" => s.clipboard = on(value),
                 "pop_volume" => s.pop_volume = on(value),
@@ -161,9 +165,10 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nwide_clock={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
+            self.wide_clock,
             self.music,
             self.clipboard,
             self.pop_volume,
@@ -213,6 +218,7 @@ impl Settings {
             wave: self.wave as f32 / 100.0,
             autohide: self.autohide,
             poster: true,
+            wide: self.wide_clock,
         }
     }
 }
@@ -311,6 +317,7 @@ mod tests {
             style: Style::Pill,
             fahrenheit: true,
             flanks: false,
+            wide_clock: false,
             music: false,
             clipboard: false,
             pop_volume: false,

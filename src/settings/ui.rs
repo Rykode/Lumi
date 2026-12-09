@@ -40,6 +40,8 @@ impl Rect {
 pub enum Control {
     Notch,
     Pill,
+    ClockStacked,
+    ClockWide,
     Celsius,
     Fahrenheit,
     Flanks,
@@ -174,7 +176,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 54] = [
+    pub const ALL: [Control; 56] = [
         Control::TabGeneral,
         Control::TabLook,
         Control::TabPopups,
@@ -204,6 +206,8 @@ impl Control {
         Control::Theme7,
         Control::Notch,
         Control::Pill,
+        Control::ClockStacked,
+        Control::ClockWide,
         Control::Celsius,
         Control::Fahrenheit,
         Control::Flanks,
@@ -258,7 +262,7 @@ impl Control {
             | Control::AgentCodex
             | Control::AgentAntigravity
             | Control::ClaudeLimits => (0.06, -0.1),
-            Control::Notch | Control::Pill | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
+            Control::Notch | Control::Pill | Control::ClockStacked | Control::ClockWide | Control::Celsius | Control::Fahrenheit => (0.0, -0.03),
             Control::TabGeneral | Control::TabLook | Control::TabPopups | Control::TabAgents => (0.0, -0.03),
             // The thumb of a slider.
             Control::NotchW | Control::NotchH | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave => (0.18, 0.35),
@@ -314,6 +318,7 @@ const GENERAL: &[(&str, &[RowSpec])] = &[
         "Island",
         &[
             ("Style", Widget::Segmented(Control::Notch, "Notch", Control::Pill, "Pill")),
+            ("Clock when closed", Widget::Segmented(Control::ClockStacked, "Stacked", Control::ClockWide, "Wide")),
             ("Date and weather when closed", Widget::Toggle(Control::Flanks)),
             ("Music when closed", Widget::Toggle(Control::Music)),
             ("Hide until hovered", Widget::Toggle(Control::AutoHide)),
@@ -603,6 +608,8 @@ impl View {
         match control {
             Control::Notch => s.style == Style::Notch,
             Control::Pill => s.style == Style::Pill,
+            Control::ClockStacked => !s.wide_clock,
+            Control::ClockWide => s.wide_clock,
             Control::Celsius => !s.fahrenheit,
             Control::Fahrenheit => s.fahrenheit,
             Control::Flanks => s.flanks,
@@ -637,6 +644,7 @@ pub struct Motion {
     toggles: [Spring; 19],
     pub style: Spring,
     pub unit: Spring,
+    pub clock: Spring,
     /// Which tab the highlight is on: 0, 1 or 2.
     pub tab: Spring,
     swells: [Spring; Control::ALL.len()],
@@ -675,6 +683,7 @@ impl Motion {
             toggles: std::array::from_fn(|_| spring(0.0, 380.0, 26.0)),
             style: spring(0.0, 380.0, 26.0),
             unit: spring(0.0, 380.0, 26.0),
+            clock: spring(0.0, 380.0, 26.0),
             tab: spring(0.0, 380.0, 26.0),
             swells: std::array::from_fn(|_| spring(0.0, 520.0, 15.0)),
         };
@@ -692,6 +701,7 @@ impl Motion {
         }
         self.style.target = if view.is_on(Control::Pill) { 1.0 } else { 0.0 };
         self.unit.target = if view.is_on(Control::Fahrenheit) { 1.0 } else { 0.0 };
+        self.clock.target = if view.is_on(Control::ClockWide) { 1.0 } else { 0.0 };
         self.tab.target = view.tab.index() as f32;
         for control in Control::ALL {
             let (hover, press) = control.swell();
@@ -716,7 +726,7 @@ impl Motion {
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        self.toggles.iter_mut().chain([&mut self.style, &mut self.unit, &mut self.tab]).chain(self.swells.iter_mut())
+        self.toggles.iter_mut().chain([&mut self.style, &mut self.unit, &mut self.clock, &mut self.tab]).chain(self.swells.iter_mut())
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -732,6 +742,7 @@ impl Motion {
         !(self.toggles.iter().all(Spring::at_rest)
             && self.style.at_rest()
             && self.unit.at_rest()
+            && self.clock.at_rest()
             && self.tab.at_rest()
             && self.swells.iter().all(Spring::at_rest))
     }
@@ -824,7 +835,7 @@ mod tests {
     #[test]
     fn a_whole_toggle_row_switches_but_a_button_row_only_its_button() {
         let layout = Layout::new();
-        let flanks = layout.groups[0].rows[1].rect;
+        let flanks = layout.groups[0].rows[2].rect;
         assert_eq!(layout.hit(flanks.x + 8.0, flanks.y + 20.0, false), Some(Control::Flanks));
         let city = &layout.groups[1].rows[1];
         assert_eq!(layout.hit(city.rect.x + 8.0, city.rect.y + 20.0, false), None);
