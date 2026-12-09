@@ -9,7 +9,7 @@ pub mod settings_ui;
 
 use crate::dashboard::{self as layout, Card};
 use crate::media::Art;
-use super::funk::{Tones, compose, turn_about};
+use super::funk::{Shape, Tones, compose, turn_about};
 
 
 fn utf16(s: &str) -> Vec<u16> {
@@ -146,7 +146,8 @@ impl Gfx {
 
     /// Sets the card's pop transform, draws its background and returns the transform.
     fn begin_card(&self, c: &Card, o: Origin, alpha: f32, pose: Pose) -> Matrix3x2 {
-        self.begin_card_with(c, o, alpha, pose, self.look.card)
+        // Surfaces are the accent-tinted neutral; the moments take the stronger containers.
+        self.begin_card_with(c, o, alpha, pose, Tones::of(self.look.accent).secondary)
     }
 
     fn begin_card_with(&self, c: &Card, o: Origin, alpha: f32, pose: Pose, fill: (f32, f32, f32)) -> Matrix3x2 {
@@ -267,11 +268,20 @@ impl Gfx {
             let swell = scene.motion.bubbles.scale(layout::Target::Button(control));
             self.set_matrix(then(pose_matrix(o.at(cx, cy), Pose { scale: swell, dy: 0.0 }), m));
             match control {
-                layout::Button::Previous => self.glyph(icons_data::SKIP_BACK, centre, 20.0 * s, Ink::new(white, alpha)),
-                layout::Button::Next => self.glyph(icons_data::SKIP_FORWARD, centre, 20.0 * s, Ink::new(white, alpha)),
+                // Previous and next are one connected group with the play button: round at the outer ends,
+                // small corners where they meet.
+                layout::Button::Previous => {
+                    self.round_rect_radii((centre.0 - 17.0 * s, centre.1 - 17.0 * s), (34.0 * s, 34.0 * s), [17.0 * s, 6.0 * s, 6.0 * s, 17.0 * s], tones.secondary_lit, alpha);
+                    self.glyph(icons_data::SKIP_BACK, centre, 18.0 * s, Ink::new(white, alpha));
+                }
+                layout::Button::Next => {
+                    self.round_rect_radii((centre.0 - 17.0 * s, centre.1 - 17.0 * s), (34.0 * s, 34.0 * s), [6.0 * s, 17.0 * s, 17.0 * s, 6.0 * s], tones.secondary_lit, alpha);
+                    self.glyph(icons_data::SKIP_FORWARD, centre, 18.0 * s, Ink::new(white, alpha));
+                }
                 _ => {
-                    // The play button is a cookie in the accent colour.
-                    self.cookie(centre, 19.0 * s, 12.0, 0.06, 0.0, look.accent, alpha);
+                    // The play button is a sunny shape in the accent colour that turns slowly while music plays.
+                    let turn = if media.playing { scene.time * 0.6 } else { 0.0 };
+                    self.shape_of(Shape::Sunny, centre, 21.0 * s, turn, look.accent, alpha);
                     let ink = (0.04, 0.07, 0.16);
                     let glyph = if media.playing { icons_data::PAUSE } else { icons_data::PLAY };
                     self.glyph(glyph, centre, 20.0 * s, Ink::new(ink, alpha));

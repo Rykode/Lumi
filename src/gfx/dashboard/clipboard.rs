@@ -48,14 +48,14 @@ impl Gfx {
         for page in Page::ALL {
             let card = layout::tab(page);
             self.set_matrix(pose_matrix(about(&card), Pose { scale: (grow * swell(page)).max(0.2), dy: 0.0 }));
-            self.fill_round(o.at(card.x, card.y), size, radius, self.look.card, a);
+            self.fill_round(o.at(card.x, card.y), size, radius, Tones::of(look.accent).secondary, a);
         }
 
         let near = Page::ALL[(t.round() as usize).min(Page::ALL.len() - 1)];
         let lit_x = first.x + (second.x - first.x) * t;
         let lit = Card { x: lit_x, ..first };
         self.set_matrix(pose_matrix(about(&lit), Pose { scale: (grow * swell(near)).max(0.2), dy: 0.0 }));
-        self.fill_round(o.at(lit.x, lit.y), size, radius, self.look.card_active, a);
+        self.fill_round(o.at(lit.x, lit.y), size, radius, Tones::of(look.accent).primary_lit, a);
 
         let mix = |w: f32| {
             let (m, c) = (look.suffix, look.accent);

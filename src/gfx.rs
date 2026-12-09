@@ -942,6 +942,7 @@ struct Fonts {
     m3_date: Font,
     m3_temp: Font,
     greeting: Font,
+    display: Font,
     label: Font,
     track: Font,
 }
@@ -979,13 +980,14 @@ impl Fonts {
             date: words(500.0, 13.0)?,
             temp: font(&f6, w!("Segoe UI Black"), 900.0, 30.0 * scale)?,
             side_text: words(600.0, 11.0)?,
-            side_num: numerals(600.0, 12.0)?,
+            side_num: numerals(700.0, 12.0)?,
             m3_time: font(&f6, w!("Segoe UI Black"), 900.0, 36.0 * scale)?,
             m3_date: words(600.0, 14.0)?,
             m3_temp: font(&f6, w!("Segoe UI Black"), 900.0, 27.0 * scale)?,
-            greeting: words(600.0, 12.0)?,
-            label: words(400.0, 12.0)?,
-            track: words(600.0, 14.0)?,
+            greeting: words(700.0, 12.0)?,
+            label: words(450.0, 12.0)?,
+            track: words(700.0, 14.0)?,
+            display: font(&f6, w!("Segoe UI Variable Display"), 700.0, 22.0 * scale)?,
         })
     }
 }

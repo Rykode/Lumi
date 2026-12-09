@@ -76,12 +76,19 @@ impl Gfx {
         let s = o.scale;
         let quiet = if silent { 0.4 } else { 1.0 };
         let at = slider.x0 + (slider.x1 - slider.x0) * level;
-        let width = 3.4 * s;
-        self.stroke_path(&[o.at(slider.x0, slider.y), o.at(slider.x1, slider.y)], width, self.look.track, alpha);
-        if level > 0.0 {
-            self.stroke_path(&[o.at(slider.x0, slider.y), o.at(at, slider.y)], width, self.look.accent, alpha * quiet);
+        // A thick track that parts around a tall pill handle: filled to its left, empty to its right.
+        let (height, gap) = (10.0 * s, 5.0 * s * thumb);
+        let top = o.at(0.0, slider.y).1 - height / 2.0;
+        let left_x = o.at(slider.x0, slider.y).0;
+        let at_x = o.at(at, slider.y).0;
+        let right_x = o.at(slider.x1, slider.y).0;
+        if at_x - gap > left_x {
+            self.round_rect_radii((left_x, top), (at_x - gap - left_x, height), [height / 2.0, 2.0 * s, 2.0 * s, height / 2.0], self.look.accent, alpha * quiet);
         }
-        self.fill_round(o.at(at - 2.0 * thumb, slider.y - 8.0 * thumb), (4.0 * s * thumb, 16.0 * s * thumb), 2.0 * s * thumb, self.look.accent, alpha * quiet);
+        if right_x > at_x + gap {
+            self.round_rect_radii((at_x + gap, top), (right_x - at_x - gap, height), [2.0 * s, height / 2.0, height / 2.0, 2.0 * s], self.look.track, alpha);
+        }
+        self.fill_round((at_x - 2.0 * s * thumb, o.at(0.0, slider.y).1 - 13.0 * s * thumb), (4.0 * s * thumb, 26.0 * s * thumb), 2.0 * s * thumb, self.look.accent, alpha * quiet);
     }
 
     /// A speaker icon: more waves the louder it is, a cross when silent.

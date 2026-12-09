@@ -14,6 +14,8 @@ pub(super) struct Tones {
     pub primary_lit: Rgb,
     pub tertiary: Rgb,
     pub tertiary_lit: Rgb,
+    /// The tinted neutral of ordinary surfaces, and one step above it.
+    pub secondary: Rgb,
     pub secondary_lit: Rgb,
     /// The accent turned to the other hue, bright: for icons on the tertiary fill.
     pub on_tertiary: Rgb,
@@ -30,6 +32,7 @@ impl Tones {
             primary_lit: deep(accent, 0.04),
             tertiary: deep(turned, 0.0),
             tertiary_lit: deep(turned, 0.04),
+            secondary: (0.11 + accent.0 * 0.07, 0.12 + accent.1 * 0.07, 0.15 + accent.2 * 0.08),
             secondary_lit: (0.14 + accent.0 * 0.06, 0.15 + accent.1 * 0.06, 0.18 + accent.2 * 0.07),
             on_tertiary: (0.66 + turned.0 * 0.34, 0.66 + turned.1 * 0.34, 0.66 + turned.2 * 0.34),
             quiet: (0.74 + accent.0 * 0.1, 0.78 + accent.1 * 0.1, 0.86 + accent.2 * 0.1),
@@ -82,5 +85,59 @@ impl Gfx {
         self.set_matrix(compose(turn_about(pivot, -std::f32::consts::FRAC_PI_2), base));
         self.text_at(text, font, rgb, alpha, pivot, Align::Center);
         self.set_matrix(base);
+    }
+}
+
+/// The shapes the app draws its icons and markers in, each a scalloped circle: lobes, how deep they cut.
+#[derive(Clone, Copy)]
+pub(super) enum Shape {
+    /// Eight soft lobes.
+    Cookie,
+    /// Twelve shallow ones.
+    Sunny,
+    /// Five deep petals.
+    Flower,
+    /// Four deep leaves.
+    Clover,
+}
+
+impl Shape {
+    fn lobes_depth(self) -> (f32, f32) {
+        match self {
+            Shape::Cookie => (8.0, 0.09),
+            Shape::Sunny => (12.0, 0.06),
+            Shape::Flower => (5.0, 0.2),
+            Shape::Clover => (4.0, 0.26),
+        }
+    }
+}
+
+impl Gfx {
+    /// One of the shapes, `turn` radians round.
+    pub(super) fn shape_of(&self, shape: Shape, at: (f32, f32), radius: f32, turn: f32, rgb: Rgb, alpha: f32) {
+        let (lobes, depth) = shape.lobes_depth();
+        self.cookie(at, radius, lobes, depth, turn, rgb, alpha);
+    }
+
+    /// A rectangle whose four corners (top left, top right, bottom right, bottom left) have their own radii:
+    /// the ends of a connected group of buttons are round and the corners between them small.
+    pub(super) fn round_rect_radii(&self, (x, y): (f32, f32), (w, h): (f32, f32), radii: [f32; 4], rgb: Rgb, alpha: f32) {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let r = radii.map(|r| r.min(w / 2.0).min(h / 2.0).max(0.0));
+        let mut points: Vec<(f32, f32)> = Vec::new();
+        let mut arc = |c: (f32, f32), radius: f32, from: f32| {
+            for i in 0..=10 {
+                let a = from + FRAC_PI_2 * i as f32 / 10.0;
+                points.push((c.0 + radius * a.cos(), c.1 + radius * a.sin()));
+            }
+        };
+        arc((x + r[0], y + r[0]), r[0], PI);
+        arc((x + w - r[1], y + r[1]), r[1], PI * 1.5);
+        arc((x + w - r[2], y + h - r[2]), r[2], 0.0);
+        arc((x + r[3], y + h - r[3]), r[3], FRAC_PI_2);
+        if let Ok(shape) = self.shape(&points) {
+            self.color(rgb, alpha);
+            unsafe { self.ctx.FillGeometry(&shape, &self.brush, None) };
+        }
     }
 }

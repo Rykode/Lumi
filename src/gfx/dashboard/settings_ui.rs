@@ -33,7 +33,13 @@ impl Gfx {
         let t = motion.toggle(control);
         self.fill_round((p(wr.x), p(wr.y)), (p(wr.w), p(wr.h)), p(wr.h / 2.0), mix(SWITCH_OFF, accent, t), 1.0);
         // The knob is a cookie that turns as it slides across.
-        self.cookie((p(wr.x + 12.0 + t * 20.0), p(wr.y + wr.h / 2.0)), p(10.0), 8.0, 0.1, t * std::f32::consts::PI, mix((0.75, 0.78, 0.85), (1.0, 1.0, 1.0), t), 1.0);
+        let knob = (p(wr.x + 12.0 + t * 20.0), p(wr.y + wr.h / 2.0));
+        self.shape_of(Shape::Sunny, knob, p(10.5 + 1.5 * t), t * std::f32::consts::PI, mix((0.75, 0.78, 0.85), (1.0, 1.0, 1.0), t), 1.0);
+        // On, the knob carries a tick in the track's colour.
+        if t > 0.5 {
+            let ink = (accent.0 * 0.25, accent.1 * 0.25, accent.2 * 0.3);
+            self.stroke_path(&[(knob.0 - p(3.4), knob.1 + p(0.2)), (knob.0 - p(1.0), knob.1 + p(2.8)), (knob.0 + p(3.6), knob.1 - p(2.6))], p(1.8), ink, (t - 0.5) * 2.0);
+        }
         self.clear_pose();
     }
 
@@ -122,8 +128,9 @@ impl Gfx {
 
         // Title bar.
         let tones = Tones::of(accent);
-        self.glyph(icons_data::GEAR, at(34.0, 26.0), p(20.0), Ink::new(accent, 1.0));
-        self.text_at(&utf16("Settings"), &fonts.track, white, 1.0, at(52.0, 31.0), Align::Left);
+        self.shape_of(Shape::Flower, at(36.0, 27.0), p(15.0), 0.0, tones.primary_lit, 1.0);
+        self.glyph(icons_data::GEAR, at(36.0, 27.0), p(18.0), Ink::new(accent, 1.0));
+        self.text_at(&utf16("Settings"), &fonts.display, white, 1.0, at(60.0, 35.0), Align::Left);
         for control in [Control::Minimize, Control::Close] {
             let Some(r) = layout.rect_of(control) else { continue };
             pose(&r, control);
@@ -154,8 +161,9 @@ impl Gfx {
         }
 
         for group in &layout.groups {
-            self.text_at(&utf16(group.title), &fonts.side_text, muted, 1.0, at(group.heading.x + 4.0, group.heading.y + 17.0), Align::Left);
-            self.fill_round(at(group.card.x, group.card.y), size(&group.card), p(16.0), self.look.card, 1.0);
+            self.shape_of(Shape::Clover, at(group.heading.x + 9.0, group.heading.y + 13.0), p(5.5), 0.0, accent, 1.0);
+            self.text_at(&utf16(group.title), &fonts.greeting, tones.quiet, 1.0, at(group.heading.x + 20.0, group.heading.y + 17.0), Align::Left);
+            self.fill_round(at(group.card.x, group.card.y), size(&group.card), p(24.0), tones.secondary, 1.0);
 
             for (i, row) in group.rows.iter().enumerate() {
                 let r = row.rect;
@@ -192,9 +200,16 @@ impl Gfx {
                         let value = view.value_of(control);
                         let t = (value.saturating_sub(spec.min)) as f32 / (spec.max - spec.min).max(1) as f32;
                         let cy = track.y + track.h / 2.0;
-                        self.fill_round(at(track.x, cy - 2.5), (p(track.w), p(5.0)), p(2.5), self.look.track, 1.0);
-                        self.fill_round(at(track.x, cy - 2.5), (p(track.w * t).max(p(5.0)), p(5.0)), p(2.5), accent, 1.0);
-                        self.cookie(at(track.x + track.w * t, cy), p(8.5 * motion.scale(control)), 8.0, 0.1, t * std::f32::consts::TAU, white, 1.0);
+                        // A thick track that parts around the handle: filled to its left, empty to its right.
+                        let (h, gap) = (10.0, 4.0 * motion.scale(control));
+                        let x = track.x + track.w * t;
+                        if x - gap > track.x {
+                            self.round_rect_radii(at(track.x, cy - h / 2.0), (p(x - gap - track.x), p(h)), [p(h / 2.0), p(2.0), p(2.0), p(h / 2.0)], accent, 1.0);
+                        }
+                        if track.x + track.w > x + gap {
+                            self.round_rect_radii(at(x + gap, cy - h / 2.0), (p(track.x + track.w - x - gap), p(h)), [p(2.0), p(h / 2.0), p(h / 2.0), p(2.0)], self.look.track, 1.0);
+                        }
+                        self.fill_round(at(x - 2.0, cy - 12.0 * motion.scale(control)), (p(4.0), p(24.0 * motion.scale(control))), p(2.0), accent, 1.0);
                         let text = utf16(&format!("{value}{}", spec.unit));
                         self.text_at(&text, &fonts.side_num, white, 1.0, at(wr.x + wr.w - 2.0, cy + 4.5), Align::Right);
                     }
@@ -202,7 +217,7 @@ impl Gfx {
                         for (i, control) in Control::THEMES.into_iter().enumerate() {
                             let (cx, cy) = row.swatch(i).centre();
                             let radius = p(9.0 * motion.scale(control));
-                            self.cookie(at(cx, cy), radius * 1.05, 8.0, 0.1, 0.0, crate::theme::accent(i as u16), 1.0);
+                            self.shape_of(if i % 2 == 0 { Shape::Cookie } else { Shape::Flower }, at(cx, cy), radius * 1.05, 0.0, crate::theme::accent(i as u16), 1.0);
                             if view.is_on(control) {
                                 self.color(white, 1.0);
                                 let ring = D2D1_ELLIPSE { point: Vector2 { x: p(cx), y: p(cy) }, radiusX: p(12.5), radiusY: p(12.5) };
@@ -214,7 +229,7 @@ impl Gfx {
                         let t = if left == Control::Notch { motion.style.value } else { motion.unit.value }.clamp(0.0, 1.0);
                         self.fill_round(at(wr.x, wr.y), size(&wr), p(wr.h / 2.0), WELL, 1.0);
                         let half = wr.w / 2.0;
-                        self.fill_round(at(wr.x + 2.0 + t * half, wr.y + 2.0), (p(half - 4.0), p(wr.h - 4.0)), p((wr.h - 4.0) / 2.0), LIT, 1.0);
+                        self.fill_round(at(wr.x + 2.0 + t * half, wr.y + 2.0), (p(half - 4.0), p(wr.h - 4.0)), p((wr.h - 4.0) / 2.0), tones.primary_lit, 1.0);
                         let baseline = wr.y + wr.h / 2.0 + 4.0;
                         self.text_at(&utf16(left_text), &fonts.side_text, mix(accent, muted, t), 1.0, at(wr.x + half / 2.0, baseline), Align::Center);
                         self.text_at(&utf16(right_text), &fonts.side_text, mix(muted, accent, t), 1.0, at(wr.x + half * 1.5, baseline), Align::Center);
