@@ -100,7 +100,7 @@ To make a release:
 - `agents.rs`, `json.rs`, `sqlite.rs`: AI tool usage from their logs, a small JSON reader, and OpenCode's database through the SQLite that ships with Windows
 - `motion.rs`: the springs behind the clock digits, the pages and the hover highlights (all critically damped, no overshoot)
 - `weather.rs`: Open-Meteo weather on a background thread (WinHTTP)
-- `gfx/icons.rs`: draws the thin line icons (weather, buttons, speaker, tabs) from `gfx/icons_data.rs`, which `tools/gen_icons.py` generates from the outline set of the [Solar Icon Set](https://www.figma.com/community/file/1166831539721848736) by 480 Design (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), read from Iconify's `solar` collection and flattened to polylines, so the app needs no SVG parser
+- `gfx/icons.rs`: draws the solid icons (weather, buttons, speaker, tabs) from `gfx/icons_data.rs`, which `tools/gen_icons.py` generates from the bold set of the [Solar Icon Set](https://www.figma.com/community/file/1166831539721848736) by 480 Design (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), read from Iconify's `solar` collection and flattened to polylines, so the app needs no SVG parser
 - `spring.rs`: the spring behind every animation
 
 ## Not done yet
@@ -133,4 +133,4 @@ Lumi is released under the [MIT License](LICENSE). The icons it draws are under 
 
 ## Credits
 
-Icons: Solar Icon Set (outline) by 480 Design, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), converted to polylines without other changes.
+Icons: Solar Icon Set (bold) by 480 Design, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), converted to polylines without other changes.

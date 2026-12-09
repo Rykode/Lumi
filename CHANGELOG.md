@@ -9,7 +9,7 @@ GitHub release says.
 
 ### Changed
 - A new look across the whole app, professional and minimal: one neutral graphite ramp without outlines, a single accent
-  (the theme only changes the accent), figures in a monospaced face, thin line icons, small rounded controls, no glows and no
+  (the theme only changes the accent), figures in a monospaced face, solid icons, small rounded controls, no glows and no
   bounce. This replaces the earlier Material 3 Expressive look
 - The theme colours are now named by their accent (Blue, Teal, Green, Orange, Pink, Violet, Yellow, Silver)
 - "Bounciness" and "Wavy download bar" are off by default (still in Settings); a settings file from the old look is reset to that once, and keeps everything else
