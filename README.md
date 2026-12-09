@@ -120,7 +120,7 @@ To make a release:
 - The installer, updater and uninstaller are covered by tests in scratch folders, and a real update from one published version to the next has been run by hand; other machines and Windows versions are untried
 
 **Planned**
-- A quick launcher and pinned apps on the dashboard
+- A quick launcher that searches installed apps and files (fuzzy, across the whole PC if it can), and pinned apps shown as icons on the dashboard
 - Controls for downloads (pause, cancel, open) and a history of notifications
 - Notifications you can click (to open or focus the app they came from), a setting for how long they stay, and a stack of up to 3 to 5 that opens into a list with a close button for each
 - Notification sounds and extras Windows' own notifications lack: rules per app (hide, quiet, important), quiet times and snooze, grouping repeats
