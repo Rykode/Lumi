@@ -532,8 +532,10 @@ impl Gfx {
             }
             // The first stretch of the path from the top, with a point every couple of pixels.
             let path = resample(path, 2.0 * scale);
-            let reach = (30.0 * scale / (2.0 * scale)) as usize;
-            let path = &path[..path.len().min(reach.max(3))];
+            let reach = ((30.0 * scale / (2.0 * scale)) as usize).max(3);
+            // On the notch it starts at the top of the ear; on the pill it sits on the middle of the round end.
+            let first = if island.style == crate::island::Style::Pill { path.len().saturating_sub(reach) / 2 } else { 0 };
+            let path = &path[first..path.len().min(first + reach)];
             let count = path.len();
             let points: Vec<(f32, f32)> = path
                 .iter()
@@ -1490,8 +1492,8 @@ mod preview {
     }
 
     /// The closed notch while an AI tool works, in that tool's colour.
-    pub fn render_agent_waves(scale: f32, provider: crate::agents::Provider, time: f32) -> (u32, u32, Vec<u8>) {
-        let mut island = Island::with_look(Style::Notch, crate::island::Appearance::default());
+    pub fn render_agent_waves(scale: f32, provider: crate::agents::Provider, time: f32, style: Style) -> (u32, u32, Vec<u8>) {
+        let mut island = Island::with_look(style, crate::island::Appearance::default());
         island.agent_color = provider.color();
         island.agent_room = true;
         island.retarget();
@@ -1953,8 +1955,9 @@ mod preview {
         shots.push(("agents_slide", render_agents(2.0, false, 0.4)));
         shots.push(("agents_loading", render_agents(2.0, true, 0.0)));
         for (name, provider) in [("agent_claude", crate::agents::Provider::ClaudeCode), ("agent_codex", crate::agents::Provider::Codex), ("agent_antigravity", crate::agents::Provider::Antigravity), ("agent_opencode", crate::agents::Provider::OpenCode)] {
-            shots.push((name, render_agent_waves(3.0, provider, 0.4)));
+            shots.push((name, render_agent_waves(3.0, provider, 0.4, Style::Notch)));
         }
+        shots.push(("agent_pill", render_agent_waves(3.0, crate::agents::Provider::ClaudeCode, 0.4, Style::Pill)));
         shots.push(("update_ready", render_update_ready(2.0, &ready)));
         shots.push(("settings_about", render_settings_tab(2.0, None, crate::settings::ui::Tab::About, 0)));
         shots.push(("settings_agents", render_settings_tab(2.0, None, crate::settings::ui::Tab::Agents, 0)));
