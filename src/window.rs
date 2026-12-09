@@ -47,6 +47,8 @@ thread_local! {
     pub static LIVE_HOLD: Cell<bool> = const { Cell::new(false) };
     /// The pointer is on a notification: it stays while the pointer does.
     pub static NOTICE_HOVER: Cell<bool> = const { Cell::new(false) };
+    /// The row of the notification list a click was on (-1 for the chip itself).
+    pub static NOTICE_ROW: Cell<i32> = const { Cell::new(-1) };
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static DOWNLOAD_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SHELF_TICK: Cell<bool> = const { Cell::new(false) };
@@ -947,6 +949,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         }
                         _ => {
                             if with_island(|i| i.live_click && !i.expanded()) {
+                                NOTICE_ROW.set(with_island(|i| i.notice_row_at(point(x), y as f32 / SCALE.get())).map_or(-1, |r| r as i32));
                                 LIVE_CLICK.set(true);
                             } else if with_island(|i| i.live_downloads > 0 && !i.expanded()) {
                                 with_island(|i| i.hovered = true);
@@ -960,7 +963,8 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 let mut p = POINT::default();
                 if GetCursorPos(&mut p).is_ok()
                     && ScreenToClient(hwnd, &mut p).as_bool()
-                    && (live_hit(p.x, p.y).is_some() || with_island(|i| i.live_arrow_at(point(p.x), p.y as f32 / SCALE.get())).is_some())
+                    && (live_hit(p.x, p.y).is_some()
+                        || with_island(|i| i.live_arrow_at(point(p.x), p.y as f32 / SCALE.get()).is_some() || i.notice_row_at(point(p.x), p.y as f32 / SCALE.get()).is_some()))
                     && let Ok(hand) = LoadCursorW(None, IDC_HAND)
                 {
                     SetCursor(Some(hand));

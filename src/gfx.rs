@@ -786,8 +786,27 @@ impl Gfx {
                 });
                 live_a * room * (1.0 - (p - 0.05).max(0.0) * 3.0).clamp(0.0, 1.0)
             };
+            // The older notifications, in a list under the chip: black cards that slide in as it opens and
+            // slide away, fading, when one goes.
+            if let (Some((w, _)), true) = (island.live, island.notice_list_open()) {
+                let open = island.notice_list.clamp(0.0, 1.0);
+                for (row, (top, leave)) in island.notice_rows.iter().zip(island.notice_row_tops()) {
+                    let a = live_alpha * open * (1.0 - leave);
+                    if a <= 0.01 {
+                        continue;
+                    }
+                    let slide = leave * 28.0 - (1.0 - open) * 10.0;
+                    let (left, right) = (mid - w / 2.0 + slide, mid + w / 2.0 + slide);
+                    self.fill_round((left * scale, (top - (1.0 - open) * 8.0) * scale), (w * scale, crate::island::NOTICE_ROW_H * scale), 20.0 * scale, (0.0, 0.0, 0.0), a);
+                    self.notice_card(&row.notice, a, (left, right, top - (1.0 - open) * 8.0 + crate::island::NOTICE_ROW_H / 2.0), scale);
+                }
+            }
             for (id, (dx, dy), r) in island.side_buttons() {
-                let a = if id == 3 { idle_alpha * (1.0 - live_a) } else { live_alpha };
+                let a = match id {
+                    3 => idle_alpha * (1.0 - live_a),
+                    10..=14 => live_alpha * island.notice_list.clamp(0.0, 1.0),
+                    _ => live_alpha,
+                };
                 if a <= 0.01 {
                     continue;
                 }
@@ -796,7 +815,7 @@ impl Gfx {
                     -1 => (icons_data::CARET_LEFT, 17.0, if hot { self.look.hour } else { self.look.suffix }),
                     1 => (icons_data::CARET_RIGHT, 17.0, if hot { self.look.hour } else { self.look.suffix }),
                     2 => (icons_data::CARET_UP, 17.0, if hot { self.look.hour } else { self.look.suffix }),
-                    4 => (icons_data::CLOSE, 14.0, if hot { self.look.hour } else { self.look.suffix }),
+                    4 | 10..=14 => (icons_data::CLOSE, 14.0, if hot { self.look.hour } else { self.look.suffix }),
                     _ => (icons_data::DOWNLOAD, 16.0, ds::TEXT_2),
                 };
                 let (centre, radius) = (((mid + dx) * scale, (top + dy) * scale), r * scale);
@@ -1771,6 +1790,34 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(kind), sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
     }
 
+    /// The notification chip with its list open under it: `leave` is how far the second row has slid away, `hot` the button lit.
+    pub fn render_notice_list(scale: f32, leave: f32, hot: i8) -> (u32, u32, Vec<u8>) {
+        use crate::notifications::Notice;
+        let notice = |id: u32, app: &str, title: &str, body: &str| Notice { app: app.into(), title: title.into(), body: body.into(), id, aumid: String::new() };
+        let kind = crate::live::Kind::Notice(notice(1, "Messages", "Sana", "Are you free for a quick call at 3 this afternoon?"));
+        let mut island = island(Style::Notch, false);
+        island.live = Some(kind.size(island.closed_size()));
+        island.live_count = 1;
+        island.live_notice = true;
+        island.notice_list = 1.0;
+        island.arrow_hot = hot;
+        island.notice_rows = vec![
+            crate::stack::Row { notice: notice(2, "Mail", "Invoice 4021", "Your invoice for December is ready"), leave: 0.0 },
+            crate::stack::Row { notice: notice(3, "Calendar", "Standup in 5 minutes", ""), leave },
+            crate::stack::Row { notice: notice(4, "GodotHub", "Update available", "Version 1.4 is ready to install"), leave: 0.0 },
+        ];
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(false, "12:44");
+        motion.set_live(true);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(&kind), sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
+    }
+
     pub fn render_live(style: Style, scale: f32, kind: &crate::live::Kind) -> (u32, u32, Vec<u8>) {
         let mut island = island(style, false);
         island.live = Some(kind.size(island.closed_size()));
@@ -1931,6 +1978,8 @@ mod preview {
         shots.push(("settings_pill_big", render_settings_with(2.0, None, crate::settings::ui::Tab::Look, crate::settings::Settings { style: Style::Pill, pill_w: 340, pill_h: 80, pill_margin: 40, ..Default::default() })));
         shots.push(("settings_custom", render_settings_with(2.0, None, crate::settings::ui::Tab::Look, crate::settings::Settings { theme: 8, hue: 300, accent_time: true, show_date: false, ..Default::default() })));
         shots.push(("settings_display", render_settings_with(2.0, None, crate::settings::ui::Tab::Display, crate::settings::Settings { accent_time: true, hue: 300, theme: 8, ..Default::default() })));
+        shots.push(("notice_list", render_notice_list(2.0, 0.0, 11)));
+        shots.push(("notice_list_leaving", render_notice_list(2.0, 0.5, 0)));
         shots.push(("settings_city", render_settings_city(2.0)));
         shots.push(("settings_hover", render_settings(2.0, Some(crate::settings::ui::Control::Quit))));
         shots.push(("settings_hover_tab", render_settings_tab(2.0, Some(crate::settings::ui::Control::TabBehavior), crate::settings::ui::Tab::Look, 0)));

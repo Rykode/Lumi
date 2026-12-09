@@ -24,6 +24,9 @@ const BUTTON_DWELL: std::time::Duration = std::time::Duration::from_millis(500);
 const ARC_STEPS: usize = 16;
 /// How far the bottom ripples reach beyond the body, in DIPs: the window region leaves room for it.
 pub const WAVE_ROOM: f32 = 4.0;
+/// One row of the notification list and the room between rows, in DIPs.
+pub const NOTICE_ROW_H: f32 = 62.0;
+pub const NOTICE_ROW_GAP: f32 = 6.0;
 
 /// A point of the line along the bottom edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -136,6 +139,9 @@ pub struct Island {
     pub live_click: bool,
     /// The chip on show is a notification: it has a close button beside it.
     pub live_notice: bool,
+    /// The older notifications under the chip, and how far their list has opened (0 shut, 1 open).
+    pub notice_rows: Vec<crate::stack::Row>,
+    pub notice_list: f32,
     /// The colour of the AI tool that is working, and whether its wave still needs room round the notch.
     pub agent_color: (f32, f32, f32),
     pub agent_room: bool,
@@ -210,6 +216,8 @@ impl Island {
             live_downloads: 0,
             live_click: false,
             live_notice: false,
+            notice_rows: Vec::new(),
+            notice_list: 0.0,
             agent_color: (1.0, 1.0, 1.0),
             agent_room: false,
             update_ready: false,
@@ -323,6 +331,36 @@ impl Island {
         Some(((x, h / 2.0), r))
     }
 
+    /// Whether the list of older notifications under the chip is open enough to be used.
+    pub fn notice_list_open(&self) -> bool {
+        self.live.is_some() && self.live_notice && !self.expanded() && self.notice_list > 0.6 && !self.notice_rows.is_empty()
+    }
+
+    /// Where each row of the list sits: its top, from the top of the canvas, and how far it has slid away.
+    /// Rows that go give their room back as they slide, so the ones under them move up smoothly.
+    pub fn notice_row_tops(&self) -> Vec<(f32, f32)> {
+        let Some((_, h)) = self.live else { return Vec::new() };
+        let mut y = h + NOTICE_ROW_GAP;
+        self.notice_rows
+            .iter()
+            .map(|r| {
+                let at = y;
+                let ease = r.leave * r.leave * (3.0 - 2.0 * r.leave);
+                y += (NOTICE_ROW_H + NOTICE_ROW_GAP) * (1.0 - ease);
+                (at, r.leave)
+            })
+            .collect()
+    }
+
+    /// The row under the point `(dx, dy)` (DIPs from the notch's middle and top), when the list is open.
+    pub fn notice_row_at(&self, dx: f32, dy: f32) -> Option<usize> {
+        let (w, _) = self.live?;
+        if !self.notice_list_open() || dx.abs() > w / 2.0 {
+            return None;
+        }
+        self.notice_row_tops().iter().position(|&(top, leave)| leave < 0.3 && dy >= top && dy <= top + NOTICE_ROW_H)
+    }
+
     /// The round button that brings a put-away download back, beside the closed notch.
     pub fn restore_spot(&self) -> Option<((f32, f32), f32)> {
         if self.live.is_some() || !self.restore || self.expanded() {
@@ -350,7 +388,26 @@ impl Island {
         if let Some((spot, r)) = self.notice_spot() {
             out.push((4, spot, r));
         }
+        if let (Some((w, _)), true) = (self.live, self.notice_list_open()) {
+            let r = 15.0;
+            for (i, (top, leave)) in self.notice_row_tops().into_iter().enumerate().take(5) {
+                if leave < 0.3 {
+                    out.push((10 + i as i8, (w / 2.0 + 8.0 + 2.0 + r, top + NOTICE_ROW_H / 2.0), r));
+                }
+            }
+        }
         out
+    }
+
+    /// The block the open list of notifications covers, in pixels, so the pointer can go from the chip down the list.
+    pub fn notice_list_region(&self, scale: f32) -> Option<Vec<(f32, f32)>> {
+        let (w, h) = self.live?;
+        if !self.notice_list_open() {
+            return None;
+        }
+        let end = self.notice_row_tops().last().map_or(h, |&(top, _)| top + NOTICE_ROW_H) + 4.0;
+        let (mid, half) = (CANVAS_W / 2.0, w / 2.0 + 4.0);
+        Some(vec![((mid - half) * scale, (h - 6.0) * scale), ((mid + half) * scale, (h - 6.0) * scale), ((mid + half) * scale, end * scale), ((mid - half) * scale, end * scale)])
     }
 
     /// Outlines of the buttons beside the notch in pixels, for the window region, grown by `grow` and made

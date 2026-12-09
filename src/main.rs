@@ -476,6 +476,11 @@ fn main() -> Result<()> {
                 show_front_notice(hwnd, &mut live, &notices, now);
                 redraw = true;
             }
+            if !window::NOTICE_HOVER.get()
+                && let Some(left) = notices.remaining(now)
+            {
+                window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
+            }
             // The arrows of the live chip: a click moves to the next activity, resting on one keeps them all going.
             let nav = window::LIVE_NAV.take();
             match nav {
@@ -492,6 +497,13 @@ fn main() -> Result<()> {
                     }
                     redraw = true;
                 }
+                // The close button of a row in the list.
+                10..=14 => {
+                    if let Some(n) = with_island(|i| i.notice_rows.get((nav - 10) as usize).map(|r| r.notice.clone())) {
+                        close_notice(hwnd, &mut live, &mut notices, &n, now);
+                    }
+                    redraw = true;
+                }
                 // Bring it back, as it was last seen.
                 3 => {
                     if flow.bring_back(&mut live, &downloads::active(), now) {
@@ -504,6 +516,24 @@ fn main() -> Result<()> {
             if window::DL_DISMISS.take() {
                 redraw |= flow.dismiss(&mut live, &downloads::active(), now);
             }
+            // The list of older notifications opens while the pointer is on the chip, and slides rows away as they end.
+            if with_island(|i| i.live_notice) || notices.leaving() {
+                let rows = notices.rows(now);
+                motion.set_notices(window::NOTICE_HOVER.get() && !rows.is_empty());
+                let list_now = motion.notices.value;
+                let changed = with_island(|i| {
+                    let same = i.notice_rows == rows && (i.notice_list - list_now).abs() < 1e-4;
+                    i.notice_rows = rows;
+                    i.notice_list = list_now;
+                    !same
+                });
+                if changed {
+                    reshape = true;
+                    redraw = true;
+                }
+            } else if motion.notices.target != 0.0 {
+                motion.set_notices(false);
+            }
             // A click on a chip that has somewhere to go.
             if window::LIVE_CLICK.take() {
                 match live.kind() {
@@ -512,8 +542,10 @@ fn main() -> Result<()> {
                     Some(live::Kind::Limit { .. }) => open_page(dashboard::Page::Agents),
                     Some(live::Kind::Rain { .. }) => open_page(dashboard::Page::Dashboard),
                     // Opens the app it came from, and clears it.
-                    Some(live::Kind::Notice(n)) => {
-                        let n = n.clone();
+                    Some(live::Kind::Notice(front)) => {
+                        // The chip, or one of the rows under it.
+                        let row = window::NOTICE_ROW.replace(-1);
+                        let n = if row >= 0 { with_island(|i| i.notice_rows.get(row as usize).map(|r| r.notice.clone())).unwrap_or_else(|| front.clone()) } else { front.clone() };
                         notifications::open_app(&n);
                         close_notice(hwnd, &mut live, &mut notices, &n, now);
                     }
@@ -596,7 +628,7 @@ fn main() -> Result<()> {
             // Closed, the wave timer only serves the notch's bars, which the music setting can turn off.
             // A download chip keeps its bar moving, so it redraws on the same timer.
             let downloading = (live.active(Instant::now()) && matches!(live.kind(), Some(live::Kind::Download { .. }))) || with_island(|i| i.restore);
-            let moving_music = (playing && (stats_on || settings::get().music)) || downloading || working.is_some();
+            let moving_music = (playing && (stats_on || settings::get().music)) || downloading || working.is_some() || notices.leaving();
             if moving_music != wave_on {
                 wave_on = moving_music;
                 set_wave_timer(hwnd, wave_on);
@@ -720,7 +752,7 @@ fn show_front_notice(hwnd: HWND, live: &mut live::Live, notices: &stack::Stack, 
 
 /// Dismisses a notification here and in Windows' own list.
 fn close_notice(hwnd: HWND, live: &mut live::Live, notices: &mut stack::Stack, notice: &notifications::Notice, now: Instant) {
-    notices.dismiss(notice.id);
+    notices.dismiss(notice.id, now);
     notifications::remove_from_windows(notice.id);
     show_front_notice(hwnd, live, notices, now);
 }
@@ -739,6 +771,7 @@ fn region_of(i: &Island, scale: f32) -> Vec<Vec<(f32, f32)>> {
     let mut shapes = vec![i.outline(scale, 2.0 + island::WAVE_ROOM * i.look.wave.max(1.0) * scale + room)];
     shapes.extend(i.hot_zone(scale));
     shapes.extend(i.live_arrow_region(scale, 2.0));
+    shapes.extend(i.notice_list_region(scale));
     if i.floating() > 0.0 {
         shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0, i.update_ready));
     }

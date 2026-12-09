@@ -46,6 +46,25 @@ impl Gfx {
         }
     }
 
+    /// What a notification says, in a card whose sides are `left` and `right` and whose middle is `cy`.
+    pub(super) fn notice_card(&self, n: &crate::notifications::Notice, a: f32, (left, right, cy): (f32, f32, f32), scale: f32) {
+        let (look, fonts) = (&self.look, &self.fonts);
+        let p = |v: f32| v * scale;
+        self.chip_icon(icons_data::BELL, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ds::TEXT_2, a));
+        let room = right - 22.0 - (left + 50.0);
+        let app = self.fit_text(&n.app, &fonts.side_text, room, scale);
+        self.text_at(&app, &fonts.side_text, look.suffix, a, (p(left + 50.0), p(cy - 3.0)), Align::Left);
+        let title = self.fit_text(&n.title, &fonts.date, room, scale);
+        self.text_at(&title, &fonts.date, look.hour, a, (p(left + 50.0), p(cy + 14.0)), Align::Left);
+        if !n.body.is_empty() {
+            let used = self.measure(&title, &fonts.date) / scale + 8.0;
+            if room - used > 40.0 {
+                let body = self.fit_text(&n.body, &fonts.label, room - used, scale);
+                self.text_at(&body, &fonts.label, look.suffix, a, (p(left + 50.0 + used), p(cy + 14.0)), Align::Left);
+            }
+        }
+    }
+
     /// `w` and `h` are the notch's size while the activity shows; `a` fades the content.
     pub(super) fn live_activity(&self, kind: &Kind, a: f32, (mid, top): (f32, f32), (w, h): (f32, f32), scale: f32, time: f32) {
         if a <= 0.0 {
@@ -57,21 +76,7 @@ impl Gfx {
         let (left, right, cy) = (mid - w / 2.0, mid + w / 2.0, top + h / 2.0);
 
         match kind {
-            Kind::Notice(n) => {
-                self.chip_icon(icons_data::BELL, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ds::TEXT_2, a));
-                let room = right - 22.0 - (left + 50.0);
-                let app = self.fit_text(&n.app, &fonts.side_text, room, scale);
-                self.text_at(&app, &fonts.side_text, look.suffix, a, (p(left + 50.0), p(cy - 3.0)), Align::Left);
-                let title = self.fit_text(&n.title, &fonts.date, room, scale);
-                self.text_at(&title, &fonts.date, white, a, (p(left + 50.0), p(cy + 14.0)), Align::Left);
-                if !n.body.is_empty() {
-                    let used = self.measure(&title, &fonts.date) / scale + 8.0;
-                    if room - used > 40.0 {
-                        let body = self.fit_text(&n.body, &fonts.label, room - used, scale);
-                        self.text_at(&body, &fonts.label, look.suffix, a, (p(left + 50.0 + used), p(cy + 14.0)), Align::Left);
-                    }
-                }
-            }
+            Kind::Notice(n) => self.notice_card(n, a, (left, right, cy), scale),
             Kind::Download { name, bytes, total, speed, count, paused, idle } => {
                 self.chip_icon(icons_data::DOWNLOAD, (p(left + 27.0), p(cy - 2.0)), p(18.0), Ink::new(ds::TEXT_2, a));
                 let room = right - 22.0 - (left + 50.0);

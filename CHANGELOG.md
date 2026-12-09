@@ -5,6 +5,10 @@ GitHub release says.
 
 ## [Unreleased]
 
+### Added
+- Notifications you can act on: click one to open the app it came from (a minimised window is restored, an app that is not running is started) and clear it, also from Windows' own list; a round close button beside it clears it without opening anything. The pointer on a notification keeps it on screen and never opens the island
+- When several notifications arrive, the newest is the chip and the pointer on it opens a list of the others under the island, each with its own close button and its own time; a row slides away and fades when its time is up. Settings, Pop-ups, Notifications sets how long they stay (2 to 20 seconds) and how many the stack shows (3 to 5)
+
 ## [1.2.0] - 2026-12-09
 
 ### Changed

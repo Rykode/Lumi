@@ -19,6 +19,8 @@ pub struct Motion {
     pub sources: Spring,
     /// 1 while an AI tool is working: the wave beside the closed notch fades in with it.
     pub working: Spring,
+    /// 1 while the list of older notifications is open under the chip.
+    pub notices: Spring,
     /// 0 on the dashboard, 1 on the clipboard page: the two fade through each other.
     pub page: Spring,
     /// How each interactive part answers the pointer.
@@ -80,6 +82,7 @@ impl Motion {
             live: pop(0.0, 260.0, 32.0),
             sources: pop(0.0, 260.0, 32.0),
             working: pop(0.0, 120.0, 22.0),
+            notices: pop(0.0, 260.0, 32.0),
             agent: pop(0.0, 260.0, 32.0),
             bubbles: Bubbles::new(),
             hops: Vec::new(),
@@ -89,6 +92,10 @@ impl Motion {
 
     pub fn set_agent(&mut self, index: usize) {
         self.agent.target = index as f32;
+    }
+
+    pub fn set_notices(&mut self, open: bool) {
+        self.notices.target = if open { 1.0 } else { 0.0 };
     }
 
     pub fn set_working(&mut self, on: bool) {
@@ -147,7 +154,7 @@ impl Motion {
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music, &mut self.page, &mut self.live, &mut self.sources, &mut self.working, &mut self.agent]
+        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music, &mut self.page, &mut self.live, &mut self.sources, &mut self.working, &mut self.notices, &mut self.agent]
             .into_iter()
             .chain(self.bubbles.springs.iter_mut())
             .chain(self.hops.iter_mut())
@@ -170,6 +177,7 @@ impl Motion {
             && self.music.at_rest()
             && self.page.at_rest()
             && self.live.at_rest()
+            && self.notices.at_rest()
             && self.agent.at_rest()
             && self.bubbles.springs.iter().all(Spring::at_rest)
             && self.hops.iter().all(Spring::at_rest))

@@ -10,9 +10,27 @@ pub struct Item {
     pub until: Instant,
 }
 
+/// How long a row takes to slide away and fade.
+pub const LEAVE: Duration = Duration::from_millis(280);
+
+struct Leaving {
+    notice: Notice,
+    /// Where it was in the list under the chip.
+    slot: usize,
+    at: Instant,
+}
+
+/// A row of the list under the chip: a notification and how far it has gone (0 here, 1 gone).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub notice: Notice,
+    pub leave: f32,
+}
+
 #[derive(Default)]
 pub struct Stack {
     items: Vec<Item>,
+    leaving: Vec<Leaving>,
 }
 
 impl Stack {
@@ -24,17 +42,24 @@ impl Stack {
         self.items.truncate(cap.max(1));
     }
 
-    /// Lets go of what has run out. Returns the ones that went.
+    /// Lets go of what has run out. Returns the ones that went; the ones from the list slide away.
     pub fn expire(&mut self, now: Instant) -> Vec<Notice> {
         let mut gone = Vec::new();
+        let mut at = 0;
         self.items.retain(|i| {
             let alive = i.until > now;
             if !alive {
-                gone.push(i.notice.clone());
+                gone.push((at, i.notice.clone()));
             }
+            at += 1;
             alive
         });
-        gone
+        for (at, notice) in &gone {
+            if *at > 0 {
+                self.leaving.push(Leaving { notice: notice.clone(), slot: at - 1, at: now });
+            }
+        }
+        gone.into_iter().map(|(_, n)| n).collect()
     }
 
     /// Keeps all of them for at least `at_least` more, while the pointer is on them.
@@ -45,29 +70,50 @@ impl Stack {
     }
 
     /// Takes one out by its id.
-    pub fn dismiss(&mut self, id: u32) -> Option<Notice> {
+    pub fn dismiss(&mut self, id: u32, now: Instant) -> Option<Notice> {
         let at = self.items.iter().position(|i| i.notice.id == id)?;
-        Some(self.items.remove(at).notice)
+        let notice = self.items.remove(at).notice;
+        if at > 0 {
+            self.leaving.push(Leaving { notice: notice.clone(), slot: at - 1, at: now });
+        }
+        Some(notice)
+    }
+
+    /// The list under the chip: every notification but the newest, with the ones on their way out in their places.
+    pub fn rows(&mut self, now: Instant) -> Vec<Row> {
+        self.leaving.retain(|l| now.saturating_duration_since(l.at) < LEAVE);
+        let mut rows: Vec<Row> = self.items.iter().skip(1).map(|i| Row { notice: i.notice.clone(), leave: 0.0 }).collect();
+        let mut gone: Vec<&Leaving> = self.leaving.iter().collect();
+        gone.sort_by_key(|l| l.slot);
+        for l in gone {
+            let leave = (now.saturating_duration_since(l.at).as_secs_f32() / LEAVE.as_secs_f32()).clamp(0.0, 1.0);
+            rows.insert(l.slot.min(rows.len()), Row { notice: l.notice.clone(), leave });
+        }
+        rows
+    }
+
+    /// Whether a row is still sliding away.
+    pub fn leaving(&self) -> bool {
+        !self.leaving.is_empty()
+    }
+
+    /// How long until the next notification runs out.
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
+        self.items.iter().map(|i| i.until.saturating_duration_since(now)).min()
     }
 
     pub fn front(&self) -> Option<&Item> {
         self.items.first()
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn items(&self) -> &[Item] {
         &self.items
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.items.len()
-    }
-
-    /// Fewer than the cap after the setting was lowered.
-    #[allow(dead_code)]
-    pub fn trim(&mut self, cap: usize) {
-        self.items.truncate(cap.max(1));
     }
 }
 
@@ -106,12 +152,31 @@ mod tests {
     }
 
     #[test]
+    fn the_list_holds_all_but_the_newest_and_a_row_slides_away_in_its_place() {
+        let (mut s, t) = (Stack::default(), Instant::now());
+        for id in 1..=3 {
+            s.push(notice(id), t, Duration::from_secs(5), 5);
+        }
+        let ids = |rows: &[Row]| rows.iter().map(|r| r.notice.id).collect::<Vec<_>>();
+        assert_eq!(ids(&s.rows(t)), [2, 1]);
+        s.dismiss(2, t);
+        let rows = s.rows(t + Duration::from_millis(140));
+        assert_eq!(ids(&rows), [2, 1], "it keeps its place while it goes");
+        assert!(rows[0].leave > 0.4 && rows[0].leave < 0.6 && rows[1].leave == 0.0);
+        assert!(s.leaving());
+        assert_eq!(ids(&s.rows(t + LEAVE)), [1], "then it is gone");
+        assert!(!s.leaving());
+        s.dismiss(3, t);
+        assert!(!s.leaving(), "the newest is the chip, which fades by itself");
+    }
+
+    #[test]
     fn dismissing_takes_one_out_by_id() {
         let (mut s, now) = (Stack::default(), Instant::now());
         s.push(notice(1), now, Duration::from_secs(5), 5);
         s.push(notice(2), now, Duration::from_secs(5), 5);
-        assert_eq!(s.dismiss(1).map(|n| n.id), Some(1));
-        assert!(s.dismiss(1).is_none());
+        assert_eq!(s.dismiss(1, now).map(|n| n.id), Some(1));
+        assert!(s.dismiss(1, now).is_none());
         assert_eq!(s.front().unwrap().notice.id, 2);
     }
 }
