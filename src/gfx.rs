@@ -20,6 +20,7 @@ mod dashboard;
 pub use dashboard::settings_ui::SettingsScene;
 mod icons;
 mod live_ui;
+mod poster;
 use icons::Ink;
 mod icons_data;
 
@@ -721,13 +722,18 @@ impl Gfx {
             if music > 0.01 {
                 // Its middle sits a little above the top edge, so only the lower part shows, and it ends well
                 // short of the bottom of the notch.
-                self.now_playing(media, music * idle_alpha, (mid, top - 7.0), top, 2.0 * (island.collapsed_height() - 2.0), scale, idle_pose);
+                self.now_playing(media, music * idle_alpha, (mid, top - 7.0), top, 2.0 * (island.collapsed_height().min(40.0) - 2.0), scale, idle_pose);
             }
-            self.time(&clock.time, &self.fonts.idle, idle_alpha, (px(mid), px(idle_base)), idle_pose, &hops);
+            let poster = island.look.poster && island.style == Style::Notch;
+            if poster {
+                self.poster_idle(scene, idle_alpha, (mid, top), idle_pose, scale);
+            } else {
+                self.time(&clock.time, &self.fonts.idle, idle_alpha, (px(mid), px(idle_base)), idle_pose, &hops);
+            }
             // Fully bright at rest, fading only if the body is narrower than that.
             let fade_side = |center: f32, width: f32| ((half - center.abs() - width / 2.0 - 2.0) / 8.0).clamp(0.0, 1.0);
             // Only the notch is wide enough; the pill keeps just the time.
-            if let (true, true, Style::Notch, Report::Ready(w)) = (self.look.flanks && crate::settings::get().flanks, true, island.style, report) {
+            if let (false, true, true, Style::Notch, Report::Ready(w)) = (poster, self.look.flanks && crate::settings::get().flanks, true, island.style, report) {
                 // The date and weather keep their place relative to the notch's width.
                 let (base, offset) = (idle_base - 0.3, (58.0 + (island.collapsed_size().0 - 180.0) * 0.5).max(52.0));
                 let dim = idle_alpha * 0.9;
@@ -989,6 +995,10 @@ struct Fonts {
     temp: Font,
     side_text: Font,
     side_num: Font,
+    poster_time: Font,
+    poster_day: Font,
+    poster_num: Font,
+    poster_temp: Font,
     greeting: Font,
     label: Font,
     track: Font,
@@ -1027,6 +1037,10 @@ impl Fonts {
             temp: numerals(300.0, 34.0)?,
             side_text: words(500.0, 11.0)?,
             side_num: numerals(500.0, 12.0)?,
+            poster_time: font(&f6, w!("Segoe UI Black"), 900.0, 27.0 * scale)?,
+            poster_day: font(&f6, w!("Segoe UI Black"), 900.0, 14.0 * scale)?,
+            poster_num: font(&f6, w!("Segoe UI Black"), 900.0, 17.0 * scale)?,
+            poster_temp: font(&f6, w!("Segoe UI Black"), 900.0, 19.0 * scale)?,
             greeting: words(500.0, 12.0)?,
             label: words(400.0, 12.0)?,
             track: words(500.0, 14.0)?,
@@ -1769,6 +1783,7 @@ mod preview {
             shots.push(("live_muted", render_live(Style::Notch, 3.0, &Kind::Volume { level: 0.62, muted: true })));
             shots.push(("live_volume_pill", render_live(Style::Pill, 3.0, &Kind::Volume { level: 0.2, muted: false })));
         }
+        shots.push(("poster", render_look(false, 3.0, crate::island::Appearance { poster: true, ..Default::default() })));
         shots.push(("nudge", render_look(false, 3.0, crate::island::Appearance { autohide: true, ..Default::default() })));
         shots.push(("slide_dip", render_slide_dip(2.0, 6.0, 1.0)));
         shots.push(("slide_dip_round", render_slide_dip(2.0, 6.0, 1.5)));

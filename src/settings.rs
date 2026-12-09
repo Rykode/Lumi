@@ -212,6 +212,7 @@ impl Settings {
             bounce: self.bounce as f32 / 100.0,
             wave: self.wave as f32 / 100.0,
             autohide: self.autohide,
+            poster: true,
         }
     }
 }
@@ -365,7 +366,7 @@ mod tests {
         assert_eq!(a.notch.0, 200.0);
         assert_eq!(a.corner, 0.5);
         assert_eq!(a.bounce, 1.0);
-        assert_eq!(Settings::default().appearance(), crate::island::Appearance::default());
+        assert_eq!(Settings::default().appearance(), crate::island::Appearance { poster: true, ..Default::default() });
     }
 
     #[test]

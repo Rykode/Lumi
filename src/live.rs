@@ -72,7 +72,8 @@ impl Kind {
             _ => 4.0,
         };
         // Always clearly wider than the closed notch, whatever size the user chose.
-        (width.max(closed.0 + 60.0), closed.1 + extra)
+        // The chips are laid out for a notch about this tall; a taller closed notch (the stacked clock) keeps its own height.
+        (width.max(closed.0 + 60.0), (closed.1.min(40.0) + extra).max(closed.1 + 4.0))
     }
 }
 
