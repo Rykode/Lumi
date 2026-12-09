@@ -123,6 +123,7 @@ To make a release:
 - A quick launcher and pinned apps on the dashboard
 - Controls for downloads (pause, cancel, open) and a history of notifications
 - Notifications you can click (to open or focus the app they came from), a setting for how long they stay, and a stack of up to 3 to 5 that opens into a list with a close button for each
+- Notification sounds and extras Windows' own notifications lack: rules per app (hide, quiet, important), quiet times and snooze, grouping repeats
 - Quick Claude chats in the island with the Haiku model, pinnable across restarts
 - A phone link: scan a QR code, then drag files or text between the PC and the phone's browser
 
