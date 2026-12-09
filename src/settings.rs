@@ -100,7 +100,7 @@ impl Default for Settings {
             pill_w: 220,
             pill_h: 52,
             pill_margin: 8,
-            corner: 100,
+            corner: 300,
             bounce: 50,
             wave: 100,
             theme: 0,
@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(a.notch.0, 200.0);
         assert_eq!(a.corner, 0.5);
         assert_eq!(a.bounce, 1.0);
-        assert_eq!(Settings::default().appearance(), crate::island::Appearance { notch: (220.0, 45.0), pill: (220.0, 52.0), ..Default::default() });
+        assert_eq!(Settings::default().appearance(), crate::island::Appearance { notch: (220.0, 45.0), pill: (220.0, 52.0), corner: 3.0, ..Default::default() });
     }
 
     #[test]
