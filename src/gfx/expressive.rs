@@ -9,10 +9,12 @@ const COLON: f32 = 12.0;
 const ICON: f32 = 22.0;
 /// The room between the icon and the temperature, and between the weekday and the date number.
 const NEAR: f32 = 6.0;
+/// The room between the weekday's dot and the date number.
+const DOT_GAP: f32 = 1.0;
 /// The room between the date and the time, and between the time and the weather.
 const GAP: f32 = 10.0;
 /// The longest the date may be, in DIPs, to fit the notch's height.
-const DATE_MAX: f32 = 40.0;
+const DATE_MAX: f32 = 44.0;
 
 type Rgb = (f32, f32, f32);
 
@@ -46,12 +48,12 @@ impl Gfx {
         let sides = look.flanks && crate::settings::get().flanks;
         let day = String::from_utf16_lossy(&clock.day);
         let (name, number) = day.split_once(' ').unwrap_or((day.as_str(), ""));
-        let mut letters = name.trim_end_matches('.').chars();
-        let name: Vec<u16> = letters.next().map(|c| c.to_uppercase().chain(letters.flat_map(char::to_lowercase)).collect::<String>()).unwrap_or_default().encode_utf16().collect();
-        let number: Vec<u16> = number.encode_utf16().collect();
+        // The weekday's first letter and a dot, then the date with two digits: W.09
+        let name: Vec<u16> = name.chars().next().map(|c| format!("{}.", c.to_uppercase())).unwrap_or_default().encode_utf16().collect();
+        let number: Vec<u16> = format!("{number:0>2}").encode_utf16().collect();
         let (name_w, number_w) = (wide(&name, &fonts.m3_date), wide(&number, &fonts.m3_date));
         // The date reads upwards, so it is as wide as its letters are tall; if it is too long for the height it shrinks.
-        let date_len = name_w + NEAR + number_w;
+        let date_len = name_w + DOT_GAP + number_w;
         let date_f = (DATE_MAX / date_len).min(1.0);
         let date_w = cap(&fonts.m3_date) * date_f;
         let weather = match scene.report {
@@ -89,7 +91,7 @@ impl Gfx {
             self.set_matrix(Matrix3x2 { m11: 0.0, m12: -f * p.m11, m21: f * p.m22, m22: 0.0, m31: (pivot.0 - f * pivot.1) * p.m11 + p.m31, m32: (pivot.1 + f * pivot.0) * p.m22 + p.m32 });
             let start = pivot.0 - px(date_len) / 2.0;
             self.text_at(&name, &fonts.m3_date, LABEL, alpha, (start, pivot.1), Align::Left);
-            self.text_at(&number, &fonts.m3_date, TEXT, alpha, (start + px(name_w + NEAR), pivot.1), Align::Left);
+            self.text_at(&number, &fonts.m3_date, TEXT, alpha, (start + px(name_w + DOT_GAP), pivot.1), Align::Left);
             self.set_pose_at(centre, pose);
         }
 
