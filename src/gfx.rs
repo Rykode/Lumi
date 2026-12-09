@@ -713,10 +713,6 @@ impl Gfx {
                 } else {
                     self.color((0.0, 0.0, 0.0), a);
                     self.ctx.FillEllipse(&body, &self.brush);
-                    // A faint rim keeps the black disc visible on a dark wallpaper, as on the settings button.
-                    self.color(self.look.track, a * 0.7);
-                    let rim = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
-                    self.ctx.DrawEllipse(&rim, &self.brush, scale, None::<&ID2D1StrokeStyle>);
                 }
                 if id == 2 {
                     // The button that puts the download away is a little digital clock, like the one in the notch:

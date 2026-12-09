@@ -8,7 +8,7 @@ GitHub release says.
 ## [1.2.0] - 2026-12-09
 
 ### Changed
-- A new look across the whole app, professional and minimal: one neutral graphite ramp with hairline borders, a single accent
+- A new look across the whole app, professional and minimal: one neutral graphite ramp without outlines, a single accent
   (the theme only changes the accent), figures in a monospaced face, thin line icons, small rounded controls, no glows and no
   bounce. This replaces the earlier Material 3 Expressive look
 - The theme colours are now named by their accent (Blue, Teal, Green, Orange, Pink, Violet, Yellow, Silver)

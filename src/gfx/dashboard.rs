@@ -161,7 +161,6 @@ impl Gfx {
         self.set_matrix(m);
         let radius = self.r_card() * o.scale;
         self.fill_round((x, y), size, radius, fill, alpha);
-        self.rim((x, y), size, radius, ds::HAIRLINE, alpha);
         m
     }
 

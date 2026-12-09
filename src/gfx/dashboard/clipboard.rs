@@ -30,10 +30,6 @@ impl Gfx {
         let (center, radius) = (o.at(cx, cy), r * o.scale);
         self.set_matrix(pose_matrix(center, Pose { scale: ((0.9 + 0.1 * a) * bubble).max(0.2), dy: 0.0 }));
         self.disc(center, radius, ds::BG, a);
-        // A hairline keeps the black disc visible on a dark wallpaper.
-        self.color(ds::HAIRLINE, a);
-        let rim = D2D1_ELLIPSE { point: Vector2 { x: center.0, y: center.1 }, radiusX: radius - 0.5, radiusY: radius - 0.5 };
-        unsafe { self.ctx.DrawEllipse(&rim, &self.brush, 1.0, None::<&ID2D1StrokeStyle>) };
         let hot = Self::hover_of(scene, Target::Floating(f));
         self.glyph(icons_data::GEAR, center, 20.0 * o.scale, Ink::new(Self::mix3(ds::TEXT_2, ds::TEXT, hot), a));
         self.clear_pose();

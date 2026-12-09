@@ -34,7 +34,6 @@ impl Gfx {
             self.fill_round((p(-g), p(-g + 5.0)), (p(w + 2.0 * g), p(h + 2.0 * g)), p(radius + g), (0.0, 0.0, 0.0), 0.03 * alpha);
         }
         self.fill_round((0.0, 0.0), (p(w), p(h)), p(radius), body, alpha);
-        self.rim((0.0, 0.0), (p(w), p(h)), p(radius), ds::HAIRLINE, alpha);
     }
 
     pub(super) fn dot(&self, (x, y): (f32, f32), radius: f32, rgb: Rgb, alpha: f32) {
@@ -205,7 +204,6 @@ impl Gfx {
         for group in &layout.groups {
             self.text_at(&utf16(group.title), &fonts.greeting, ds::TEXT_2, 1.0, at(group.heading.x + 4.0, group.heading.y + 19.0), Align::Left);
             self.fill_round(at(group.card.x, group.card.y), size(&group.card), p(ds::R_CARD), ds::SURFACE, 1.0);
-            self.rim(at(group.card.x, group.card.y), size(&group.card), p(ds::R_CARD), ds::HAIRLINE, 1.0);
 
             for (i, row) in group.rows.iter().enumerate() {
                 let r = row.rect;
@@ -263,7 +261,6 @@ impl Gfx {
                     Widget::Segmented(left, left_text, _, right_text) => {
                         let t = if left == Control::Notch { motion.style.value } else { motion.unit.value }.clamp(0.0, 1.0);
                         self.fill_round(at(wr.x, wr.y), size(&wr), p(ds::R_CONTROL), ds::BG, 1.0);
-                        self.rim(at(wr.x, wr.y), size(&wr), p(ds::R_CONTROL), ds::HAIRLINE, 1.0);
                         let half = wr.w / 2.0;
                         self.fill_round(at(wr.x + 2.0 + t * (half - 2.0), wr.y + 2.0), (p(half - 2.0), p(wr.h - 4.0)), p(ds::R_CONTROL - 2.0), ds::SURFACE_SEL, 1.0);
                         let baseline = wr.y + wr.h / 2.0 + 4.0;
@@ -330,10 +327,7 @@ impl Gfx {
 
         let q = layout.quit;
         pose(&q, Control::Quit);
-        if lit(Control::Quit) {
-            self.fill_round(at(q.x, q.y), size(&q), p(ds::R_CONTROL), DANGER, 1.0);
-        }
-        self.rim(at(q.x, q.y), size(&q), p(ds::R_CONTROL), ds::HAIRLINE, 1.0);
+        self.fill_round(at(q.x, q.y), size(&q), p(ds::R_CONTROL), if lit(Control::Quit) { DANGER } else { ds::SURFACE }, 1.0);
         self.text_at(&utf16("Quit Lumi"), &fonts.date, DANGER_INK, 1.0, at(q.x + q.w / 2.0, q.y + q.h / 2.0 + 4.5), Align::Center);
         self.clear_pose();
 

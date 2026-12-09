@@ -42,7 +42,6 @@ impl Gfx {
 
         // The left panel: the logo, the name and the version.
         self.fill_round(at(16.0, 16.0), at(196.0, H - 32.0), p(ds::R_CARD), ds::SURFACE, 1.0);
-        self.rim(at(16.0, 16.0), at(196.0, H - 32.0), p(ds::R_CARD), ds::HAIRLINE, 1.0);
         let logo = at(114.0, 124.0);
         self.fill_round((logo.0 - p(28.0), logo.1 - p(28.0)), at(56.0, 56.0), p(14.0), ds::SURFACE_SEL, 1.0);
         match model.screen {
@@ -69,7 +68,6 @@ impl Gfx {
             let r = model.toggle_rect();
             let lit = hover == Some(btn);
             self.fill_round(at(r.x, r.y), at(r.w, r.h), p(ds::R_CONTROL), if lit { ds::SURFACE_UP } else { ds::SURFACE }, 1.0);
-            self.rim(at(r.x, r.y), at(r.w, r.h), p(ds::R_CONTROL), ds::HAIRLINE, 1.0);
             self.text_at(&utf16(label), &fonts.label, if lit { ds::TEXT } else { ds::TEXT_2 }, 1.0, at(r.x + 16.0, r.y + r.h / 2.0 + 4.0), Align::Left);
             let track = Rect { x: r.x + r.w - 16.0 - 36.0, y: r.y + (r.h - 20.0) / 2.0, w: 36.0, h: 20.0 };
             self.switch_track(&track, if on { 1.0 } else { 0.0 }, scale);
