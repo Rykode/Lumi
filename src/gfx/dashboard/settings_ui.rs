@@ -283,8 +283,10 @@ impl Gfx {
                             self.text_at(&utf16(&text), &fonts.label, rgb, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
                         }
                         pose(&wr, control);
-                        self.fill_round(at(wr.x, wr.y), size(&wr), p(wr.h / 2.0), CHIP, 1.0);
-                        self.text_at(&utf16(text), &fonts.side_text, white, 1.0, at(wr.x + wr.w / 2.0, wr.y + wr.h / 2.0 + 4.0), Align::Center);
+                        // The support button is red, like Quit.
+                        let (fill, ink) = if control == Control::Support { (DANGER, DANGER_INK) } else { (CHIP, white) };
+                        self.fill_round(at(wr.x, wr.y), size(&wr), p(wr.h / 2.0), fill, 1.0);
+                        self.text_at(&utf16(text), &fonts.side_text, ink, 1.0, at(wr.x + wr.w / 2.0, wr.y + wr.h / 2.0 + 4.0), Align::Center);
                         self.clear_pose();
                     }
                 }

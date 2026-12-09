@@ -471,7 +471,8 @@ const ABOUT: &[Band] = &[&[&[
         "Updates",
         &[("Check when Lumi starts", Widget::Toggle(Control::CheckUpdates)), ("Check for updates", Widget::Button(Control::CheckNow, "Check")), ("Install the update", Widget::Button(Control::InstallUpdate, "Update"))],
     ),
-    ("About", &[("Release notes", Widget::Button(Control::ReleaseNotes, "Open")), ("Support Lumi on Patreon", Widget::Button(Control::Support, "Support"))]),
+    ("About", &[("Release notes", Widget::Button(Control::ReleaseNotes, "Open"))]),
+    ("Support", &[("Support Lumi on Patreon", Widget::Button(Control::Support, "Support"))]),
 ]]];
 
 fn bands_of(tab: Tab) -> &'static [Band] {
