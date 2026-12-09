@@ -132,6 +132,14 @@ impl Live {
         self.prune(now);
     }
 
+    /// Ends the download chip now, without putting it away (another download may take its place).
+    pub fn drop_downloads(&mut self, now: Instant) {
+        for slot in self.slots.iter_mut().filter(|s| matches!(s.kind, Kind::Download { .. })) {
+            slot.until = now;
+        }
+        self.prune(now);
+    }
+
     /// Lets the download chip come back (the caller shows it again).
     pub fn unpark(&mut self) {
         self.parked = false;

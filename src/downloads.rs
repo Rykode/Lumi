@@ -31,7 +31,7 @@ const PAUSE_AFTER: Duration = Duration::from_secs(6);
 /// A paused download is kept in view this long before it is let go.
 const PAUSE_KEEP: Duration = Duration::from_secs(600);
 /// A download whose file has gone missing (and is not finished) is kept in view this long, in case it comes back.
-const MISS_KEEP: Duration = Duration::from_secs(15);
+const MISS_KEEP: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -173,9 +173,18 @@ pub struct Tracker {
     seen_first: bool,
     /// The sizes of files that are not partial ones, to see which are growing.
     sizes: HashMap<String, u64>,
+    /// Downloads the user sent away, with what had arrived: they stay out of sight until they move.
+    dismissed: HashMap<String, u64>,
 }
 
 impl Tracker {
+    /// Hides a download until it moves again (a leftover file that is not really a download any more).
+    pub fn dismiss(&mut self, key: &str) {
+        if let Some(t) = self.known.get(key) {
+            self.dismissed.insert(key.to_string(), t.shown);
+        }
+    }
+
     /// Takes a scan: the downloads under way, and the names that were under way but are no longer.
     /// `written` says how many bytes a program has written in all so far.
     /// `filled` says how much of a reserved file has been written, 0 to 1, if it can tell.
@@ -297,6 +306,10 @@ impl Tracker {
             false
         });
         active.extend(ghosts);
+        // What was sent away stays away until it has moved.
+        self.dismissed.retain(|key, at| active.iter().any(|i| &i.key == key && i.bytes == *at));
+        let hidden = &self.dismissed;
+        active.retain(|i| !hidden.contains_key(&i.key));
         (active, gone)
     }
 }
@@ -356,6 +369,18 @@ fn written_by(exe: &str) -> Option<u64> {
         let _ = CloseHandle(snapshot);
     }
     total
+}
+
+static DISMISSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Sends a download away from the notch until it moves again.
+pub fn dismiss(key: &str) {
+    if let Ok(mut d) = DISMISSED.lock() {
+        d.push(key.to_string());
+    }
+    if let Ok(mut a) = ACTIVE.lock() {
+        a.retain(|i| i.key != key);
+    }
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -680,6 +705,11 @@ pub fn start(hwnd: HWND) {
             let dirs = watched();
             let now = SystemTime::now();
             let seen: Vec<Seen> = dirs.iter().flat_map(|d| scan(d, now)).collect();
+            if let Ok(mut sent) = DISMISSED.lock() {
+                for key in sent.drain(..) {
+                    tracker.dismiss(&key);
+                }
+            }
             let (mut active, gone) = tracker.update(Instant::now(), &seen, &written_by, &|seen: &Seen| written_fraction(&seen.path, seen.bytes));
             // The ones going come first, the biggest first, then the paused.
             active.sort_by_key(|i| (i.paused, std::cmp::Reverse(i.bytes)));
@@ -844,6 +874,24 @@ mod tests {
         assert!(stop.paused && stop.speed == 0.0, "the one that does not is paused");
         assert!(run.speed > 7_000_000.0, "it has the manager's whole speed, not half: {}", run.speed);
         assert_eq!(last[0].name, "run.iso", "the going one comes first");
+    }
+
+    #[test]
+    fn a_download_sent_away_stays_away_until_it_moves() {
+        let mut t = Tracker::default();
+        let t0 = Instant::now();
+        let none = |_: &str| None;
+        let file = |bytes| [seen("a.zip", bytes, true, None)];
+        let (a, _) = t.update(t0, &file(1_000), &none, &no_look);
+        t.dismiss(&a[0].key);
+        let (a, _) = t.update(t0 + Duration::from_secs(1), &file(1_000), &none, &no_look);
+        assert!(a.is_empty(), "hidden");
+        let (a, _) = t.update(t0 + Duration::from_secs(30), &file(1_000), &none, &no_look);
+        assert!(a.is_empty(), "and still hidden when it has only sat there");
+        let (a, _) = t.update(t0 + Duration::from_secs(31), &file(5_000), &none, &no_look);
+        assert_eq!(a.len(), 1, "it comes back once it moves");
+        let (a, _) = t.update(t0 + Duration::from_secs(32), &file(6_000), &none, &no_look);
+        assert_eq!(a.len(), 1, "and stays");
     }
 
     #[test]

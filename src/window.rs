@@ -39,6 +39,7 @@ thread_local! {
     /// The arrow of the live chip that was clicked (-1, 1), and the pointer resting on one.
     pub static LIVE_NAV: Cell<i32> = const { Cell::new(0) };
     pub static DL_STEP: Cell<i32> = const { Cell::new(0) };
+    pub static DL_DISMISS: Cell<bool> = const { Cell::new(false) };
     pub static LIVE_HOLD: Cell<bool> = const { Cell::new(false) };
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static DOWNLOAD_TICK: Cell<bool> = const { Cell::new(false) };
@@ -802,7 +803,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             WM_RBUTTONUP => {
-                with_island(|i| i.pinned = !i.pinned);
+                // On the download chip a right click sends that download away; anywhere else it pins the island.
+                if with_island(|i| !i.expanded() && i.live_downloads > 0) {
+                    DL_DISMISS.set(true);
+                } else {
+                    with_island(|i| i.pinned = !i.pinned);
+                }
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TYPING_TIMER => {
@@ -1065,6 +1071,22 @@ mod tests {
         with_island(|i| i.live_downloads = 1);
         wheel(-120);
         assert_eq!(DL_STEP.take(), 0, "one download has nothing to scroll");
+        // A right click on the chip sends the download away; it does not pin the island.
+        with_island(|i| {
+            i.live_downloads = 2;
+            i.pinned = false;
+        });
+        unsafe {
+            SendMessageW(hwnd, WM_RBUTTONUP, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        assert!(DL_DISMISS.take());
+        assert!(!with_island(|i| i.pinned));
+        with_island(|i| i.live_downloads = 0);
+        unsafe {
+            SendMessageW(hwnd, WM_RBUTTONUP, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        assert!(with_island(|i| i.pinned) && !DL_DISMISS.take(), "elsewhere it pins as ever");
+        with_island(|i| i.pinned = false);
         // Hovering the download chip leaves the island shut; a click opens it.
         with_island(|i| {
             i.live_downloads = 2;

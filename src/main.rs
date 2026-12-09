@@ -377,6 +377,9 @@ fn main() -> Result<()> {
                 }
                 dir => redraw |= live.step(dir, now),
             }
+            if window::DL_DISMISS.take() {
+                redraw |= flow.dismiss(&mut live, &downloads::active(), now);
+            }
             let dl_step = window::DL_STEP.take();
             if dl_step != 0 {
                 redraw |= flow.scroll(&mut live, &downloads::active(), dl_step, now);

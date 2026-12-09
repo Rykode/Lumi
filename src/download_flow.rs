@@ -21,11 +21,13 @@ pub struct Flow {
     decided: bool,
     /// Put away at start only because everything looked paused.
     auto_parked: bool,
+    /// The download that was last put on show.
+    shown: Option<String>,
 }
 
 impl Flow {
     pub fn new(born: Instant) -> Self {
-        Flow { born, pick: None, first_seen: None, decided: false, auto_parked: false }
+        Flow { born, pick: None, first_seen: None, decided: false, auto_parked: false, shown: None }
     }
 
     /// The download to show: the one scrolled to (else the first), moved by `step`, round and round.
@@ -41,6 +43,7 @@ impl Flow {
         let idle = items.iter().filter(|i| i.paused).count();
         let to = if step == 0 { at.unwrap_or(0) } else { (at.unwrap_or(0) as i32 + step).rem_euclid(count as i32) as usize };
         let item = items.get(to)?.clone();
+        self.shown = Some(item.key.clone());
         if step != 0 {
             self.pick = Some(item.key.clone());
         }
@@ -87,6 +90,24 @@ impl Flow {
                 true
             }
             None => false,
+        }
+    }
+
+    /// The user sends the download on show away; the next one, if there is one, takes its place.
+    pub fn dismiss(&mut self, live: &mut Live, items: &[Item], now: Instant) -> bool {
+        let Some(key) = self.shown.take() else {
+            return false;
+        };
+        self.pick = None;
+        crate::downloads::dismiss(&key);
+        live.drop_downloads(now);
+        let rest: Vec<Item> = items.iter().filter(|i| i.key != key).cloned().collect();
+        match self.kind(&rest, 0) {
+            Some(kind) => {
+                live.show(kind, now);
+                true
+            }
+            None => true,
         }
     }
 
@@ -163,6 +184,22 @@ mod tests {
         flow.scroll(&mut live, &[a(24, false), b(8, true)], 1, at(24));
         flow.tick(&mut live, &[a(25, false)], at(25));
         assert_eq!(on_show(&live, at(25)), Some((1, false, 0)));
+    }
+
+    #[test]
+    fn sending_the_download_on_show_away_brings_up_the_next() {
+        let t0 = Instant::now();
+        let (mut flow, mut live) = (Flow::new(t0), Live::default());
+        let at = |s: u64| t0 + Duration::from_secs(60 + s);
+        let items = [item("a.zip", 9, false), item("b.zip", 5, true)];
+        flow.tick(&mut live, &items, at(0));
+        assert_eq!(on_show(&live, at(0)), Some((2, false, 1)));
+        assert!(flow.dismiss(&mut live, &items, at(1)));
+        // The paused one is what is left.
+        assert_eq!(on_show(&live, at(1)), Some((1, true, 1)));
+        assert!(flow.dismiss(&mut live, &items[1..], at(2)));
+        assert!(on_show(&live, at(2)).is_none(), "nothing is left to show");
+        assert!(!flow.dismiss(&mut live, &[], at(3)), "and nothing more to send away");
     }
 
     #[test]
