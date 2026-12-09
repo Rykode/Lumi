@@ -19,6 +19,7 @@ GitHub release says.
 - The installer, the settings window and the lists that open from Settings follow the same look
 
 ### Added
+- A wave beside the closed notch while an AI tool is working: it runs along the outside of both side edges in the tool's own colour (Claude orange, OpenCode near white, Codex green, Antigravity blue). Lumi sees that a tool is working when its logs are being written to. Turn it off in Settings, Agents ("Wave when an agent works")
 - A Support button in Settings, About opens Lumi's Patreon page
 - Lumi is released under the MIT License
 

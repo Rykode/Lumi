@@ -134,6 +134,9 @@ pub struct Island {
     pub live_downloads: usize,
     /// The chip on show can be clicked: it opens something instead of the island.
     pub live_click: bool,
+    /// The colour of the AI tool that is working, and whether its wave still needs room round the notch.
+    pub agent_color: (f32, f32, f32),
+    pub agent_room: bool,
     /// A newer version is waiting: the update button shows under the gear.
     pub update_ready: bool,
     pub live_index: usize,
@@ -163,6 +166,9 @@ pub struct Island {
     pub app_hide: bool,
 }
 
+/// A line through points, in pixels.
+pub type Path = Vec<(f32, f32)>;
+
 impl Island {
     pub fn new(style: Style) -> Self {
         Self::with_look(style, Appearance::default())
@@ -189,6 +195,8 @@ impl Island {
             live_count: 0,
             live_downloads: 0,
             live_click: false,
+            agent_color: (1.0, 1.0, 1.0),
+            agent_room: false,
             update_ready: false,
             live_index: 0,
             arrow_hot: 0,
@@ -512,6 +520,35 @@ impl Island {
             .collect()
     }
 
+    /// The two side edges of the closed body, each from the top down, in pixels, `grow` pixels out from the
+    /// body: the ear, the wall and the bottom corner, so something can run along the outside of it.
+    pub fn side_paths(&self, scale: f32, grow: f32) -> (Path, Path) {
+        let (l, _, r, b) = self.rect();
+        let (l, r, b) = (l * scale - grow, r * scale + grow, b * scale + grow);
+        let (radius, ear) = self.corners();
+        let ear = ear.min(self.h.value.max(0.0)) * scale;
+        let radius = (radius * scale + grow).min((r - l) / 2.0).min(b / 2.0);
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        match self.style {
+            Style::Pill => {
+                let t = -grow;
+                arc(&mut left, (l + radius, t + radius), radius, PI * 1.5, PI);
+                arc(&mut left, (l + radius, b - radius), radius, PI, FRAC_PI_2);
+                arc(&mut right, (r - radius, t + radius), radius, PI * 1.5, PI * 2.0);
+                arc(&mut right, (r - radius, b - radius), radius, 0.0, FRAC_PI_2);
+            }
+            Style::Notch => {
+                let (l0, r0) = (l + grow, r - grow);
+                let inner = (ear - grow).max(0.0);
+                arc(&mut left, (l0 - ear, ear), inner, -FRAC_PI_2, 0.0);
+                arc(&mut left, (l + radius, b - radius), radius, PI, FRAC_PI_2);
+                arc(&mut right, (r0 + ear, ear), inner, -FRAC_PI_2, -PI);
+                arc(&mut right, (r - radius, b - radius), radius, 0.0, FRAC_PI_2);
+            }
+        }
+        (left, right)
+    }
+
     /// Outline polygon in pixels. `grow` pads it outwards, used for the hit region.
     pub fn outline(&self, scale: f32, grow: f32) -> Vec<(f32, f32)> {
         self.outline_waved(scale, grow, None)
@@ -599,6 +636,20 @@ mod tests {
         pts.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, &(x, y)| {
             (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y))
         })
+    }
+
+    #[test]
+    fn the_side_paths_run_down_the_outside_of_each_edge() {
+        for style in [Style::Notch, Style::Pill] {
+            let island = Island::new(style);
+            let (l, _, r, _) = island.rect();
+            let (left, right) = island.side_paths(1.0, 5.0);
+            assert!(left.len() > 10 && right.len() > 10);
+            let mid = (l + r) / 2.0;
+            assert!(left.iter().all(|p| p.0 < mid) && right.iter().all(|p| p.0 > mid), "{style:?}: each path stays on its own side");
+            // From the top down.
+            assert!(left.first().unwrap().1 < left.last().unwrap().1 && right.first().unwrap().1 < right.last().unwrap().1);
+        }
     }
 
     #[test]

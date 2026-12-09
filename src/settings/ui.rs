@@ -72,6 +72,7 @@ pub enum Control {
     PopEvent,
     PopRain,
     PopLimits,
+    AgentGlow,
     PasteClick,
     Hotkey,
     /// Steps through the key combinations for the hotkey.
@@ -217,7 +218,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 71] = [
+    pub const ALL: [Control; 72] = [
         Control::TabLook,
         Control::TabBehavior,
         Control::TabPopups,
@@ -271,6 +272,7 @@ impl Control {
         Control::PopEvent,
         Control::PopRain,
         Control::PopLimits,
+        Control::AgentGlow,
         Control::PasteClick,
         Control::Hotkey,
         Control::HotkeyCombo,
@@ -423,6 +425,7 @@ const WIDGETS: &[Band] = &[&[
 ]];
 
 const AGENTS: &[Band] = &[&[&[
+    ("Closed island", &[("Wave when an agent works", Widget::Toggle(Control::AgentGlow))]),
     ("Claude plan limits", &[("Fetch limits from Anthropic", Widget::Toggle(Control::ClaudeLimits)), ("Alert near a limit", Widget::Toggle(Control::PopLimits))]),
     (
         "Watch these tools",
@@ -693,6 +696,7 @@ impl View {
             Control::PopEvent => s.pop_event,
             Control::PopRain => s.pop_rain,
             Control::PopLimits => s.pop_limits,
+            Control::AgentGlow => s.agent_glow,
             Control::PasteClick => s.paste_click,
             Control::Hotkey => s.hotkey,
             Control::EscCloses => s.esc_closes,
@@ -713,7 +717,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the press on every control. All are critically damped, so nothing overshoots.
 pub struct Motion {
-    toggles: [Spring; 27],
+    toggles: [Spring; 28],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on, from 0 at the top of the rail.
@@ -721,7 +725,8 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 27] = [
+const TOGGLES: [Control; 28] = [
+    Control::AgentGlow,
     Control::CheckUpdates,
     Control::EscCloses,
     Control::AllMonitors,

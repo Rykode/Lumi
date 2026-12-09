@@ -299,6 +299,7 @@ fn activate(hwnd: HWND, control: Control) {
         Control::PopEvent => super::update(|s| s.pop_event = !s.pop_event),
         Control::PopRain => super::update(|s| s.pop_rain = !s.pop_rain),
         Control::PopLimits => super::update(|s| s.pop_limits = !s.pop_limits),
+        Control::AgentGlow => super::update(|s| s.agent_glow = !s.agent_glow),
         Control::PasteClick => super::update(|s| s.paste_click = !s.paste_click),
         Control::Hotkey => super::update(|s| s.hotkey = !s.hotkey),
         Control::EscCloses => super::update(|s| s.esc_closes = !s.esc_closes),

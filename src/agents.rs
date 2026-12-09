@@ -24,6 +24,16 @@ pub enum Provider {
 impl Provider {
     pub const ALL: [Provider; 4] = [Provider::ClaudeCode, Provider::OpenCode, Provider::Codex, Provider::Antigravity];
 
+    /// The colour of the tool's brand: Claude's orange, OpenCode's near white, Codex's green, Google's blue.
+    pub fn color(self) -> (f32, f32, f32) {
+        match self {
+            Provider::ClaudeCode => (0.851, 0.467, 0.341),
+            Provider::OpenCode => (0.9, 0.9, 0.92),
+            Provider::Codex => (0.063, 0.639, 0.498),
+            Provider::Antigravity => (0.259, 0.522, 0.957),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Provider::ClaudeCode => "Claude Code",
@@ -311,6 +321,19 @@ mod tests {
 
     fn e(ago_ms: i64, input: u64, output: u64) -> Event {
         Event { at_ms: NOW - ago_ms, input, output, ..Default::default() }
+    }
+
+    #[test]
+    fn the_tool_written_to_last_is_the_one_working_and_only_while_it_is_fresh() {
+        use std::time::{Duration as D, SystemTime, UNIX_EPOCH};
+        let now = UNIX_EPOCH + D::from_secs(1_000_000);
+        let ago = |s: u64| Some(now - D::from_secs(s));
+        let all = bit(Provider::ClaudeCode) | bit(Provider::OpenCode) | bit(Provider::Codex) | bit(Provider::Antigravity);
+        assert_eq!(pick_working(&[ago(3), ago(1), None, None], all, now), Some(Provider::OpenCode), "the newest wins");
+        assert_eq!(pick_working(&[ago(40), None, None, None], all, now), None, "too old to be working");
+        assert_eq!(pick_working(&[ago(3), ago(1), None, None], bit(Provider::ClaudeCode), now), Some(Provider::ClaudeCode), "a tool that is not read does not count");
+        assert_eq!(pick_working(&[Some(now + D::from_secs(5)), None, None, None], all, now), None, "a clock that ran back is not activity");
+        let _ = SystemTime::now();
     }
 
     #[test]
@@ -618,9 +641,104 @@ fn build(mask: u8, claude: &mut LogScanner, codex: &mut LogScanner, limits: Opti
     Snapshot { rows, at_ms: now }
 }
 
+/// A tool counts as working while something was written to its logs this recently.
+pub const WORKING_WITHIN: Duration = Duration::from_secs(15);
+
+/// When each tool's logs were last written to, by `Provider::ALL` order.
+static ACTIVITY: Mutex<[Option<std::time::SystemTime>; 4]> = Mutex::new([None; 4]);
+
+/// The tool that is working at `now`: of the enabled ones, the one written to last, if that was recent enough.
+pub fn pick_working(times: &[Option<std::time::SystemTime>; 4], enabled: u8, now: std::time::SystemTime) -> Option<Provider> {
+    Provider::ALL
+        .into_iter()
+        .zip(times)
+        .filter(|(p, _)| enabled & bit(*p) != 0)
+        .filter_map(|(p, t)| t.map(|t| (p, t)))
+        .filter(|(_, t)| now.duration_since(*t).is_ok_and(|ago| ago < WORKING_WITHIN))
+        .max_by_key(|(_, t)| *t)
+        .map(|(p, _)| p)
+}
+
+/// The tool that is working right now, if any of the ones being read is.
+pub fn working() -> Option<Provider> {
+    let times = *ACTIVITY.lock().ok()?;
+    pick_working(&times, ENABLED.load(Ordering::Relaxed), std::time::SystemTime::now())
+}
+
+/// How a tool's logs are looked at for activity: a few of the newest files, checked often, and the whole
+/// folder listed again now and then to find new ones.
+struct Watch {
+    provider: Provider,
+    files: Vec<PathBuf>,
+    listed: Option<std::time::Instant>,
+}
+
+impl Watch {
+    fn new(provider: Provider) -> Self {
+        Self { provider, files: Vec::new(), listed: None }
+    }
+
+    fn relist(&mut self) {
+        self.listed = Some(std::time::Instant::now());
+        self.files = match self.provider {
+            Provider::ClaudeCode | Provider::Codex => {
+                let root = if self.provider == Provider::ClaudeCode { claude_root() } else { codex_root() };
+                let mut found = Vec::new();
+                if let Some(root) = root {
+                    jsonl_files(&root, 0, &mut found);
+                }
+                found.sort_by_key(|(_, _, m)| std::cmp::Reverse(*m));
+                found.into_iter().take(6).map(|(p, _, _)| p).collect()
+            }
+            // OpenCode writes to its database, and to the log beside it that the database keeps.
+            Provider::OpenCode => opencode_db().map(|db| vec![db.with_extension("db-wal"), db]).unwrap_or_default(),
+            // Antigravity keeps nothing on disk that can be read.
+            Provider::Antigravity => Vec::new(),
+        };
+    }
+
+    /// When the newest of the watched files was written to. The file is asked, not its folder, because a folder
+    /// listing lags behind a file that is open for writing.
+    fn newest(&mut self) -> Option<std::time::SystemTime> {
+        if self.listed.is_none_or(|t| t.elapsed() >= Duration::from_secs(20)) {
+            self.relist();
+        }
+        self.files.iter().filter_map(|p| std::fs::metadata(p).ok()?.modified().ok()).max()
+    }
+}
+
+/// Watches the logs of the tools being read and tells `hwnd` (`WM_AGENTS`) when one starts or stops working.
+fn watch_activity(target: isize) {
+    std::thread::spawn(move || {
+        let mut watches: Vec<Watch> = Provider::ALL.into_iter().map(Watch::new).collect();
+        let mut before = None;
+        loop {
+            let mask = ENABLED.load(Ordering::Relaxed);
+            let mut times = [None; 4];
+            for (i, w) in watches.iter_mut().enumerate() {
+                if mask & bit(w.provider) != 0 {
+                    times[i] = w.newest();
+                }
+            }
+            if let Ok(mut shared) = ACTIVITY.lock() {
+                *shared = times;
+            }
+            let now = working();
+            if now != before {
+                before = now;
+                unsafe {
+                    let _ = PostMessageW(Some(HWND(target as *mut _)), WM_AGENTS, WPARAM(0), LPARAM(0));
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
 /// Starts the reader thread. It posts `WM_AGENTS` to `hwnd` after each look.
 pub fn start(hwnd: HWND) {
     let target = hwnd.0 as isize;
+    watch_activity(target);
     std::thread::spawn(move || {
         let (mut claude, mut codex) = (LogScanner::claude(), LogScanner::codex());
         let mut last = std::time::Instant::now() - Duration::from_secs(3600);

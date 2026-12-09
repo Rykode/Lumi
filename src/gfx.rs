@@ -516,6 +516,64 @@ impl Gfx {
         }
     }
 
+    /// While an AI tool works: a wave runs along the outside of each side edge of the closed notch, in the
+    /// tool's colour, brightest in the middle of its run and fading to nothing at both ends. `level` is how
+    /// much of it shows (0 to 1) and `time` moves it.
+    fn agent_waves(&self, island: &Island, level: f32, time: f32, scale: f32) {
+        if level <= 0.01 {
+            return;
+        }
+        let tint = island.agent_color;
+        let (left, right) = island.side_paths(scale, 5.0 * scale);
+        let phase = time / crate::dashboard::WAVE_PERIOD * std::f32::consts::TAU;
+        for (path, outward) in [(&left, -1.0_f32), (&right, 1.0)] {
+            if path.len() < 3 {
+                continue;
+            }
+            // The path again with a point every couple of pixels, so the wave runs smoothly round the corners.
+            let path = &resample(path, 2.0 * scale);
+            // Distance along the path of each point, to place the waves by length, not by point count.
+            let mut along = vec![0.0_f32];
+            for pair in path.windows(2) {
+                let last = *along.last().unwrap_or(&0.0);
+                along.push(last + ((pair[1].0 - pair[0].0).powi(2) + (pair[1].1 - pair[0].1).powi(2)).sqrt());
+            }
+            let length = along.last().copied().unwrap_or(1.0).max(1.0);
+            let points: Vec<(f32, f32, f32)> = path
+                .iter()
+                .enumerate()
+                .map(|(i, &(x, y))| {
+                    let u = along[i] / length;
+                    // The wave pushes the line out and in along the outward direction of the path.
+                    let (a, b) = (path[i.saturating_sub(1)], path[(i + 1).min(path.len() - 1)]);
+                    let (tx, ty) = (b.0 - a.0, b.1 - a.1);
+                    let norm = (tx * tx + ty * ty).sqrt().max(1e-3);
+                    let side = -outward;
+                    let (nx, ny) = (-ty / norm * side, tx / norm * side);
+                    let envelope = (std::f32::consts::PI * u).sin().max(0.0).powf(0.7);
+                    let swing = (2.0 * std::f32::consts::PI * 2.0 * u - phase).sin() + 0.4 * (2.0 * std::f32::consts::PI * 3.0 * u + 2.0 * phase).sin();
+                    let push = 1.8 * scale * envelope * swing / 1.4;
+                    (x + nx * push, y + ny * push, u)
+                })
+                .collect();
+            // The path is drawn in short pieces so each can have its own strength: a bright stretch runs along it.
+            let pieces = 18;
+            for piece in 0..pieces {
+                let (from, to) = (piece * (points.len() - 1) / pieces, ((piece + 1) * (points.len() - 1) / pieces).min(points.len() - 1) + 1);
+                let chunk: Vec<(f32, f32)> = points[from..to.min(points.len())].iter().map(|p| (p.0, p.1)).collect();
+                if chunk.len() < 2 {
+                    continue;
+                }
+                let u = points[(from + to.min(points.len()) - 1) / 2].2;
+                let fade = (std::f32::consts::PI * u).sin().max(0.0).powf(1.2);
+                let run = ((u * std::f32::consts::TAU * 1.0 - phase).sin() * 0.5 + 0.5).powi(2);
+                let strength = level * fade * (0.45 + 0.55 * run);
+                self.stroke_path(&chunk, 4.4 * scale, tint, strength * 0.18);
+                self.stroke_path(&chunk, 1.8 * scale, tint, strength);
+            }
+        }
+    }
+
     /// How far the progress border pushes the radius out at `angle`: nothing outside the stretch that runs
     /// `sweep` radians from `from`, inside it fourteen lobes of height `amp` that travel with `phase`,
     /// easing to nothing at both ends.
@@ -667,6 +725,9 @@ impl Gfx {
             if ripple > 0.02 {
                 self.wave_line(island, media, ripple, wave, scale);
             }
+            // An AI tool is working: waves along the outside of the closed notch's sides.
+            let working = motion.working.value.clamp(0.0, 1.0) * (1.0 - island.progress() * 3.0).clamp(0.0, 1.0) * island.revealed();
+            self.agent_waves(island, working, time, scale);
 
             let p = island.progress();
             let (mid, top) = ((l + r) / 2.0, t);
@@ -1028,6 +1089,31 @@ enum Part {
     Colon,
     Minute,
     Suffix,
+}
+
+/// `path` with a point every `step` pixels along it.
+fn resample(path: &[(f32, f32)], step: f32) -> Vec<(f32, f32)> {
+    let mut out = Vec::new();
+    let Some(&first) = path.first() else { return out };
+    out.push(first);
+    let mut carried = 0.0_f32;
+    for pair in path.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let length = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        let mut at = step - carried;
+        while at <= length {
+            let t = at / length;
+            out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+            at += step;
+        }
+        carried = length - (at - step);
+    }
+    if let Some(&last) = path.last()
+        && out.last() != Some(&last)
+    {
+        out.push(last);
+    }
+    out
 }
 
 /// A turn in radians that goes once round every second, for an icon that shows something is loading.
@@ -1402,6 +1488,25 @@ mod preview {
         let mut gfx = Gfx::new(None, w, h, scale).expect("gfx");
         gfx.set_look(Look { corner, ..Look::default() });
         gfx.render(&Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 }, scale).expect("render");
+        (w, h, gfx.snapshot(w, h).expect("snapshot"))
+    }
+
+    /// The closed notch while an AI tool works, in that tool's colour.
+    pub fn render_agent_waves(scale: f32, provider: crate::agents::Provider, time: f32) -> (u32, u32, Vec<u8>) {
+        let mut island = Island::with_look(Style::Notch, crate::island::Appearance::default());
+        island.agent_color = provider.color();
+        island.agent_room = true;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let (clock, mut motion) = (Clock::fixed("12:44"), settled(false, "12:44"));
+        motion.set_working(true);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        let (w, h) = size(scale);
+        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.render(&Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(false), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time }, scale).expect("render");
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
 
@@ -1849,6 +1954,9 @@ mod preview {
         shots.push(("agents_second", render_agents(2.0, false, 1.0)));
         shots.push(("agents_slide", render_agents(2.0, false, 0.4)));
         shots.push(("agents_loading", render_agents(2.0, true, 0.0)));
+        for (name, provider) in [("agent_claude", crate::agents::Provider::ClaudeCode), ("agent_codex", crate::agents::Provider::Codex), ("agent_antigravity", crate::agents::Provider::Antigravity), ("agent_opencode", crate::agents::Provider::OpenCode)] {
+            shots.push((name, render_agent_waves(3.0, provider, 0.4)));
+        }
         shots.push(("update_ready", render_update_ready(2.0, &ready)));
         shots.push(("settings_about", render_settings_tab(2.0, None, crate::settings::ui::Tab::About, 0)));
         shots.push(("settings_agents", render_settings_tab(2.0, None, crate::settings::ui::Tab::Agents, 0)));

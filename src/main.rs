@@ -512,6 +512,19 @@ fn main() -> Result<()> {
             let open_anywhere = expanded || screens.any_island(Island::expanded);
             motion.set_open(expanded);
             motion.set_sources(with_island(|i| i.sources_open));
+            // An AI tool working: its colour, a wave beside the closed notch and the room for it.
+            let working = if settings::get().agent_glow { agents::working() } else { None };
+            motion.set_working(working.is_some());
+            let room = working.is_some() || motion.working.value > 0.005;
+            let colour = working.map(agents::Provider::color);
+            let apply = |i: &mut Island| {
+                if let Some(c) = colour {
+                    i.agent_color = c;
+                }
+                i.agent_room = room;
+            };
+            with_island(apply);
+            screens.each_island(apply);
             let page = with_island(|i| i.page);
             motion.set_page(page);
             // Keep the Agents page on a tool that exists.
@@ -553,7 +566,7 @@ fn main() -> Result<()> {
             // Closed, the wave timer only serves the notch's bars, which the music setting can turn off.
             // A download chip keeps its bar moving, so it redraws on the same timer.
             let downloading = (live.active(Instant::now()) && matches!(live.kind(), Some(live::Kind::Download { .. }))) || with_island(|i| i.restore);
-            let moving_music = (playing && (stats_on || settings::get().music)) || downloading;
+            let moving_music = (playing && (stats_on || settings::get().music)) || downloading || working.is_some();
             if moving_music != wave_on {
                 wave_on = moving_music;
                 set_wave_timer(hwnd, wave_on);
@@ -584,6 +597,7 @@ fn main() -> Result<()> {
                 let screen = &mut screens.list[k];
                 screen.motion.set_live(showing);
                 screen.motion.set_open(open);
+                screen.motion.set_working(working.is_some());
                 let sources = window::with_extra(k, |i, _| i.sources_open).unwrap_or(false);
                 screen.motion.set_sources(sources);
                 screen.motion.set_page(page);
@@ -672,7 +686,9 @@ fn update_region(hwnd: HWND, scale: f32) {
 /// The outline of what is clickable in an island's window.
 fn region_of(i: &Island, scale: f32) -> Vec<Vec<(f32, f32)>> {
     // A little extra room under the body so its rippling bottom edge is not cut off.
-    let mut shapes = vec![i.outline(scale, 2.0 + island::WAVE_ROOM * i.look.wave.max(1.0) * scale)];
+    // While an AI tool's wave shows, the window reaches a little further out round the notch to hold it.
+    let room = if i.agent_room { 14.0 * scale } else { 0.0 };
+    let mut shapes = vec![i.outline(scale, 2.0 + island::WAVE_ROOM * i.look.wave.max(1.0) * scale + room)];
     shapes.extend(i.hot_zone(scale));
     shapes.extend(i.live_arrow_region(scale, 2.0));
     if i.floating() > 0.0 {
