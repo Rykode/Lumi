@@ -13,8 +13,6 @@ const NEAR: f32 = 6.0;
 const DOT_GAP: f32 = 1.0;
 /// The room between the date and the time, and between the time and the weather.
 const GAP: f32 = 10.0;
-/// The longest the date may be, in DIPs, to fit the notch's height.
-const DATE_MAX: f32 = 44.0;
 
 type Rgb = (f32, f32, f32);
 
@@ -64,9 +62,10 @@ impl Gfx {
         let name: Vec<u16> = format!("{}.", day_tag(name, &clock.initials)).encode_utf16().collect();
         let number: Vec<u16> = format!("{number:0>2}").encode_utf16().collect();
         let (name_w, number_w) = (wide(&name, &fonts.m3_date), wide(&number, &fonts.m3_date));
-        // The date reads upwards, so it is as wide as its letters are tall; if it is too long for the height it shrinks.
+        // The date reads upwards, so it is as wide as its letters are tall, and it is stretched or shrunk to be
+        // exactly as long as the time's digits are high.
         let date_len = name_w + DOT_GAP + number_w;
-        let date_f = (DATE_MAX / date_len).min(1.0);
+        let date_f = cap(time_font) / date_len;
         let date_w = cap(&fonts.m3_date) * date_f;
         let weather = match scene.report {
             Report::Ready(report) if sides => {
