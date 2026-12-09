@@ -28,7 +28,7 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "Rykode"
-      VALUE "FileDescription", "Lumi, a Dynamic Island for Windows"
+      VALUE "FileDescription", "Lumi"
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "lumi"
       VALUE "OriginalFilename", "lumi.exe"
