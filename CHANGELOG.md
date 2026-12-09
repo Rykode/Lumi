@@ -14,8 +14,8 @@ GitHub release says.
 - Every icon button answers the pointer, with no bounce: icons grow a little and fade to a brighter colour, and most do a small move of their own. The settings gear turns, the previous, next and calendar arrows lean the way they point, the refresh icons turn (and keep turning while reading), the pin tilts, the close cross turns a quarter, the minimise line sinks, the volume list's arrow flips over as the list opens, and the tab icons grow. This covers the island, the clipboard, files and calendar pages, the Settings window and the installer
 - The theme colours are now named by their accent (Blue, Teal, Green, Orange, Pink, Violet, Yellow, Silver)
 - "Bounciness" and "Wavy download bar" are off by default (still in Settings); a settings file from the old look is reset to that once, and keeps everything else
-- While music plays, the closed island shows a thin line in the cover's colour that follows the sound, without the glow and the
-  spinning cover behind the clock
+- While music plays, the closed island shows the cover turning slowly behind the time and a thin line in the cover's colour
+  that follows the sound, without the glow
 - The installer, the settings window and the lists that open from Settings follow the same look
 
 ### Added

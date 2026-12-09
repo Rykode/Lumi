@@ -350,6 +350,42 @@ impl Gfx {
         }
     }
 
+    /// The collapsed notch while music plays: the cover as a big round picture that turns slowly all the
+    /// time, with its middle on the top edge of the island so only its lower half shows, behind the
+    /// clock. It is dimmed so the time stays easy to read.
+    #[allow(clippy::too_many_arguments)]
+    fn now_playing(&self, media: &Media, alpha: f32, (mid, cy): (f32, f32), clip_top: f32, diameter: f32, scale: f32, pose: Pose) {
+        if alpha <= 0.0 {
+            return;
+        }
+        let px = |v: f32| v * scale;
+        let (centre, radius) = ((px(mid), px(cy)), px(diameter / 2.0));
+        self.set_pose_at(centre, pose);
+        let ellipse = D2D1_ELLIPSE { point: Vector2 { x: centre.0, y: centre.1 }, radiusX: radius, radiusY: radius };
+        // Nothing above the island's top edge (the pill floats a little below the top of the screen).
+        let clip = D2D_RECT_F { left: centre.0 - radius - 2.0, top: px(clip_top), right: centre.0 + radius + 2.0, bottom: centre.1 + radius + 2.0 };
+        unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
+        // One turn every twelve seconds, from the wall clock so it never restarts or jumps.
+        let turn = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| (d.as_millis() % 12_000) as f32 / 12_000.0) * std::f32::consts::TAU;
+        let brush = media.art.as_deref().and_then(|art| {
+            // The picture is turned about its own middle and laid so that middle is the disc's.
+            let (fit, half) = (2.0 * radius / art.size as f32, art.size as f32 / 2.0);
+            let (c, s) = (turn.cos() * fit, turn.sin() * fit);
+            let place = Matrix3x2 { m11: c, m12: s, m21: -s, m22: c, m31: centre.0 - half * (c - s), m32: centre.1 - half * (s + c) };
+            self.art_brush(art, place, alpha * 0.45)
+        });
+        match brush {
+            Some(brush) => unsafe { self.ctx.FillEllipse(&ellipse, &brush) },
+            None => {
+                self.color(self.look.track, alpha * 0.5);
+                unsafe { self.ctx.FillEllipse(&ellipse, &self.brush) };
+                self.glyph(icons_data::MUSIC_NOTE, centre, radius * 1.1, Ink::new(self.look.suffix, alpha * 0.5));
+            }
+        }
+        unsafe { self.ctx.PopAxisAlignedClip() };
+        self.clear_pose();
+    }
+
     fn set_matrix(&self, m: Matrix3x2) {
         let (ox, oy) = self.origin.get();
         let m = Matrix3x2 { m31: m.m31 + ox, m32: m.m32 + oy, ..m };
@@ -644,6 +680,13 @@ impl Gfx {
             // A live activity takes the closed notch over, so the clock and the rest step aside.
             let live_a = motion.live.value.clamp(0.0, 1.0);
             let idle_alpha = (1.0 - p * 3.0) * (1.0 - live_a) * island.revealed();
+            // While music plays its cover turns behind the clock.
+            let music = motion.music.value.clamp(0.0, 1.0);
+            if music > 0.01 {
+                // Its middle sits a little above the top edge, so only the lower part shows, and it ends well
+                // short of the bottom of the notch.
+                self.now_playing(media, music * idle_alpha, (mid, top - 7.0), top, 2.0 * (island.collapsed_height().min(40.0) - 2.0), scale, idle_pose);
+            }
             self.closed_idle(scene, idle_alpha, (mid, top), idle_pose, scale);
 
             if !scene.sensors.is_empty() {
