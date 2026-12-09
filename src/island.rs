@@ -76,7 +76,12 @@ pub const POSTER_SIZE: (f32, f32) = (300.0, 56.0);
 pub const WIDE_SIZE: (f32, f32) = (330.0, 66.0);
 
 /// The same for the expressive look.
-pub const EXPRESSIVE_SIZE: (f32, f32) = (264.0, 56.0);
+pub const EXPRESSIVE_SIZE: (f32, f32) = (276.0, 56.0);
+
+/// How much a look drawn for `reference` is scaled to fit a closed notch of this size without spilling out of it.
+pub fn fit_scale(reference: (f32, f32), (w, h): (f32, f32)) -> f32 {
+    (h / reference.1).min(w / reference.0)
+}
 
 /// How much a look drawn for `reference` is scaled to fit a closed notch of this size.
 pub fn poster_scale(reference: (f32, f32), (w, h): (f32, f32)) -> f32 {
