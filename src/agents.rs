@@ -324,16 +324,42 @@ mod tests {
     }
 
     #[test]
-    fn the_tool_written_to_last_is_the_one_working_and_only_while_it_is_fresh() {
-        use std::time::{Duration as D, SystemTime, UNIX_EPOCH};
+    fn the_tool_written_to_last_is_the_one_working_and_only_while_it_counts() {
+        use std::time::{Duration as D, UNIX_EPOCH};
         let now = UNIX_EPOCH + D::from_secs(1_000_000);
-        let ago = |s: u64| Some(now - D::from_secs(s));
+        let seen = |ago: u64, counts: u64| Some(Seen { at: now - D::from_secs(ago), counts_for: D::from_secs(counts) });
         let all = bit(Provider::ClaudeCode) | bit(Provider::OpenCode) | bit(Provider::Codex) | bit(Provider::Antigravity);
-        assert_eq!(pick_working(&[ago(3), ago(1), None, None], all, now), Some(Provider::OpenCode), "the newest wins");
-        assert_eq!(pick_working(&[ago(40), None, None, None], all, now), None, "too old to be working");
-        assert_eq!(pick_working(&[ago(3), ago(1), None, None], bit(Provider::ClaudeCode), now), Some(Provider::ClaudeCode), "a tool that is not read does not count");
-        assert_eq!(pick_working(&[Some(now + D::from_secs(5)), None, None, None], all, now), None, "a clock that ran back is not activity");
-        let _ = SystemTime::now();
+        assert_eq!(pick_working(&[seen(3, 8), seen(1, 8), None, None], all, now), Some(Provider::OpenCode), "the newest wins");
+        assert_eq!(pick_working(&[seen(40, 8), None, None, None], all, now), None, "an unclear log counts for a few seconds");
+        assert_eq!(pick_working(&[seen(40, 120), None, None, None], all, now), Some(Provider::ClaudeCode), "a turn in progress counts for longer");
+        assert_eq!(pick_working(&[seen(3, 8), seen(1, 8), None, None], bit(Provider::ClaudeCode), now), Some(Provider::ClaudeCode), "a tool that is not read does not count");
+        assert_eq!(pick_working(&[Some(Seen { at: now + D::from_secs(5), counts_for: D::from_secs(8) }), None, None, None], all, now), None, "a clock that ran back is not activity");
+    }
+
+    #[test]
+    fn a_claude_log_says_whether_the_turn_is_over() {
+        let done = r#"{"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":[]}}"#;
+        let tool = r#"{"type":"assistant","message":{"role":"assistant","stop_reason":"tool_use","content":[]}}"#;
+        let asked = r#"{"type":"user","message":{"role":"user","content":"fix the build"}}"#;
+        let result = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#;
+        let stopped = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#;
+        let other = r#"{"type":"file-history-snapshot","messageId":"x"}"#;
+        assert_eq!(claude_turn_finished(&format!("{asked}\n{done}\n")), Some(true));
+        assert_eq!(claude_turn_finished(&format!("{done}\n{asked}\n")), Some(false), "a new question starts a turn");
+        assert_eq!(claude_turn_finished(&format!("{asked}\n{tool}\n")), Some(false), "a tool is running");
+        assert_eq!(claude_turn_finished(&format!("{tool}\n{result}\n")), Some(false), "the tool's result goes back to the model");
+        assert_eq!(claude_turn_finished(&format!("{tool}\n{stopped}\n")), Some(true), "interrupted");
+        assert_eq!(claude_turn_finished(&format!("{done}\n{other}\n")), Some(true), "lines of other kinds are skipped");
+        assert_eq!(claude_turn_finished("not json\n"), None);
+    }
+
+    #[test]
+    fn a_codex_log_says_whether_the_turn_is_over() {
+        let line = |kind: &str| format!(r#"{{"timestamp":"2026-12-09T05:00:00Z","type":"event_msg","payload":{{"type":"{kind}"}}}}"#);
+        assert_eq!(codex_turn_finished(&format!("{}\n{}\n", line("agent_message"), line("task_complete"))), Some(true));
+        assert_eq!(codex_turn_finished(&format!("{}\n{}\n{}\n", line("task_complete"), line("token_count"), line("token_count"))), Some(true), "token counts say nothing");
+        assert_eq!(codex_turn_finished(&format!("{}\n{}\n", line("task_complete"), line("task_started"))), Some(false));
+        assert_eq!(codex_turn_finished(&format!("{}\n", line("turn_aborted"))), Some(true));
     }
 
     #[test]
@@ -463,6 +489,20 @@ mod tests {
         let events = opencode_events(&db, now - HISTORY_DAYS * DAY_MS).expect("query");
         let u = summarize(&events, now, 5 * HOUR_MS);
         println!("{} events; 5h {:?}; today {:?}; days {:?}", events.len(), u.last_5h, u.today, u.days);
+    }
+
+    /// What the newest Claude Code log on this PC says: `cargo test live_working -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_working() {
+        let mut watch = Watch::new(Provider::ClaudeCode);
+        let seen = watch.seen();
+        let newest = watch.files.first().cloned();
+        println!("newest log {newest:?}; seen {seen:?}");
+        if let Some(path) = watch.files.first() {
+            let tail = tail_text(path).unwrap_or_default();
+            println!("finished: {:?}", claude_turn_finished(&tail));
+        }
     }
 
     /// Reads this PC's real logs: `cargo test live_claude -- --ignored --nocapture`.
@@ -641,28 +681,95 @@ fn build(mask: u8, claude: &mut LogScanner, codex: &mut LogScanner, limits: Opti
     Snapshot { rows, at_ms: now }
 }
 
-/// A tool counts as working while something was written to its logs this recently.
-pub const WORKING_WITHIN: Duration = Duration::from_secs(15);
+/// When a tool's logs were last written to while it was in the middle of something, and how long that counts
+/// for: a long while when the log says a turn is still going (a build can run for a minute without writing),
+/// a few seconds when the log cannot say.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    pub at: std::time::SystemTime,
+    pub counts_for: Duration,
+}
 
-/// When each tool's logs were last written to, by `Provider::ALL` order.
-static ACTIVITY: Mutex<[Option<std::time::SystemTime>; 4]> = Mutex::new([None; 4]);
+/// How long a write counts when the log does not say whether the tool has finished.
+const UNKNOWN_FOR: Duration = Duration::from_secs(8);
+/// How long a write counts when the log says the tool is in the middle of a turn.
+const MID_TURN_FOR: Duration = Duration::from_secs(120);
 
-/// The tool that is working at `now`: of the enabled ones, the one written to last, if that was recent enough.
-pub fn pick_working(times: &[Option<std::time::SystemTime>; 4], enabled: u8, now: std::time::SystemTime) -> Option<Provider> {
+/// What was seen of each tool, by `Provider::ALL` order. A tool whose last turn has ended is not in it.
+static ACTIVITY: Mutex<[Option<Seen>; 4]> = Mutex::new([None; 4]);
+
+/// The tool that is working at `now`: of the enabled ones, the one written to last, if that still counts.
+pub fn pick_working(seen: &[Option<Seen>; 4], enabled: u8, now: std::time::SystemTime) -> Option<Provider> {
     Provider::ALL
         .into_iter()
-        .zip(times)
+        .zip(seen)
         .filter(|(p, _)| enabled & bit(*p) != 0)
-        .filter_map(|(p, t)| t.map(|t| (p, t)))
-        .filter(|(_, t)| now.duration_since(*t).is_ok_and(|ago| ago < WORKING_WITHIN))
-        .max_by_key(|(_, t)| *t)
+        .filter_map(|(p, s)| s.map(|s| (p, s)))
+        .filter(|(_, s)| now.duration_since(s.at).is_ok_and(|ago| ago < s.counts_for))
+        .max_by_key(|(_, s)| s.at)
         .map(|(p, _)| p)
 }
 
 /// The tool that is working right now, if any of the ones being read is.
 pub fn working() -> Option<Provider> {
-    let times = *ACTIVITY.lock().ok()?;
-    pick_working(&times, ENABLED.load(Ordering::Relaxed), std::time::SystemTime::now())
+    let seen = *ACTIVITY.lock().ok()?;
+    pick_working(&seen, ENABLED.load(Ordering::Relaxed), std::time::SystemTime::now())
+}
+
+/// Whether the last turn in the end of a Claude Code log is over: `Some(true)` once the assistant stopped
+/// for good or the user interrupted it, `Some(false)` while it is answering or running a tool, `None` when
+/// the text shows neither.
+pub fn claude_turn_finished(tail: &str) -> Option<bool> {
+    for line in tail.lines().rev() {
+        let Some(j) = json::parse(line) else { continue };
+        match j.get("type").and_then(json::Json::str) {
+            Some("assistant") => {
+                let stop = j.path("message.stop_reason").and_then(json::Json::str);
+                return Some(matches!(stop, Some("end_turn" | "stop_sequence" | "max_tokens" | "refusal")));
+            }
+            Some("user") => {
+                let content = j.path("message.content");
+                let text = match content {
+                    Some(json::Json::Str(t)) => Some(t.as_str()),
+                    Some(json::Json::Arr(items)) => items.iter().find_map(|i| i.get("text").and_then(json::Json::str)),
+                    _ => None,
+                };
+                return Some(text.is_some_and(|t| t.starts_with("[Request interrupted")));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The same for a Codex log: its `task_complete` or `turn_aborted` ends a turn, and what comes after is a new one.
+pub fn codex_turn_finished(tail: &str) -> Option<bool> {
+    for line in tail.lines().rev() {
+        let Some(j) = json::parse(line) else { continue };
+        let kind = j.get("type").and_then(json::Json::str);
+        let inner = j.path("payload.type").and_then(json::Json::str);
+        match (kind, inner) {
+            // Counting tokens carries no news about the turn.
+            (Some("event_msg"), Some("token_count")) => {}
+            (Some("event_msg"), Some("task_complete" | "turn_aborted")) => return Some(true),
+            (Some("event_msg" | "response_item"), _) => return Some(false),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The last 64 KB of a file as text (its first, cut line left out).
+fn tail_text(path: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(64 * 1024);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Some(if start > 0 { text.split_once('\n').map(|(_, rest)| rest.to_string()).unwrap_or_default() } else { text })
 }
 
 /// How a tool's logs are looked at for activity: a few of the newest files, checked often, and the whole
@@ -697,13 +804,24 @@ impl Watch {
         };
     }
 
-    /// When the newest of the watched files was written to. The file is asked, not its folder, because a folder
-    /// listing lags behind a file that is open for writing.
-    fn newest(&mut self) -> Option<std::time::SystemTime> {
+    /// What the newest of the watched files shows: when it was written to and how long that counts, or nothing
+    /// when its last turn is over. The file is asked, not its folder, because a folder listing lags behind a
+    /// file that is open for writing.
+    fn seen(&mut self) -> Option<Seen> {
         if self.listed.is_none_or(|t| t.elapsed() >= Duration::from_secs(20)) {
             self.relist();
         }
-        self.files.iter().filter_map(|p| std::fs::metadata(p).ok()?.modified().ok()).max()
+        let (path, at) = self.files.iter().filter_map(|p| Some((p, std::fs::metadata(p).ok()?.modified().ok()?))).max_by_key(|(_, m)| *m)?;
+        let finished = match self.provider {
+            Provider::ClaudeCode => tail_text(path).and_then(|t| claude_turn_finished(&t)),
+            Provider::Codex => tail_text(path).and_then(|t| codex_turn_finished(&t)),
+            _ => None,
+        };
+        match finished {
+            Some(true) => None,
+            Some(false) => Some(Seen { at, counts_for: MID_TURN_FOR }),
+            None => Some(Seen { at, counts_for: UNKNOWN_FOR }),
+        }
     }
 }
 
@@ -714,14 +832,14 @@ fn watch_activity(target: isize) {
         let mut before = None;
         loop {
             let mask = ENABLED.load(Ordering::Relaxed);
-            let mut times = [None; 4];
+            let mut seen = [None; 4];
             for (i, w) in watches.iter_mut().enumerate() {
                 if mask & bit(w.provider) != 0 {
-                    times[i] = w.newest();
+                    seen[i] = w.seen();
                 }
             }
             if let Ok(mut shared) = ACTIVITY.lock() {
-                *shared = times;
+                *shared = seen;
             }
             let now = working();
             if now != before {
