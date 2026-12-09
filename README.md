@@ -105,11 +105,26 @@ To make a release:
 
 ## Not done yet
 
-- Not hand-tested on a live desktop
+**Known gaps**
 - Doesn't draw over exclusive-fullscreen apps
 - Doesn't re-assert topmost when another topmost window covers it
 - No recovery after a GPU reset
 - Copied pictures are kept as 24 or 32 bit bitmaps only (at most 6 at a time, up to 64 MB each); other picture formats are not read
+- With "Show on every screen", the islands on the extra screens can't take dropped files, the hotkeys only act on the main screen's island, and hiding for full-screen apps follows the main screen only
+- The hotkey can be one of four key combinations only, not any key you press; if another app already holds it, it does nothing
+- The installer and the program are not code-signed, so Windows SmartScreen asks for confirmation on first run
+- The updater only sees published releases, and only works while the repository is public
+
+**Not tested enough**
+- Mostly covered by automated tests and spot checks, not by long use on a variety of machines; one and two screens are the only layouts tried
+- The installer, updater and uninstaller are tested in scratch folders and with a real installer window, but a full real update from one published version to the next has not been run on a clean machine
+- The release workflow on GitHub's own machines (a tag push drafting the release) is untested until the first tag is pushed
+
+**Planned**
+- A quick launcher and pinned apps on the dashboard
+- Controls for downloads (pause, cancel, open) and a history of notifications
+- Quick Claude chats in the island with the Haiku model, pinnable across restarts
+- A phone link: scan a QR code, then drag files or text between the PC and the phone's browser
 
 ## License
 
