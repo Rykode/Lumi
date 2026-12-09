@@ -791,14 +791,31 @@ impl Gfx {
             if let (Some((w, _)), true) = (island.live, island.notice_list_open()) {
                 let open = island.notice_list.clamp(0.0, 1.0);
                 for (row, (top, leave)) in island.notice_rows.iter().zip(island.notice_row_tops()) {
-                    let a = live_alpha * open * (1.0 - leave);
+                    let came = row.enter * row.enter * (3.0 - 2.0 * row.enter);
+                    let a = live_alpha * open * (1.0 - leave) * came;
                     if a <= 0.01 {
                         continue;
                     }
+                    // A row goes to the right; one that comes in rises from below.
                     let slide = leave * 28.0 - (1.0 - open) * 10.0;
+                    let top = top - (1.0 - open) * 8.0 + (1.0 - came) * 26.0;
                     let (left, right) = (mid - w / 2.0 + slide, mid + w / 2.0 + slide);
-                    self.fill_round((left * scale, (top - (1.0 - open) * 8.0) * scale), (w * scale, crate::island::NOTICE_ROW_H * scale), 20.0 * scale, (0.0, 0.0, 0.0), a);
-                    self.notice_card(&row.notice, a, (left, right, top - (1.0 - open) * 8.0 + crate::island::NOTICE_ROW_H / 2.0), scale);
+                    self.fill_round((left * scale, top * scale), (w * scale, crate::island::NOTICE_ROW_H * scale), 20.0 * scale, (0.0, 0.0, 0.0), a);
+                    self.notice_card(&row.notice, a, (left, right, top + crate::island::NOTICE_ROW_H / 2.0), scale);
+                }
+            }
+            // A little island with how many more there are: under the chip while the list is shut, under the
+            // list while some wait for room.
+            let open = island.notice_list.clamp(0.0, 1.0);
+            for (shown, a) in [(island.notice_pill(), live_alpha * (1.0 - open)), (island.notice_tail(), live_alpha * open)] {
+                if let Some((top, count)) = shown
+                    && a > 0.01
+                {
+                    let (w, h) = crate::island::NOTICE_PILL;
+                    let text = format!("+{count}");
+                    let wide = (self.measure(&text.encode_utf16().collect::<Vec<u16>>(), &self.fonts.date) / scale + 22.0).max(w);
+                    self.fill_round(((mid - wide / 2.0) * scale, top * scale), (wide * scale, h * scale), h / 2.0 * scale, (0.0, 0.0, 0.0), a);
+                    self.text_at(&text.encode_utf16().collect::<Vec<u16>>(), &self.fonts.date, self.look.hour, a, (mid * scale, (top + h / 2.0 + 4.5) * scale), Align::Center);
                 }
             }
             for (id, (dx, dy), r) in island.side_buttons() {
@@ -1792,6 +1809,11 @@ mod preview {
 
     /// The notification chip with its list open under it: `leave` is how far the second row has slid away, `hot` the button lit.
     pub fn render_notice_list(scale: f32, leave: f32, hot: i8) -> (u32, u32, Vec<u8>) {
+        render_notices(scale, leave, hot, 1.0)
+    }
+
+    /// The chip with the little island of the count under it (`open` 0), or with its list open (1).
+    pub fn render_notices(scale: f32, leave: f32, hot: i8, open: f32) -> (u32, u32, Vec<u8>) {
         use crate::notifications::Notice;
         let notice = |id: u32, app: &str, title: &str, body: &str| Notice { app: app.into(), title: title.into(), body: body.into(), id, aumid: String::new() };
         let kind = crate::live::Kind::Notice(notice(1, "Messages", "Sana", "Are you free for a quick call at 3 this afternoon?"));
@@ -1799,12 +1821,14 @@ mod preview {
         island.live = Some(kind.size(island.closed_size()));
         island.live_count = 1;
         island.live_notice = true;
-        island.notice_list = 1.0;
+        island.notice_list = open;
+        island.notice_others = 9;
+        island.notice_waiting = 6;
         island.arrow_hot = hot;
         island.notice_rows = vec![
-            crate::stack::Row { notice: notice(2, "Mail", "Invoice 4021", "Your invoice for December is ready"), leave: 0.0 },
-            crate::stack::Row { notice: notice(3, "Calendar", "Standup in 5 minutes", ""), leave },
-            crate::stack::Row { notice: notice(4, "GodotHub", "Update available", "Version 1.4 is ready to install"), leave: 0.0 },
+            crate::stack::Row { notice: notice(2, "Mail", "Invoice 4021", "Your invoice for December is ready"), leave: 0.0, enter: 1.0 },
+            crate::stack::Row { notice: notice(3, "Calendar", "Standup in 5 minutes", ""), leave, enter: 1.0 },
+            crate::stack::Row { notice: notice(4, "GodotHub", "Update available", "Version 1.4 is ready to install"), leave: 0.0, enter: 0.5 },
         ];
         island.retarget();
         island.w.snap();
@@ -1980,6 +2004,7 @@ mod preview {
         shots.push(("settings_display", render_settings_with(2.0, None, crate::settings::ui::Tab::Display, crate::settings::Settings { accent_time: true, hue: 300, theme: 8, ..Default::default() })));
         shots.push(("notice_list", render_notice_list(2.0, 0.0, 11)));
         shots.push(("notice_list_leaving", render_notice_list(2.0, 0.5, 0)));
+        shots.push(("notice_pill", render_notices(2.0, 0.0, 0, 0.0)));
         shots.push(("settings_city", render_settings_city(2.0)));
         shots.push(("settings_hover", render_settings(2.0, Some(crate::settings::ui::Control::Quit))));
         shots.push(("settings_hover_tab", render_settings_tab(2.0, Some(crate::settings::ui::Control::TabBehavior), crate::settings::ui::Tab::Look, 0)));

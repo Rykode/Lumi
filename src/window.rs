@@ -47,8 +47,8 @@ thread_local! {
     pub static LIVE_HOLD: Cell<bool> = const { Cell::new(false) };
     /// The pointer is on a notification: it stays while the pointer does.
     pub static NOTICE_HOVER: Cell<bool> = const { Cell::new(false) };
-    /// The row of the notification list a click was on (-1 for the chip itself).
-    pub static NOTICE_ROW: Cell<i32> = const { Cell::new(-1) };
+    /// The notification a click or a close button was on, by its id (0 for none).
+    pub static NOTICE_TARGET: Cell<u32> = const { Cell::new(0) };
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static DOWNLOAD_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SHELF_TICK: Cell<bool> = const { Cell::new(false) };
@@ -305,6 +305,10 @@ fn point(x: i32) -> f32 {
 /// they are drawn. A control the playing app does not accept counts as the row it sits in.
 fn live_hit(x: i32, y: i32) -> Option<Hit> {
     let (dx, dy) = (point(x), y as f32 / SCALE.get());
+    // The notifications under the chip are not the dashboard, whichever page it was left on.
+    if with_island(|i| i.notice_area_at(dx, dy)) {
+        return None;
+    }
     let (shown, shift) = with_island(|i| {
         // Without a player row the lower part is drawn higher: measure in the layout's own terms.
         let shift = i.shift();
@@ -550,7 +554,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
     LAST_SLOT.set(k + 1);
+    // The list of notifications is the main island's: the pointer on another screen does not open it.
+    let hovering = NOTICE_HOVER.get();
     let result = wndproc_inner(hwnd, msg, wparam, lparam);
+    NOTICE_HOVER.set(hovering);
     activate(previous);
     result
 }
@@ -810,6 +817,16 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     }
                     None if with_island(|i| i.live_arrow_at(point(x), y as f32 / SCALE.get())).is_some() => {
                         let dir = with_island(|i| i.live_arrow_at(point(x), y as f32 / SCALE.get())).unwrap_or(1);
+                        // The close buttons name the notification they belong to: the chip's, or a row's.
+                        let dir = if dir >= 10 {
+                            NOTICE_TARGET.set(with_island(|i| i.notice_rows.get((dir - 10) as usize).map_or(0, |r| r.notice.id)));
+                            4
+                        } else {
+                            if dir == 4 {
+                                NOTICE_TARGET.set(with_island(|i| i.notice_front));
+                            }
+                            dir
+                        };
                         LIVE_NAV.set(i32::from(dir));
                         LIVE_HOLD.set(true);
                         // The chip that appears (or goes) changes what is under the pointer: it must not open the island.
@@ -948,8 +965,12 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             CLIP_TICK.set(true);
                         }
                         _ => {
-                            if with_island(|i| i.live_click && !i.expanded()) {
-                                NOTICE_ROW.set(with_island(|i| i.notice_row_at(point(x), y as f32 / SCALE.get())).map_or(-1, |r| r as i32));
+                            let (dx, dy) = (point(x), y as f32 / SCALE.get());
+                            let (area, row) = with_island(|i| (i.notice_area_at(dx, dy), i.notice_row_at(dx, dy).and_then(|r| i.notice_rows.get(r).map(|r| r.notice.id))));
+                            if area && row.is_none() {
+                                // The gaps between rows, and the little island with the count, do nothing.
+                            } else if with_island(|i| i.live_click && !i.expanded()) {
+                                NOTICE_TARGET.set(row.unwrap_or_else(|| with_island(|i| i.notice_front)));
                                 LIVE_CLICK.set(true);
                             } else if with_island(|i| i.live_downloads > 0 && !i.expanded()) {
                                 with_island(|i| i.hovered = true);

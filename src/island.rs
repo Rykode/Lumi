@@ -27,6 +27,8 @@ pub const WAVE_ROOM: f32 = 4.0;
 /// One row of the notification list and the room between rows, in DIPs.
 pub const NOTICE_ROW_H: f32 = 62.0;
 pub const NOTICE_ROW_GAP: f32 = 6.0;
+/// The little island with the count of the other notifications: its size and the room above it.
+pub const NOTICE_PILL: (f32, f32) = (46.0, 22.0);
 
 /// A point of the line along the bottom edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -142,6 +144,10 @@ pub struct Island {
     /// The older notifications under the chip, and how far their list has opened (0 shut, 1 open).
     pub notice_rows: Vec<crate::stack::Row>,
     pub notice_list: f32,
+    /// The id of the notification on the chip, how many others there are, and how many of them wait for room.
+    pub notice_front: u32,
+    pub notice_others: usize,
+    pub notice_waiting: usize,
     /// The colour of the AI tool that is working, and whether its wave still needs room round the notch.
     pub agent_color: (f32, f32, f32),
     pub agent_room: bool,
@@ -218,6 +224,9 @@ impl Island {
             live_notice: false,
             notice_rows: Vec::new(),
             notice_list: 0.0,
+            notice_front: 0,
+            notice_others: 0,
+            notice_waiting: 0,
             agent_color: (1.0, 1.0, 1.0),
             agent_room: false,
             update_ready: false,
@@ -352,6 +361,40 @@ impl Island {
             .collect()
     }
 
+    /// The little island under the chip, with how many other notifications there are, while the list is shut:
+    /// its top from the top of the canvas and the count.
+    pub fn notice_pill(&self) -> Option<(f32, usize)> {
+        let (_, h) = self.live?;
+        (self.live_notice && !self.expanded() && self.notice_others > 0 && !self.notice_list_open()).then_some((h + 4.0, self.notice_others))
+    }
+
+    /// The little island under the open list, with how many more are waiting for room.
+    pub fn notice_tail(&self) -> Option<(f32, usize)> {
+        let (_, h) = self.live?;
+        if !self.notice_list_open() || self.notice_waiting == 0 {
+            return None;
+        }
+        let end = self.notice_row_tops().last().map_or(h, |&(top, _)| top + NOTICE_ROW_H);
+        Some((end + NOTICE_ROW_GAP, self.notice_waiting))
+    }
+
+    /// Whether the point `(dx, dy)` is on the list, the little islands or the gaps between: clicks there never
+    /// reach the dashboard under them.
+    pub fn notice_area_at(&self, dx: f32, dy: f32) -> bool {
+        let Some((w, h)) = self.live else { return false };
+        if !self.live_notice || self.expanded() {
+            return false;
+        }
+        if let Some((top, _)) = self.notice_pill() {
+            return dx.abs() <= NOTICE_PILL.0 / 2.0 + 6.0 && dy >= top - 6.0 && dy <= top + NOTICE_PILL.1 + 6.0;
+        }
+        if !self.notice_list_open() {
+            return false;
+        }
+        let end = self.notice_tail().map_or_else(|| self.notice_row_tops().last().map_or(h, |&(top, _)| top + NOTICE_ROW_H), |(top, _)| top + NOTICE_PILL.1);
+        dx >= -w / 2.0 - 4.0 && dx <= w / 2.0 + 44.0 && dy >= h - 6.0 && dy <= end + 4.0
+    }
+
     /// The row under the point `(dx, dy)` (DIPs from the notch's middle and top), when the list is open.
     pub fn notice_row_at(&self, dx: f32, dy: f32) -> Option<usize> {
         let (w, _) = self.live?;
@@ -390,7 +433,7 @@ impl Island {
         }
         if let (Some((w, _)), true) = (self.live, self.notice_list_open()) {
             let r = 15.0;
-            for (i, (top, leave)) in self.notice_row_tops().into_iter().enumerate().take(5) {
+            for (i, (top, leave)) in self.notice_row_tops().into_iter().enumerate().take(6) {
                 if leave < 0.3 {
                     out.push((10 + i as i8, (w / 2.0 + 8.0 + 2.0 + r, top + NOTICE_ROW_H / 2.0), r));
                 }
@@ -399,15 +442,21 @@ impl Island {
         out
     }
 
-    /// The block the open list of notifications covers, in pixels, so the pointer can go from the chip down the list.
+    /// What the notifications under the chip cover, in pixels, so the pointer can go from the chip down the list
+    /// and to the round buttons beside it: the open list with its buttons, or the little island with the count.
     pub fn notice_list_region(&self, scale: f32) -> Option<Vec<(f32, f32)>> {
         let (w, h) = self.live?;
+        let mid = CANVAS_W / 2.0;
+        let rect = |left: f32, right: f32, top: f32, bottom: f32| vec![((mid + left) * scale, top * scale), ((mid + right) * scale, top * scale), ((mid + right) * scale, bottom * scale), ((mid + left) * scale, bottom * scale)];
+        if let Some((top, _)) = self.notice_pill() {
+            let half = NOTICE_PILL.0 / 2.0 + 6.0;
+            return Some(rect(-half, half, h - 2.0, top + NOTICE_PILL.1 + 6.0));
+        }
         if !self.notice_list_open() {
             return None;
         }
-        let end = self.notice_row_tops().last().map_or(h, |&(top, _)| top + NOTICE_ROW_H) + 4.0;
-        let (mid, half) = (CANVAS_W / 2.0, w / 2.0 + 4.0);
-        Some(vec![((mid - half) * scale, (h - 6.0) * scale), ((mid + half) * scale, (h - 6.0) * scale), ((mid + half) * scale, end * scale), ((mid - half) * scale, end * scale)])
+        let end = self.notice_tail().map_or_else(|| self.notice_row_tops().last().map_or(h, |&(top, _)| top + NOTICE_ROW_H), |(top, _)| top + NOTICE_PILL.1) + 4.0;
+        Some(rect(-w / 2.0 - 4.0, w / 2.0 + 44.0, h - 6.0, end))
     }
 
     /// Outlines of the buttons beside the notch in pixels, for the window region, grown by `grow` and made
@@ -1083,5 +1132,34 @@ mod tests {
         assert!(!island.hovered);
         island.pointer_left();
         assert!(island.peek_since.is_none());
+    }
+
+    fn with_notices(open: f32, others: usize, waiting: usize) -> Island {
+        let notice = |id: u32| crate::notifications::Notice { app: "App".into(), title: "t".into(), body: String::new(), id, aumid: String::new() };
+        let mut island = Island::new(Style::Notch);
+        island.live = Some((400.0, 62.0));
+        island.live_notice = true;
+        island.live_count = 1;
+        island.notice_rows = vec![crate::stack::Row { notice: notice(2), leave: 0.0, enter: 1.0 }, crate::stack::Row { notice: notice(3), leave: 0.0, enter: 1.0 }];
+        (island.notice_list, island.notice_others, island.notice_waiting) = (open, others, waiting);
+        island
+    }
+
+    #[test]
+    fn a_little_island_counts_the_other_notifications_and_the_waiting_ones() {
+        let shut = with_notices(0.0, 9, 7);
+        assert_eq!(shut.notice_pill().map(|p| p.1), Some(9), "the others, while the list is shut");
+        assert!(shut.notice_tail().is_none() && shut.notice_area_at(0.0, 62.0 + 4.0 + 10.0), "and it is not the dashboard");
+        let open = with_notices(1.0, 9, 7);
+        assert!(open.notice_pill().is_none());
+        let (top, count) = open.notice_tail().unwrap();
+        assert_eq!(count, 7, "the waiting ones, under the last row");
+        assert!(top >= 62.0 + 6.0 + 2.0 * (NOTICE_ROW_H + NOTICE_ROW_GAP) - 0.1);
+        assert!(open.notice_area_at(0.0, 62.0 + 3.0), "the gap between the chip and the first row is part of the list");
+        assert!(open.notice_area_at(230.0, 100.0), "and the buttons' column beside the rows");
+        assert_eq!(open.notice_row_at(0.0, 62.0 + 6.0 + 10.0), Some(0));
+        assert_eq!(open.notice_row_at(0.0, 62.0 + 3.0), None);
+        assert!(with_notices(1.0, 2, 0).notice_tail().is_none(), "nothing waits, no second island");
+        assert!(with_notices(0.0, 0, 0).notice_pill().is_none(), "one notification is just the chip");
     }
 }

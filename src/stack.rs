@@ -1,17 +1,24 @@
-//! The notifications on the island, newest first, each with its own time. The newest shows as the chip;
-//! the others wait behind it.
+//! The notifications on the island, newest first. The newest shows as the chip and the next ones as a
+//! list under it, as many as the stack size allows; the rest wait out of sight, their time not started,
+//! and come in from the bottom as room is made.
 
 use std::time::{Duration, Instant};
 
 use crate::notifications::Notice;
 
+/// How many notifications are kept at most, shown or waiting.
+pub const KEPT: usize = 50;
+/// How long a row takes to slide away and fade, or to slide in.
+pub const LEAVE: Duration = Duration::from_millis(280);
+
 pub struct Item {
     pub notice: Notice,
-    pub until: Instant,
+    hold: Duration,
+    /// When it goes; none while it waits to be shown.
+    pub until: Option<Instant>,
+    /// When it came into the list from the bottom.
+    entered: Option<Instant>,
 }
-
-/// How long a row takes to slide away and fade.
-pub const LEAVE: Duration = Duration::from_millis(280);
 
 struct Leaving {
     notice: Notice,
@@ -20,26 +27,55 @@ struct Leaving {
     at: Instant,
 }
 
-/// A row of the list under the chip: a notification and how far it has gone (0 here, 1 gone).
+/// A row of the list under the chip: a notification, how far it has gone (0 here, 1 gone) and how far it
+/// has come in (0 just starting, 1 in place).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub notice: Notice,
     pub leave: f32,
+    pub enter: f32,
 }
 
 #[derive(Default)]
 pub struct Stack {
     items: Vec<Item>,
     leaving: Vec<Leaving>,
+    /// How many are shown (the chip and the list under it).
+    cap: usize,
 }
 
 impl Stack {
-    /// A notification arrives: it goes in front and stays for `hold`. Beyond `cap` the oldest are let go.
-    pub fn push(&mut self, notice: Notice, now: Instant, hold: Duration, cap: usize) {
+    /// The stack size from the settings. A smaller one sends the last ones back to waiting.
+    pub fn set_cap(&mut self, cap: usize, now: Instant) {
+        self.cap = cap.max(1);
+        self.settle(now);
+    }
+
+    /// The ones that are shown run their time; the ones pushed out of sight stop it, and start it afresh
+    /// when they come back, so every notification is on show for its whole time.
+    fn settle(&mut self, now: Instant) {
+        let cap = self.cap.max(1);
+        for (at, item) in self.items.iter_mut().enumerate() {
+            match (at < cap, item.until) {
+                (true, None) => {
+                    item.until = Some(now + item.hold);
+                    if at > 0 {
+                        item.entered = Some(now);
+                    }
+                }
+                (false, Some(_)) => (item.until, item.entered) = (None, None),
+                _ => {}
+            }
+        }
+    }
+
+    /// A notification arrives: it goes in front and stays for `hold` from when it is shown.
+    pub fn push(&mut self, notice: Notice, now: Instant, hold: Duration) {
         // The same toast twice (Windows lists it again) is one.
         self.items.retain(|i| i.notice.id != notice.id);
-        self.items.insert(0, Item { notice, until: now + hold });
-        self.items.truncate(cap.max(1));
+        self.items.insert(0, Item { notice, hold, until: None, entered: None });
+        self.items.truncate(KEPT);
+        self.settle(now);
     }
 
     /// Lets go of what has run out. Returns the ones that went; the ones from the list slide away.
@@ -47,7 +83,7 @@ impl Stack {
         let mut gone = Vec::new();
         let mut at = 0;
         self.items.retain(|i| {
-            let alive = i.until > now;
+            let alive = i.until.is_none_or(|u| u > now);
             if !alive {
                 gone.push((at, i.notice.clone()));
             }
@@ -55,65 +91,78 @@ impl Stack {
             alive
         });
         for (at, notice) in &gone {
-            if *at > 0 {
+            if (1..self.cap.max(1)).contains(at) {
                 self.leaving.push(Leaving { notice: notice.clone(), slot: at - 1, at: now });
             }
         }
+        self.settle(now);
         gone.into_iter().map(|(_, n)| n).collect()
     }
 
-    /// Keeps all of them for at least `at_least` more, while the pointer is on them.
+    /// Keeps the shown ones for at least `at_least` more, while the pointer is on them.
     pub fn hold(&mut self, now: Instant, at_least: Duration) {
-        for item in &mut self.items {
-            item.until = item.until.max(now + at_least);
+        for until in self.items.iter_mut().filter_map(|i| i.until.as_mut()) {
+            *until = (*until).max(now + at_least);
         }
     }
 
-    /// Takes one out by its id.
+    /// Takes one out by its id; the next one waiting comes in.
     pub fn dismiss(&mut self, id: u32, now: Instant) -> Option<Notice> {
         let at = self.items.iter().position(|i| i.notice.id == id)?;
         let notice = self.items.remove(at).notice;
-        if at > 0 {
+        if (1..self.cap.max(1)).contains(&at) {
             self.leaving.push(Leaving { notice: notice.clone(), slot: at - 1, at: now });
         }
+        self.settle(now);
         Some(notice)
     }
 
-    /// The list under the chip: every notification but the newest, with the ones on their way out in their places.
+    /// The list under the chip: the shown notifications but the newest, with the ones on their way out in
+    /// their places.
     pub fn rows(&mut self, now: Instant) -> Vec<Row> {
         self.leaving.retain(|l| now.saturating_duration_since(l.at) < LEAVE);
-        let mut rows: Vec<Row> = self.items.iter().skip(1).map(|i| Row { notice: i.notice.clone(), leave: 0.0 }).collect();
+        let progress = |since: Instant| (now.saturating_duration_since(since).as_secs_f32() / LEAVE.as_secs_f32()).clamp(0.0, 1.0);
+        let mut rows: Vec<Row> = self
+            .items
+            .iter()
+            .take(self.cap.max(1))
+            .skip(1)
+            .map(|i| Row { notice: i.notice.clone(), leave: 0.0, enter: i.entered.map_or(1.0, progress) })
+            .collect();
         let mut gone: Vec<&Leaving> = self.leaving.iter().collect();
         gone.sort_by_key(|l| l.slot);
         for l in gone {
-            let leave = (now.saturating_duration_since(l.at).as_secs_f32() / LEAVE.as_secs_f32()).clamp(0.0, 1.0);
-            rows.insert(l.slot.min(rows.len()), Row { notice: l.notice.clone(), leave });
+            rows.insert(l.slot.min(rows.len()), Row { notice: l.notice.clone(), leave: progress(l.at), enter: 1.0 });
         }
         rows
     }
 
-    /// Whether a row is still sliding away.
-    pub fn leaving(&self) -> bool {
-        !self.leaving.is_empty()
+    /// Whether a row is still sliding away or in.
+    pub fn moving(&self, now: Instant) -> bool {
+        !self.leaving.is_empty() || self.items.iter().any(|i| i.entered.is_some_and(|t| now.saturating_duration_since(t) < LEAVE))
     }
 
-    /// How long until the next notification runs out.
+    /// How many are kept in all, the shown ones and the waiting.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// How many wait because the stack is full.
+    pub fn waiting(&self) -> usize {
+        self.items.len().saturating_sub(self.cap.max(1))
+    }
+
+    /// How long until the next shown notification runs out.
     pub fn remaining(&self, now: Instant) -> Option<Duration> {
-        self.items.iter().map(|i| i.until.saturating_duration_since(now)).min()
+        self.items.iter().filter_map(|i| i.until).map(|u| u.saturating_duration_since(now)).min()
     }
 
     pub fn front(&self) -> Option<&Item> {
         self.items.first()
     }
 
-    #[cfg(test)]
-    pub fn items(&self) -> &[Item] {
-        &self.items
-    }
-
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
-        self.items.len()
+    pub fn find(&self, id: u32) -> Option<Notice> {
+        self.items.iter().find(|i| i.notice.id == id).map(|i| i.notice.clone())
     }
 }
 
@@ -125,58 +174,121 @@ mod tests {
         Notice { app: "App".into(), title: format!("n{id}"), body: String::new(), id, aumid: String::new() }
     }
 
+    fn stack(cap: usize, now: Instant) -> Stack {
+        let mut s = Stack::default();
+        s.set_cap(cap, now);
+        s
+    }
+
+    fn ids(rows: &[Row]) -> Vec<u32> {
+        rows.iter().map(|r| r.notice.id).collect()
+    }
+
+    const SEC: Duration = Duration::from_secs(1);
+
     #[test]
-    fn the_newest_is_in_front_and_the_oldest_beyond_the_cap_go() {
-        let (mut s, now) = (Stack::default(), Instant::now());
-        for id in 1..=4 {
-            s.push(notice(id), now, Duration::from_secs(5), 3);
+    fn the_newest_is_in_front_and_only_the_stack_size_is_shown() {
+        let t = Instant::now();
+        let mut s = stack(3, t);
+        for id in 1..=10 {
+            s.push(notice(id), t, 5 * SEC);
         }
-        let ids: Vec<u32> = s.items().iter().map(|i| i.notice.id).collect();
-        assert_eq!(ids, [4, 3, 2]);
-        s.push(notice(3), now, Duration::from_secs(5), 3);
-        assert_eq!(s.len(), 3, "the same toast is not listed twice");
-        assert_eq!(s.front().unwrap().notice.id, 3);
+        assert_eq!(s.front().unwrap().notice.id, 10);
+        assert_eq!(ids(&s.rows(t + SEC)), [9, 8], "the chip and two rows");
+        assert_eq!((s.len(), s.waiting()), (10, 7), "the others wait");
+        s.push(notice(8), t, 5 * SEC);
+        assert_eq!(s.len(), 10, "the same toast is not listed twice");
+        assert_eq!(s.front().unwrap().notice.id, 8);
+    }
+
+    #[test]
+    fn a_waiting_notification_does_not_run_out_until_it_is_shown() {
+        let t = Instant::now();
+        let mut s = stack(3, t);
+        for id in 1..=5 {
+            s.push(notice(id), t, 5 * SEC);
+        }
+        // Past the time of the shown ones: those go, and the waiting ones come in with their time just starting.
+        let gone = s.expire(t + 6 * SEC);
+        assert_eq!(gone.len(), 3);
+        assert_eq!(s.len(), 2, "the two that waited are still here");
+        assert_eq!(s.front().unwrap().until, Some(t + 11 * SEC));
+        assert_eq!(s.expire(t + 10 * SEC).len(), 0);
+        assert_eq!(s.expire(t + 12 * SEC).len(), 2);
+    }
+
+    #[test]
+    fn one_pushed_out_of_sight_starts_its_time_afresh_when_it_comes_back() {
+        let t = Instant::now();
+        let mut s = stack(2, t);
+        s.push(notice(1), t, 10 * SEC);
+        s.push(notice(2), t + 4 * SEC, 10 * SEC);
+        s.push(notice(3), t + 5 * SEC, 10 * SEC);
+        assert_eq!(s.waiting(), 1);
+        assert!(s.expire(t + 30 * SEC).len() == 2, "the shown ones go; the one in waiting stays");
+        assert_eq!(s.find(1).map(|n| n.id), Some(1));
+        assert_eq!(s.front().unwrap().until, Some(t + 40 * SEC), "all ten seconds, from when it came back at 30");
+    }
+
+    #[test]
+    fn dismissing_one_brings_the_next_in_from_the_bottom() {
+        let t = Instant::now();
+        let mut s = stack(3, t);
+        for id in 1..=6 {
+            s.push(notice(id), t, 5 * SEC);
+        }
+        assert_eq!(ids(&s.rows(t + SEC)), [5, 4]);
+        s.dismiss(5, t + SEC);
+        let rows = s.rows(t + SEC + Duration::from_millis(140));
+        assert_eq!(ids(&rows), [5, 4, 3], "the old one slides away in its place, the next waits at the bottom");
+        assert!(rows[0].leave > 0.4 && rows[2].enter > 0.4 && rows[2].enter < 0.6 && rows[1].enter == 1.0);
+        assert!(s.moving(t + SEC + Duration::from_millis(140)));
+        let later = s.rows(t + 2 * SEC);
+        assert_eq!(ids(&later), [4, 3]);
+        assert!(!s.moving(t + 2 * SEC));
     }
 
     #[test]
     fn each_goes_after_its_own_time_and_holding_keeps_them() {
-        let (mut s, t) = (Stack::default(), Instant::now());
-        s.push(notice(1), t, Duration::from_secs(2), 5);
-        s.push(notice(2), t + Duration::from_secs(1), Duration::from_secs(2), 5);
-        assert!(s.expire(t + Duration::from_secs(1)).is_empty());
+        let t = Instant::now();
+        let mut s = stack(5, t);
+        s.push(notice(1), t, 2 * SEC);
+        s.push(notice(2), t + SEC, 2 * SEC);
+        assert!(s.expire(t + SEC).is_empty());
         let gone = s.expire(t + Duration::from_millis(2500));
         assert_eq!(gone.iter().map(|n| n.id).collect::<Vec<_>>(), [1], "the older one goes first");
-        s.hold(t + Duration::from_millis(2900), Duration::from_secs(2));
+        s.hold(t + Duration::from_millis(2900), 2 * SEC);
         assert!(s.expire(t + Duration::from_millis(4500)).is_empty(), "held while the pointer is on it");
-        assert_eq!(s.expire(t + Duration::from_secs(10)).len(), 1);
+        assert_eq!(s.expire(t + 10 * SEC).len(), 1);
     }
 
     #[test]
-    fn the_list_holds_all_but_the_newest_and_a_row_slides_away_in_its_place() {
-        let (mut s, t) = (Stack::default(), Instant::now());
+    fn a_row_that_goes_slides_away_in_its_place_and_the_chip_is_not_a_row() {
+        let t = Instant::now();
+        let mut s = stack(5, t);
         for id in 1..=3 {
-            s.push(notice(id), t, Duration::from_secs(5), 5);
+            s.push(notice(id), t, 5 * SEC);
         }
-        let ids = |rows: &[Row]| rows.iter().map(|r| r.notice.id).collect::<Vec<_>>();
         assert_eq!(ids(&s.rows(t)), [2, 1]);
         s.dismiss(2, t);
         let rows = s.rows(t + Duration::from_millis(140));
-        assert_eq!(ids(&rows), [2, 1], "it keeps its place while it goes");
+        assert_eq!(ids(&rows), [2, 1]);
         assert!(rows[0].leave > 0.4 && rows[0].leave < 0.6 && rows[1].leave == 0.0);
-        assert!(s.leaving());
-        assert_eq!(ids(&s.rows(t + LEAVE)), [1], "then it is gone");
-        assert!(!s.leaving());
+        assert_eq!(ids(&s.rows(t + LEAVE)), [1]);
         s.dismiss(3, t);
-        assert!(!s.leaving(), "the newest is the chip, which fades by itself");
+        assert!(!s.moving(t + LEAVE), "the newest is the chip, which fades by itself");
     }
 
     #[test]
-    fn dismissing_takes_one_out_by_id() {
-        let (mut s, now) = (Stack::default(), Instant::now());
-        s.push(notice(1), now, Duration::from_secs(5), 5);
-        s.push(notice(2), now, Duration::from_secs(5), 5);
-        assert_eq!(s.dismiss(1, now).map(|n| n.id), Some(1));
-        assert!(s.dismiss(1, now).is_none());
-        assert_eq!(s.front().unwrap().notice.id, 2);
+    fn lowering_the_stack_size_sends_the_last_ones_back_to_waiting() {
+        let t = Instant::now();
+        let mut s = stack(5, t);
+        for id in 1..=5 {
+            s.push(notice(id), t, 5 * SEC);
+        }
+        s.set_cap(3, t);
+        assert_eq!(ids(&s.rows(t + SEC)), [4, 3]);
+        assert_eq!(s.waiting(), 2);
+        assert_eq!(s.find(1).map(|n| n.id), Some(1));
     }
 }
