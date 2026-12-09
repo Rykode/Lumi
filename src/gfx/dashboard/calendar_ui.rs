@@ -71,6 +71,8 @@ impl Gfx {
         }
 
         // The agenda, from the picked day (or today).
+        let tones = Tones::of(accent);
+        let scaled = |c: (f32, f32, f32), k: f32| (c.0 * k, c.1 * k, c.2 * k);
         let left = c.x + 232.0;
         let width = c.x + c.w - 16.0 - left;
         let middle = left + width / 2.0;
@@ -130,8 +132,13 @@ impl Gfx {
                     if y > c.y + c.h - 30.0 {
                         break;
                     }
-                    self.text_at(&utf16(&calendar::day_label(now, day)), &fonts.side_text, if day == now { accent } else { muted }, a, o.at(left, y), Align::Left);
-                    y += 20.0;
+                    // The day is a small pill of its own, in the accent tone when it is today.
+                    let label = utf16(&calendar::day_label(now, day));
+                    let label_w = self.measure(&label, &fonts.greeting) / scale;
+                    let (heading_fill, heading_ink) = if day == now { (tones.primary_lit, accent) } else { (tones.secondary_lit, muted) };
+                    self.fill_round(o.at(left - 6.0, y - 12.0), ((label_w + 16.0) * scale, 17.0 * scale), 8.5 * scale, heading_fill, a);
+                    self.text_at(&label, &fonts.greeting, heading_ink, a, o.at(left + 2.0, y), Align::Left);
+                    y += 24.0;
                     for e in list {
                         if y > c.y + c.h - 12.0 {
                             break 'days;
@@ -139,15 +146,20 @@ impl Gfx {
                         // Each line comes in a little after the one above.
                         let a = a * Self::stagger(arrive, shown);
                         shown += 1;
+                        // Each event is a pill: a darker chip with the time at its left, the title, and how long it lasts.
+                        // Timed events are in the accent's tone and all-day ones in the other.
+                        let (pill, chip, chip_ink) = if e.all_day { (tones.tertiary, scaled(tones.tertiary, 0.6), tones.on_tertiary) } else { (tones.primary, scaled(tones.primary, 0.62), accent) };
+                        self.fill_round(o.at(left - 6.0, y - 13.0), ((width + 8.0) * scale, 19.0 * scale), 9.5 * scale, pill, a);
+                        self.fill_round(o.at(left - 3.0, y - 11.0), (50.0 * scale, 15.0 * scale), 7.5 * scale, chip, a);
                         let time = if e.all_day { "All day".to_string() } else { format!("{:02}:{:02}", e.start.hour, e.start.minute) };
-                        self.text_at(&utf16(&time), &fonts.side_num, muted, a, o.at(left, y), Align::Left);
+                        self.text_at(&utf16(&time), &fonts.side_num, chip_ink, a, o.at(left + 22.0, y - 0.5), Align::Center);
                         let length = if e.all_day { String::new() } else { calendar::duration_text(e.start.minutes_until(e.end)) };
-                        self.text_at(&utf16(&length), &fonts.side_text, muted, a * 0.7, o.at(left + width, y), Align::Right);
+                        self.text_at(&utf16(&length), &fonts.side_text, tones.quiet, a * 0.8, o.at(left + width - 4.0, y), Align::Right);
                         let title = if e.title.is_empty() { "Untitled" } else { &e.title };
-                        let room = width - 56.0 - if length.is_empty() { 0.0 } else { 56.0 };
+                        let room = width - 62.0 - if length.is_empty() { 0.0 } else { 52.0 };
                         let fitted = self.fit_text(title, &fonts.label, room, scale);
-                        self.text_at(&fitted, &fonts.label, white, a, o.at(left + 56.0, y), Align::Left);
-                        y += 19.0;
+                        self.text_at(&fitted, &fonts.label, white, a, o.at(left + 54.0, y), Align::Left);
+                        y += 23.0;
                     }
                     y += 6.0;
                 }
