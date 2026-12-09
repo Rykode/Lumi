@@ -542,6 +542,20 @@ fn put(hwnd: HWND, format: u32, bytes: &[u8], marker: &str) -> bool {
 }
 
 /// Puts entry `i` back on the clipboard and moves it to the top of its group.
+/// Presses Ctrl+V a moment from now, in whatever window is in front: the island does not take the focus, so
+/// that is the window the user was in. The pause lets the clipboard settle first.
+pub fn paste_soon() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, SendInput, VK_CONTROL, VK_V};
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        for (key, up) in [(VK_CONTROL, false), (VK_V, false), (VK_V, true), (VK_CONTROL, true)] {
+            let flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
+            let input = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } } };
+            unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        }
+    });
+}
+
 pub fn copy_back(hwnd: HWND, i: usize) -> bool {
     let Some(clip) = with_history(|h| h.get(i).cloned()) else {
         return false;

@@ -132,6 +132,8 @@ pub struct Island {
     pub live_count: usize,
     /// How many downloads the chip can scroll through, while it shows one.
     pub live_downloads: usize,
+    /// The chip on show can be clicked: it opens something instead of the island.
+    pub live_click: bool,
     pub live_index: usize,
     pub arrow_hot: i8,
     /// The activity on show is a download, so a button can put it away; and a download is going on but
@@ -184,6 +186,7 @@ impl Island {
             live: None,
             live_count: 0,
             live_downloads: 0,
+            live_click: false,
             live_index: 0,
             arrow_hot: 0,
             live_park: false,
@@ -364,7 +367,7 @@ impl Island {
             return;
         }
         // The download chip is for watching and scrolling: it opens with a click, not by hovering.
-        if self.live_downloads > 0 && !self.expanded() {
+        if (self.live_downloads > 0 || self.live_click) && !self.expanded() {
             return;
         }
         // The pointer has to stay a moment before the island opens when it is hidden behind its nudge, and

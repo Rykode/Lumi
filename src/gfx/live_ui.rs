@@ -137,7 +137,7 @@ impl Gfx {
                     }
                 }
             }
-            Kind::Downloaded { name, bytes } => {
+            Kind::Downloaded { name, bytes, .. } => {
                 self.chip_icon(icons_data::CHECK_CIRCLE, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
                 let title = utf16("Downloaded");
                 self.text_at(&title, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
@@ -147,6 +147,31 @@ impl Gfx {
                 let room = (right - 22.0 - self.measure(&size, &fonts.label) / scale - 10.0 - from).max(20.0);
                 let fitted = self.fit_text(name, &fonts.label, room, scale);
                 self.text_at(&fitted, &fonts.label, look.suffix, a, (p(from), p(cy + 4.5)), Align::Left);
+            }
+            Kind::Event { title, minutes } => {
+                self.chip_icon(icons_data::CALENDAR, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
+                let when = utf16(&if *minutes <= 0 { "Starting now".to_string() } else { format!("in {minutes} min") });
+                self.text_at(&when, &fonts.label, look.suffix, a, (p(right - 22.0), p(cy + 4.5)), Align::Right);
+                let room = right - 22.0 - self.measure(&when, &fonts.label) / scale - 12.0 - (left + 46.0);
+                let fitted = self.fit_text(title, &fonts.track, room.max(40.0), scale);
+                self.text_at(&fitted, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
+            }
+            Kind::Rain { what, when } => {
+                let icon = match *what {
+                    "Snow" => icons_data::CLOUD_SNOW,
+                    "Storm" => icons_data::CLOUD_LIGHTNING,
+                    _ => icons_data::CLOUD_RAIN,
+                };
+                self.chip_icon(icon, (p(left + 28.0), p(cy)), p(18.0), Ink::new(accent, a));
+                self.text_at(&utf16(&format!("{what} at {when}")), &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
+                self.text_at(&utf16("Coming up"), &fonts.label, look.suffix, a, (p(right - 22.0), p(cy + 4.5)), Align::Right);
+            }
+            Kind::Limit { name, percent } => {
+                // Amber while it is nearly used, red once it is all used.
+                let ink = if *percent >= 100 { (1.0, 0.45, 0.5) } else { (1.0, 0.7, 0.3) };
+                self.chip_icon(icons_data::ROBOT, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ink, a));
+                self.text_at(&utf16(name), &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
+                self.text_at(&utf16(&format!("{percent}% used")), &fonts.track, ink, a, (p(right - 22.0), p(cy + 5.0)), Align::Right);
             }
             Kind::Insert(overwrite) => {
                 self.chip_icon(icons_data::CURSOR_TEXT, (p(left + 28.0), p(cy)), p(18.0), Ink::new(if *overwrite { accent } else { look.suffix }, a));

@@ -59,6 +59,8 @@ impl Item {
 pub struct Finished {
     pub name: String,
     pub bytes: u64,
+    /// Where the finished file is.
+    pub path: PathBuf,
 }
 
 /// What file name a partial file is on its way to be, if it is a partial file.
@@ -716,11 +718,11 @@ pub fn start(hwnd: HWND) {
             let mut news = !active.is_empty() || was_active;
             for name in gone {
                 // It finished if the real file is there now; otherwise it was cancelled.
-                let done = dirs.iter().find_map(|d| std::fs::metadata(d.join(&name)).ok().filter(|m| m.is_file()));
-                if let Some(meta) = done
+                let done = dirs.iter().find_map(|d| std::fs::metadata(d.join(&name)).ok().filter(|m| m.is_file()).map(|m| (d.join(&name), m)));
+                if let Some((path, meta)) = done
                     && let Ok(mut f) = FINISHED.lock()
                 {
-                    f.push(Finished { name, bytes: meta.len() });
+                    f.push(Finished { name, bytes: meta.len(), path });
                     news = true;
                 }
             }

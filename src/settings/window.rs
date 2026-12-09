@@ -278,6 +278,15 @@ fn activate(hwnd: HWND, control: Control) {
         Control::PopNotify => super::update(|s| s.pop_notify = !s.pop_notify),
         Control::PopDownload => super::update(|s| s.pop_download = !s.pop_download),
         Control::WavyBar => super::update(|s| s.wavy_download = !s.wavy_download),
+        Control::PopEvent => super::update(|s| s.pop_event = !s.pop_event),
+        Control::PopRain => super::update(|s| s.pop_rain = !s.pop_rain),
+        Control::PopLimits => super::update(|s| s.pop_limits = !s.pop_limits),
+        Control::PasteClick => super::update(|s| s.paste_click = !s.paste_click),
+        Control::Hotkey => super::update(|s| s.hotkey = !s.hotkey),
+        Control::Monitor => {
+            let count = crate::window::monitor_count().max(1);
+            super::update(|s| s.monitor = ((usize::from(s.monitor) + 1) % count) as u8);
+        }
         Control::CalendarPaste => {
             // The private address is copied from Google Calendar's settings; it is taken from the clipboard.
             crate::calendar::connect_from(crate::clipboard::text(hwnd));

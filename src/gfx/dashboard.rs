@@ -390,9 +390,15 @@ impl Gfx {
         let (white, accent, muted) = (look.hour, look.accent, tones.quiet);
         let (left, right, inner) = (c.x + 14.0, c.x + c.w - 14.0, c.w - 28.0);
 
-        self.text_at(&utf16("System"), &fonts.side_text, muted, a, o.at(left, c.y + 26.0), Align::Left);
+        self.text_at(&utf16("System"), &fonts.side_text, muted, a, o.at(left, c.y + 22.0), Align::Left);
+        let up = utf16(&format!("Up {}", layout::uptime(stats.uptime_secs)));
+        self.text_at(&up, &fonts.label, muted, a, o.at(right, c.y + 22.0), Align::Right);
 
-        for (name, value, base) in [("CPU", stats.cpu, c.y + 58.0), ("Memory", stats.ram, c.y + 98.0)] {
+        let disk = stats.drives.first().map(|d| (format!("Disk {}", d.letter), d.used()));
+        let bars = [("CPU".to_string(), stats.cpu), ("Memory".to_string(), stats.ram)];
+        for (i, (name, value)) in bars.into_iter().chain(disk).enumerate() {
+            let base = c.y + 46.0 + 28.0 * i as f32;
+            let name = name.as_str();
             let value = value.clamp(0.0, 1.0);
             self.text_at(&utf16(name), &fonts.label, muted, a, o.at(left, base), Align::Left);
             let percent = utf16(&format!("{}%", (value * 100.0).round() as u32));
@@ -407,8 +413,10 @@ impl Gfx {
             }
         }
 
-        let up = utf16(&format!("Up {}", layout::uptime(stats.uptime_secs)));
-        self.text_at(&up, &fonts.label, muted, a, o.at(left, c.y + 131.0), Align::Left);
+        let (down, upload) = (layout::speed_text(stats.net_down), layout::speed_text(stats.net_up));
+        let (down, upload) = (down.trim_end_matches("/s"), upload.trim_end_matches("/s"));
+        self.text_at(&utf16(&format!("\u{2193} {down}")), &fonts.label, muted, a, o.at(left, c.y + 133.0), Align::Left);
+        self.text_at(&utf16(&format!("\u{2191} {upload}")), &fonts.label, muted, a, o.at(right, c.y + 133.0), Align::Right);
         self.clear_pose();
     }
 }

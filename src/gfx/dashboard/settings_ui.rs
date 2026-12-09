@@ -239,6 +239,11 @@ impl Gfx {
                             let fitted = self.fit_text(value, &fonts.label, 118.0, scale);
                             self.text_at(&fitted, &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
                         }
+                        if control == Control::Monitor {
+                            let screen = usize::from(view.settings.monitor);
+                            let name = if screen == 0 { "Main".to_string() } else { format!("Screen {}", screen + 1) };
+                            self.text_at(&utf16(&name), &fonts.label, muted, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
+                        }
                         if control == Control::CalendarPaste {
                             use crate::calendar::Status;
                             let snap = crate::calendar::snapshot();

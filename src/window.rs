@@ -39,6 +39,8 @@ thread_local! {
     /// The arrow of the live chip that was clicked (-1, 1), and the pointer resting on one.
     pub static LIVE_NAV: Cell<i32> = const { Cell::new(0) };
     pub static DL_STEP: Cell<i32> = const { Cell::new(0) };
+    /// The chip that can be clicked was clicked.
+    pub static LIVE_CLICK: Cell<bool> = const { Cell::new(false) };
     pub static DL_DISMISS: Cell<bool> = const { Cell::new(false) };
     pub static LIVE_HOLD: Cell<bool> = const { Cell::new(false) };
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
@@ -161,7 +163,7 @@ pub fn preview_search(on: bool) {
     TYPING.with(|t| *t.borrow_mut() = on.then(|| crate::settings::TextEdit::new("")));
 }
 
-fn typing() -> bool {
+pub fn typing() -> bool {
     TYPING.with(|t| t.borrow().is_some())
 }
 
@@ -448,9 +450,38 @@ pub fn create() -> Result<HWND> {
 }
 
 /// Puts the canvas top-centre on the primary monitor. Returns (width_px, height_px, scale).
+/// The screens the island can sit on: the main one first, then the others from left to right.
+fn monitors() -> Vec<HMONITOR> {
+    unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, rect: *mut RECT, list: LPARAM) -> BOOL {
+        let list = unsafe { &mut *(list.0 as *mut Vec<(HMONITOR, i32)>) };
+        list.push((monitor, unsafe { (*rect).left }));
+        BOOL(1)
+    }
+    let mut found: Vec<(HMONITOR, i32)> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut found as *mut Vec<(HMONITOR, i32)> as isize));
+    }
+    let main = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+    found.sort_by_key(|&(_, left)| left);
+    let mut list = vec![main];
+    list.extend(found.into_iter().map(|(m, _)| m).filter(|&m| m != main));
+    list
+}
+
+/// How many screens there are.
+pub fn monitor_count() -> usize {
+    monitors().len()
+}
+
+/// The screen the settings pick, or the main one when that screen is not there.
+fn chosen_monitor() -> HMONITOR {
+    let list = monitors();
+    list.get(usize::from(crate::settings::get().monitor)).copied().unwrap_or(list[0])
+}
+
 pub fn layout(hwnd: HWND, top_margin: f32) -> Result<(u32, u32, f32)> {
     unsafe {
-        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let monitor = chosen_monitor();
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         GetMonitorInfoW(monitor, &mut info).ok()?;
         let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
@@ -492,6 +523,24 @@ pub fn apply_region(hwnd: HWND, shapes: &[Vec<(f32, f32)>]) {
         // The system owns the region after a successful call.
         if SetWindowRgn(hwnd, Some(union), false) == 0 {
             let _ = DeleteObject(union.into());
+        }
+    }
+}
+
+const HOTKEY_TOGGLE: i32 = 1;
+const HOTKEY_ESC: i32 = 2;
+
+/// Ctrl+Alt+Space opens or folds the island from anywhere; Esc folds it, but is only claimed while the
+/// island is open so it keeps working everywhere else.
+pub fn sync_hotkeys(hwnd: HWND, toggle: bool, esc: bool) {
+    unsafe {
+        let _ = UnregisterHotKey(Some(hwnd), HOTKEY_TOGGLE);
+        let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ESC);
+        if toggle {
+            let _ = RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32);
+        }
+        if esc {
+            let _ = RegisterHotKey(Some(hwnd), HOTKEY_ESC, MOD_NOREPEAT, VK_ESCAPE.0 as u32);
         }
     }
 }
@@ -638,8 +687,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             });
                         }
                         Some(Hit::ClipRow(i)) => {
-                            if let Some(entry) = crate::clipboard::resolve(i) {
-                                crate::clipboard::copy_back(hwnd, entry);
+                            if let Some(entry) = crate::clipboard::resolve(i)
+                                && crate::clipboard::copy_back(hwnd, entry)
+                                && crate::settings::get().paste_click
+                            {
+                                // Into the window that was in front, and the island folds away so it is seen.
+                                crate::clipboard::paste_soon();
+                                with_island(|i| {
+                                    i.hovered = false;
+                                    i.pinned = false;
+                                    i.hover_lock = true;
+                                });
                             }
                             CLIP_TICK.set(true);
                         }
@@ -718,7 +776,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             CLIP_TICK.set(true);
                         }
                         _ => {
-                            if with_island(|i| i.live_downloads > 0 && !i.expanded()) {
+                            if with_island(|i| i.live_click && !i.expanded()) {
+                                LIVE_CLICK.set(true);
+                            } else if with_island(|i| i.live_downloads > 0 && !i.expanded()) {
                                 with_island(|i| i.hovered = true);
                             }
                         }
@@ -968,6 +1028,23 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // We position the window ourselves, so ignore the suggested rect.
                 if msg == WM_DPICHANGED { LRESULT(0) } else { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
+            WM_HOTKEY => {
+                let open = with_island(|i| i.expanded());
+                if wparam.0 as i32 == HOTKEY_TOGGLE && !open {
+                    with_island(|i| {
+                        i.hovered = true;
+                        i.hover_lock = false;
+                    });
+                } else {
+                    with_island(|i| {
+                        i.hovered = false;
+                        i.pinned = false;
+                        i.hover_lock = true;
+                    });
+                }
+                wake(hwnd);
+                LRESULT(0)
+            }
             WM_APP => LRESULT(0),
             WM_DESTROY => {
                 PostQuitMessage(0);
@@ -1079,6 +1156,27 @@ mod tests {
             SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(LPARAM(0x0014_0000 | 400)));
         }
         assert!(with_island(|i| !i.expanded()));
+    }
+
+    #[test]
+    fn a_chip_with_an_action_waits_for_a_click_instead_of_opening_on_hover() {
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.live = Some((300.0, 60.0));
+            i.live_click = true;
+        });
+        LIVE_CLICK.set(false);
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(LPARAM(0x0014_0000 | 400)));
+        }
+        assert!(with_island(|i| !i.hovered), "hovering the chip leaves the island shut");
+        click(hwnd, 0.0, 20.0);
+        assert!(LIVE_CLICK.take(), "a click on it asks for its action");
+        with_island(|i| i.live_click = false);
+        click(hwnd, 0.0, 20.0);
+        assert!(!LIVE_CLICK.take(), "a chip without an action never asks");
     }
 
     #[test]

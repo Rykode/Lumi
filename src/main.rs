@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod notification_spike;
 mod agents;
+mod alerts;
 mod apps;
 mod download_flow;
 mod downloads;
@@ -119,6 +120,9 @@ fn main() -> Result<()> {
     let mut live = live::Live::default();
     // The download the user scrolled to; otherwise the first going.
     let mut flow = download_flow::Flow::new(Instant::now());
+    let mut alerts = alerts::Alerts::default();
+    let mut monitor_was = settings::get().monitor;
+    let mut keys = (false, false);
     let mut volume_seen = live::volume().2;
     let mut usage = privacy::Usage::default();
     let mut usage_seen = 0;
@@ -152,6 +156,12 @@ fn main() -> Result<()> {
                 last = Instant::now(); // don't count idle time as animation time
             }
 
+            let want = (settings::get().hotkey, with_island(|i| i.expanded()) && !window::typing());
+            if want != keys {
+                keys = want;
+                window::sync_hotkeys(hwnd, want.0, want.1);
+            }
+
             let mut redraw = first;
             let mut settings_changed = false;
             // The window shape only changes when the island moves or the window is laid out again.
@@ -175,7 +185,7 @@ fn main() -> Result<()> {
                     i.set_look(now.appearance());
                 });
                 // The window sits lower or higher when the style or the pill's gap changes.
-                if with_island(|i| i.top_margin()) != margin || with_island(|i| i.style) != now.style {
+                if with_island(|i| i.top_margin()) != margin || with_island(|i| i.style) != now.style || std::mem::replace(&mut monitor_was, now.monitor) != now.monitor {
                     RELAYOUT.set(true);
                 }
                 gfx.set_look(Look { corner: now.appearance().corner, ..theme::look(now.theme) });
@@ -248,17 +258,35 @@ fn main() -> Result<()> {
                 calendar = calendar::snapshot();
                 redraw |= stats_on;
             }
+            // An event close by is told about once, checked every minute and when the calendar is read.
+            if (CLOCK_TICK.get() || settings_changed) && settings::get().pop_event
+                && let Some(kind) = alerts.event(&calendar.events, ics::Moment::now())
+            {
+                pop(&mut live, hwnd, kind);
+                redraw = true;
+            }
 
             if AGENTS_TICK.replace(false) {
                 agents = agents::snapshot();
                 redraw |= stats_on;
+                // A limit nearly used is told about once.
+                let used = agents.as_ref().and_then(|s| s.rows.iter().find_map(|r| match &r.limits {
+                    Some(Ok(l)) => Some(*l),
+                    _ => None,
+                }));
+                if settings::get().pop_limits
+                    && let Some(kind) = used.and_then(|l| alerts.limits(&l))
+                {
+                    pop(&mut live, hwnd, kind);
+                    redraw = true;
+                }
             }
 
             if DOWNLOAD_TICK.replace(false) {
                 let on = settings::get().pop_download;
                 // A finished download first, then the ones still arriving.
                 if on && let Some(done) = downloads::take_finished() {
-                    live.show(live::Kind::Downloaded { name: done.name, bytes: done.bytes }, Instant::now());
+                    live.show(live::Kind::Downloaded { name: done.name, bytes: done.bytes, path: done.path.display().to_string() }, Instant::now());
                     redraw = true;
                 } else if on {
                     redraw |= flow.tick(&mut live, &downloads::active(), Instant::now());
@@ -336,6 +364,12 @@ fn main() -> Result<()> {
             if WEATHER_TICK.replace(false) {
                 report = weather::current();
                 redraw = true;
+                if settings::get().pop_rain
+                    && let weather::Report::Ready(w) = &report
+                    && let Some(kind) = alerts.rain(w)
+                {
+                    pop(&mut live, hwnd, kind);
+                }
             }
 
             if CLOCK_TICK.replace(false) {
@@ -380,6 +414,17 @@ fn main() -> Result<()> {
             if window::DL_DISMISS.take() {
                 redraw |= flow.dismiss(&mut live, &downloads::active(), now);
             }
+            // A click on a chip that has somewhere to go.
+            if window::LIVE_CLICK.take() {
+                match live.kind() {
+                    Some(live::Kind::Downloaded { path, .. }) => reveal(path),
+                    Some(live::Kind::Event { .. }) => open_page(dashboard::Page::Calendar),
+                    Some(live::Kind::Limit { .. }) => open_page(dashboard::Page::Agents),
+                    Some(live::Kind::Rain { .. }) => open_page(dashboard::Page::Dashboard),
+                    _ => {}
+                }
+                redraw = true;
+            }
             let dl_step = window::DL_STEP.take();
             if dl_step != 0 {
                 redraw |= flow.scroll(&mut live, &downloads::active(), dl_step, now);
@@ -399,6 +444,7 @@ fn main() -> Result<()> {
                 i.player = media.active;
                 i.live = if showing { live.size(i.closed_size()) } else { None };
                 i.live_count = if showing { live.count(now) } else { 0 };
+                i.live_click = showing && matches!(live.kind(), Some(live::Kind::Downloaded { .. } | live::Kind::Event { .. } | live::Kind::Limit { .. } | live::Kind::Rain { .. }));
                 i.live_downloads = match live.kind() {
                     Some(live::Kind::Download { count, .. }) if showing => *count,
                     _ => 0,
@@ -524,4 +570,28 @@ fn update_region(hwnd: HWND, scale: f32) {
         shapes
     });
     apply_region(hwnd, &shapes);
+}
+
+/// Shows a chip now and sets the timer that ends it.
+fn pop(live: &mut live::Live, hwnd: HWND, kind: live::Kind) {
+    let now = Instant::now();
+    live.show(kind, now);
+    if let Some(left) = live.remaining(now) {
+        window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
+    }
+}
+
+/// Shows a file in its folder in Explorer, with the file selected.
+fn reveal(path: &str) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
+}
+
+/// Opens the island on a page.
+fn open_page(page: dashboard::Page) {
+    with_island(|i| {
+        i.page = page;
+        i.hovered = true;
+        i.hover_lock = false;
+    });
 }

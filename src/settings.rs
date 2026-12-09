@@ -18,6 +18,7 @@ pub mod range {
     pub const NOTCH_W: (u16, u16) = (140, 360);
     pub const NOTCH_H: (u16, u16) = (24, 80);
     pub const OPEN_W: (u16, u16) = (480, 570);
+    pub const MONITOR: (u16, u16) = (0, 8);
     pub const PILL_W: (u16, u16) = (110, 360);
     pub const PILL_H: (u16, u16) = (28, 80);
     pub const MARGIN: (u16, u16) = (0, 48);
@@ -47,6 +48,10 @@ pub struct Settings {
     pub pop_insert: bool,
     pub pop_notify: bool,
     pub pop_download: bool,
+    /// Chips about what is coming: the next calendar event, rain, a Claude limit nearly used.
+    pub pop_event: bool,
+    pub pop_rain: bool,
+    pub pop_limits: bool,
     /// The download chip's progress bar wiggles like the music one.
     pub wavy_download: bool,
     /// Which AI tools the Agents page reads.
@@ -56,6 +61,12 @@ pub struct Settings {
     pub agent_antigravity: bool,
     /// Ask Anthropic, with the Claude Code login, how much of the plan's limits are used.
     pub claude_limits: bool,
+    /// Clicking a clipboard row pastes it into the window that was in front.
+    pub paste_click: bool,
+    /// Ctrl+Alt+Space opens and closes the island from anywhere.
+    pub hotkey: bool,
+    /// Which screen the island sits on: 0 is the main one, then the others from left to right.
+    pub monitor: u8,
     /// Hide the notch while a full-screen app is in front (the pointer at the top edge brings it back).
     pub hide_fullscreen: bool,
     /// Keep the notch out of sight until the pointer finds the small nudge at the top of the screen.
@@ -90,6 +101,12 @@ impl Default for Settings {
             pop_insert: true,
             pop_notify: true,
             pop_download: true,
+            pop_event: true,
+            pop_rain: true,
+            pop_limits: true,
+            paste_click: true,
+            hotkey: true,
+            monitor: 0,
             wavy_download: true,
             agent_claude: true,
             agent_opencode: true,
@@ -139,6 +156,12 @@ impl Settings {
                 "pop_insert" => s.pop_insert = on(value),
                 "pop_notify" => s.pop_notify = on(value),
                 "pop_download" => s.pop_download = on(value),
+                "pop_event" => s.pop_event = on(value),
+                "pop_rain" => s.pop_rain = on(value),
+                "pop_limits" => s.pop_limits = on(value),
+                "paste_click" => s.paste_click = on(value),
+                "hotkey" => s.hotkey = on(value),
+                "monitor" => s.monitor = number(range::MONITOR, u16::from(s.monitor)) as u8,
                 "wavy_download" => s.wavy_download = on(value),
                 "agent_claude" => s.agent_claude = on(value),
                 "agent_opencode" => s.agent_opencode = on(value),
@@ -166,7 +189,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
+            "style={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nwavy_download={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -178,6 +201,12 @@ impl Settings {
             self.pop_insert,
             self.pop_notify,
             self.pop_download,
+            self.pop_event,
+            self.pop_rain,
+            self.pop_limits,
+            self.paste_click,
+            self.hotkey,
+            self.monitor,
             self.wavy_download,
             self.agent_claude,
             self.agent_opencode,
@@ -326,6 +355,12 @@ mod tests {
             pop_insert: false,
             pop_notify: false,
             pop_download: false,
+            pop_event: false,
+            pop_rain: false,
+            pop_limits: false,
+            paste_click: false,
+            hotkey: false,
+            monitor: 2,
             wavy_download: false,
             agent_claude: false,
             agent_opencode: true,

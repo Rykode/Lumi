@@ -1719,7 +1719,10 @@ mod preview {
             }
             shots.push(("live_download_paused", flat));
             shots.push(("live_download_many", render_live(Style::Notch, 3.0, &Kind::Download { name: "setup.zip".into(), bytes: 48_000_000, total: None, speed: 2_100_000.0, count: 3, paused: false, idle: 0 })));
-            shots.push(("live_downloaded", render_live(Style::Notch, 3.0, &Kind::Downloaded { name: "Quarterly report final.pdf".into(), bytes: 2_400_000 })));
+            shots.push(("live_event", render_live(Style::Notch, 3.0, &Kind::Event { title: "Design review with the team".into(), minutes: 5 })));
+            shots.push(("live_rain", render_live(Style::Notch, 3.0, &Kind::Rain { what: "Rain", when: "4 PM".into() })));
+            shots.push(("live_limit", render_live(Style::Notch, 3.0, &Kind::Limit { name: "5-hour limit", percent: 92 })));
+            shots.push(("live_downloaded", render_live(Style::Notch, 3.0, &Kind::Downloaded { name: "Quarterly report final.pdf".into(), bytes: 2_400_000, path: String::new() })));
             shots.push(("download_park", render_download_button(3.0, false)));
             shots.push(("download_restore", render_download_button(3.0, true)));
             shots.push(("live_multi", render_live_multi(3.0, &Kind::Volume { level: 0.62, muted: false }, 3, 0)));

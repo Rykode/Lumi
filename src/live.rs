@@ -33,8 +33,14 @@ pub enum Kind {
     Sensor { sensor: Sensor, app: String },
     /// A file is arriving: its name, what has come so far, how fast, and how many downloads are under way.
     Download { name: String, bytes: u64, total: Option<u64>, speed: f64, count: usize, paused: bool, idle: usize },
-    /// A download finished.
-    Downloaded { name: String, bytes: u64 },
+    /// A download finished; clicking the chip shows the file.
+    Downloaded { name: String, bytes: u64, path: String },
+    /// A calendar event starts in a few minutes.
+    Event { title: String, minutes: i64 },
+    /// Rain, snow or a storm is coming in the next hours, at `when`.
+    Rain { what: &'static str, when: String },
+    /// A Claude limit is nearly or fully used.
+    Limit { name: &'static str, percent: u32 },
 }
 
 impl Kind {
@@ -49,6 +55,8 @@ impl Kind {
             // Shown again every second while the file arrives, so this only has to outlast one gap.
             Kind::Download { .. } => Duration::from_millis(2200),
             Kind::Downloaded { .. } => Duration::from_millis(3500),
+            Kind::Event { .. } => Duration::from_millis(7000),
+            Kind::Rain { .. } | Kind::Limit { .. } => Duration::from_millis(5000),
         }
     }
 
@@ -63,6 +71,8 @@ impl Kind {
             Kind::Notice(_) => 400.0,
             Kind::Download { .. } => 340.0,
             Kind::Downloaded { .. } => 360.0,
+            Kind::Event { .. } => 340.0,
+            Kind::Rain { .. } | Kind::Limit { .. } => 300.0,
         };
         // A notification has two lines.
         // A notification has two lines, and a download three: the label, the name and its bar.
@@ -372,7 +382,7 @@ mod tests {
         let t0 = Instant::now();
         let dl = |bytes| Kind::Download { name: "a.iso".into(), bytes, total: None, speed: 1.0, count: 1, paused: false, idle: 0 };
         live.show(dl(1), t0);
-        live.show(Kind::Downloaded { name: "b.zip".into(), bytes: 5 }, t0 + Duration::from_millis(500));
+        live.show(Kind::Downloaded { name: "b.zip".into(), bytes: 5, path: String::new() }, t0 + Duration::from_millis(500));
         assert!(matches!(live.kind(), Some(Kind::Downloaded { .. })));
         // The next look at the download, a second on, leaves "Downloaded" showing.
         live.show(dl(2), t0 + Duration::from_millis(1500));
@@ -469,7 +479,7 @@ mod tests {
         assert_eq!(live.count(t0 + Duration::from_secs(1)), 2);
         // Finishing shows the chip even if it was put away.
         live.park_download(t0 + Duration::from_secs(2));
-        live.show(Kind::Downloaded { name: "a.iso".into(), bytes: 9 }, t0 + Duration::from_secs(3));
+        live.show(Kind::Downloaded { name: "a.iso".into(), bytes: 9, path: String::new() }, t0 + Duration::from_secs(3));
         assert!(!live.parked() && matches!(live.kind(), Some(Kind::Downloaded { .. })));
     }
 }

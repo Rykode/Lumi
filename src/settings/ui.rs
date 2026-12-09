@@ -60,6 +60,13 @@ pub enum Control {
     PopNotify,
     PopDownload,
     WavyBar,
+    PopEvent,
+    PopRain,
+    PopLimits,
+    PasteClick,
+    Hotkey,
+    /// Steps through the screens the island can sit on.
+    Monitor,
     ClearHistory,
     City,
     /// Accept and cancel the city being typed.
@@ -187,7 +194,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 56] = [
+    pub const ALL: [Control; 62] = [
         Control::TabLook,
         Control::TabBehavior,
         Control::TabPopups,
@@ -232,6 +239,12 @@ impl Control {
         Control::PopNotify,
         Control::PopDownload,
         Control::WavyBar,
+        Control::PopEvent,
+        Control::PopRain,
+        Control::PopLimits,
+        Control::PasteClick,
+        Control::Hotkey,
+        Control::Monitor,
         Control::ClearHistory,
         Control::City,
         Control::CitySave,
@@ -268,6 +281,11 @@ impl Control {
             | Control::PopNotify
             | Control::PopDownload
             | Control::WavyBar
+            | Control::PopEvent
+            | Control::PopRain
+            | Control::PopLimits
+            | Control::PasteClick
+            | Control::Hotkey
             | Control::AgentClaude
             | Control::AgentOpenCode
             | Control::AgentCodex
@@ -350,7 +368,7 @@ const BEHAVIOR: &[Band] = &[&[
             "Closed island",
             &[("Date and weather when closed", Widget::Toggle(Control::Flanks)), ("Music when closed", Widget::Toggle(Control::Music)), ("Music waves", Widget::Slider(Control::Wave))],
         ),
-        ("Windows", &[("Start with Windows", Widget::Toggle(Control::Startup))]),
+        ("Windows", &[("Start with Windows", Widget::Toggle(Control::Startup)), ("Hotkey Ctrl+Alt+Space", Widget::Toggle(Control::Hotkey))]),
     ],
     &[(
         "Visibility",
@@ -358,6 +376,7 @@ const BEHAVIOR: &[Band] = &[&[
             ("Hide until hovered", Widget::Toggle(Control::AutoHide)),
             ("Hide over full-screen apps", Widget::Toggle(Control::HideFullscreen)),
             ("Hide behind these apps", Widget::Button(Control::ChooseApps, "Choose")),
+            ("Screen", Widget::Button(Control::Monitor, "Change")),
         ],
     )],
 ]];
@@ -372,6 +391,8 @@ const POPUPS: &[Band] = &[&[
             ("Mic and camera", Widget::Toggle(Control::PopPrivacy)),
             ("Insert key", Widget::Toggle(Control::PopInsert)),
             ("Windows notifications", Widget::Toggle(Control::PopNotify)),
+            ("Next calendar event", Widget::Toggle(Control::PopEvent)),
+            ("Rain coming", Widget::Toggle(Control::PopRain)),
         ],
     )],
     &[(
@@ -386,7 +407,7 @@ const WIDGETS: &[Band] = &[&[
             "Weather",
             &[("Temperature", Widget::Segmented(Control::Celsius, "\u{b0}C", Control::Fahrenheit, "\u{b0}F")), ("City", Widget::Button(Control::City, "Change"))],
         ),
-        ("Clipboard", &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear"))]),
+        ("Clipboard", &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Paste when clicked", Widget::Toggle(Control::PasteClick)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear"))]),
     ],
     &[(
         "Google Calendar",
@@ -395,7 +416,7 @@ const WIDGETS: &[Band] = &[&[
 ]];
 
 const AGENTS: &[Band] = &[&[&[
-    ("Claude plan limits", &[("Ask Anthropic with your Claude login", Widget::Toggle(Control::ClaudeLimits))]),
+    ("Claude plan limits", &[("Ask Anthropic with your Claude login", Widget::Toggle(Control::ClaudeLimits)), ("Alert near a limit", Widget::Toggle(Control::PopLimits))]),
     (
         "Watch these tools",
         &[
@@ -653,6 +674,11 @@ impl View {
             Control::PopNotify => s.pop_notify,
             Control::PopDownload => s.pop_download,
             Control::WavyBar => s.wavy_download,
+            Control::PopEvent => s.pop_event,
+            Control::PopRain => s.pop_rain,
+            Control::PopLimits => s.pop_limits,
+            Control::PasteClick => s.paste_click,
+            Control::Hotkey => s.hotkey,
             Control::AgentClaude => s.agent_claude,
             Control::AgentOpenCode => s.agent_opencode,
             Control::AgentCodex => s.agent_codex,
@@ -668,7 +694,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the pointer's swell on every control.
 pub struct Motion {
-    toggles: [Spring; 19],
+    toggles: [Spring; 24],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on, from 0 at the top of the rail.
@@ -676,7 +702,12 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 19] = [
+const TOGGLES: [Control; 24] = [
+    Control::PopEvent,
+    Control::PopRain,
+    Control::PopLimits,
+    Control::PasteClick,
+    Control::Hotkey,
     Control::WavyBar,
     Control::PopDownload,
     Control::AutoHide,
