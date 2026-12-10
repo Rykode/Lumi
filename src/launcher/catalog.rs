@@ -120,6 +120,47 @@ fn registered_apps(root: HKEY, path: &str, out: &mut Vec<Entry>) {
     }
 }
 
+/// The Store (packaged) apps, which have no Start menu shortcut file and no uninstall entry: the shell lists
+/// them in its Apps folder, each with an app id such as `Microsoft.WindowsCalculator_8wekyb3d8bbwe!App`.
+fn packaged_apps(out: &mut Vec<Entry>) {
+    use windows::Win32::{
+        System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
+        UI::Shell::{BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING},
+    };
+    unsafe {
+        let started = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let text = |item: &IShellItem, form| {
+            let name = item.GetDisplayName(form).ok()?;
+            let value = name.to_string().ok();
+            CoTaskMemFree(Some(name.0 as *const _));
+            value
+        };
+        if let Ok(folder) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)
+            && let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems)
+        {
+            loop {
+                let mut got = [None];
+                let mut fetched = 0u32;
+                if items.Next(&mut got, Some(&mut fetched)).is_err() || fetched == 0 {
+                    break;
+                }
+                let Some(item) = got[0].take() else {
+                    break;
+                };
+                if let (Some(name), Some(id)) = (text(&item, SIGDN_NORMALDISPLAY), text(&item, SIGDN_PARENTRELATIVEPARSING))
+                    && id.contains('!')
+                    && !id.contains(['\\', '/', ':'])
+                {
+                    out.push(Entry { name, target: id, kind: Kind::App });
+                }
+            }
+        }
+        if started {
+            CoUninitialize();
+        }
+    }
+}
+
 pub fn scan_apps() -> Vec<Entry> {
     let mut found = Vec::new();
     for menu in start_menus() {
@@ -128,6 +169,7 @@ pub fn scan_apps() -> Vec<Entry> {
     const UNINSTALL: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
     registered_apps(HKEY_LOCAL_MACHINE, UNINSTALL, &mut found);
     registered_apps(HKEY_CURRENT_USER, UNINSTALL, &mut found);
+    packaged_apps(&mut found);
     dedupe(found)
 }
 
@@ -157,6 +199,26 @@ mod tests {
         assert_eq!(icon_exe("C:\\Windows\\explorer.exe,0"), Some("C:\\Windows\\explorer.exe".to_string()));
         assert_eq!(icon_exe("C:\\no\\such.exe"), None);
         assert_eq!(icon_exe("C:\\Windows\\notepad.ico"), None);
+    }
+
+    /// `cargo test scan_report -- --ignored --nocapture` shows what this machine's list holds.
+    #[test]
+    #[ignore]
+    fn scan_report() {
+        let apps = scan_apps();
+        println!("{} apps", apps.len());
+        for want in ["calculator", "notepad", "terminal", "settings", "photos", "edge", "store"] {
+            let hit: Vec<&str> = apps.iter().filter(|a| a.name.to_lowercase().contains(want)).map(|a| a.name.as_str()).collect();
+            println!("{want}: {hit:?}");
+        }
+    }
+
+    #[test]
+    fn scan_apps_lists_store_apps_on_this_machine() {
+        let apps = scan_apps();
+        let packaged: Vec<&Entry> = apps.iter().filter(|a| a.target.contains('!') && !a.target.contains(['\\', '/', ':'])).collect();
+        assert!(!packaged.is_empty(), "packaged apps are listed by their app id");
+        assert!(apps.iter().any(|a| a.name.to_lowercase().contains("calculator")), "Calculator is a packaged app");
     }
 
     #[test]

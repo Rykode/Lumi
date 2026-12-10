@@ -401,6 +401,7 @@ fn activate(hwnd: HWND, control: Control) {
         Control::RebuildIndex => crate::launcher::state::rebuild_files(),
         Control::ClearRecents => {
             crate::launcher::store::clear_recents();
+            crate::launcher::state::refresh();
             crate::window::TYPING_TICK.set(true);
         }
         Control::CheckUpdates => change(|s| s.check_updates = !s.check_updates),

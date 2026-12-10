@@ -194,7 +194,7 @@ fn begin_typing(hwnd: HWND, field: Field) {
             return;
         }
         // Another field has the keyboard: it keeps what was typed, then this one takes over.
-        end_typing(hwnd);
+        end_typing_with(hwnd, false);
     }
     unsafe {
         RETURN_TO.set(GetForegroundWindow());
@@ -214,9 +214,19 @@ fn begin_typing(hwnd: HWND, field: Field) {
     }
 }
 
+/// Ends the typing and gives the keyboard back to the window that had it.
 fn end_typing(hwnd: HWND) {
+    end_typing_with(hwnd, true);
+}
+
+/// Ends the typing. `give_back` says whether the window that had the keyboard before gets it again; after
+/// opening something, that something should have it.
+fn end_typing_with(hwnd: HWND, give_back: bool) {
     if !typing() {
         return;
+    }
+    if FIELD.get() == Field::Launch {
+        crate::launcher::state::set_query("");
     }
     if FIELD.get() == Field::Note
         && let Some(edit) = typing_snapshot()
@@ -231,7 +241,7 @@ fn end_typing(hwnd: HWND) {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
         let back = RETURN_TO.get();
-        if !back.0.is_null() && back != hwnd && IsWindow(Some(back)).as_bool() {
+        if give_back && !back.0.is_null() && back != hwnd && IsWindow(Some(back)).as_bool() {
             let _ = SetForegroundWindow(back);
         }
     }
@@ -994,15 +1004,18 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         Some(Hit::LaunchField) => begin_typing(hwnd, Field::Launch),
                         Some(Hit::LaunchRow(i)) => {
                             crate::launcher::state::launch_result(i);
-                            end_typing(hwnd);
+                            end_typing_with(hwnd, false);
                         }
                         Some(Hit::LaunchPin(i)) => {
-                            crate::launcher::state::toggle_pin(i);
+                            if crate::launcher::state::pin_or_open(i) {
+                                end_typing_with(hwnd, false);
+                            }
                             TYPING_TICK.set(true);
                         }
                         Some(Hit::Pinned(i)) => {
                             if let Some(target) = crate::launcher::store::pins().get(i) {
                                 crate::launcher::launch::open(target);
+                                end_typing_with(hwnd, false);
                             }
                         }
                         Some(Hit::AgentNext) => {
@@ -1155,9 +1168,10 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         TYPING_TICK.set(true);
                     }
                     VK_RETURN if FIELD.get() == Field::Launch => {
-                        crate::launcher::state::launch_selected();
-                        type_with(|e| *e = TextEdit::new(""));
-                        end_typing(hwnd);
+                        if !crate::launcher::state::results().is_empty() {
+                            crate::launcher::state::launch_selected();
+                            end_typing_with(hwnd, false);
+                        }
                     }
                     VK_ESCAPE => {
                         if FIELD.get() == Field::Search {
@@ -1323,6 +1337,10 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 LRESULT(0)
             }
             WM_APP => LRESULT(0),
+            crate::launcher::state::WM_LAUNCHER => {
+                TYPING_TICK.set(true);
+                LRESULT(0)
+            }
             WM_DESTROY => {
                 PostQuitMessage(0);
                 LRESULT(0)
@@ -1718,6 +1736,41 @@ mod tests {
             SendMessageW(hwnd, WM_RBUTTONUP, Some(WPARAM(0)), Some(LPARAM((x as isize & 0xffff) | ((y as isize & 0xffff) << 16))));
         }
         assert!(!store::is_pinned("c.lnk"), "a right click on a pinned icon unpins it");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// Enter with nothing to open leaves the field as it is, and losing the keyboard drops the search.
+    #[test]
+    fn enter_with_no_match_keeps_the_field_and_losing_focus_clears_the_search() {
+        use crate::launcher::state;
+        let _guard = crate::appdata_lock();
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        state::set_entries(vec![]);
+        state::set_query("");
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.hovered = true;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let field = dashboard::launch_field(0);
+        click(hwnd, field.x + 40.0, field.y + 10.0);
+        unsafe {
+            for c in ['z', 'z'] {
+                SendMessageW(hwnd, WM_CHAR, Some(WPARAM(c as usize)), Some(LPARAM(0)));
+            }
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), Some(LPARAM(0)));
+        }
+        assert!(launching() && state::query() == "zz", "nothing matched, so Enter changes nothing");
+        unsafe {
+            SendMessageW(hwnd, WM_KILLFOCUS, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        assert!(!typing());
+        assert_eq!(state::query(), "", "the island does not come back later showing an old search");
         unsafe {
             let _ = DestroyWindow(hwnd);
         }

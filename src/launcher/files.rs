@@ -83,20 +83,31 @@ impl Index {
     }
 
     /// The best `limit` items for `query` as `(score, index)`, best first. Roots are not offered.
+    #[cfg(test)]
     pub fn search(&self, query: &str, limit: usize) -> Vec<(i32, usize)> {
+        self.search_until(query, limit, &|| false).unwrap_or_default()
+    }
+
+    /// The same, checking `stale` now and then: `None` if it said so, because a newer search replaced this one.
+    pub fn search_until(&self, query: &str, limit: usize, stale: &dyn Fn() -> bool) -> Option<Vec<(i32, usize)>> {
         let query = query.trim();
         if query.is_empty() || limit == 0 {
-            return Vec::new();
+            return Some(Vec::new());
         }
         let ascii: Option<Vec<u8>> = query.is_ascii().then(|| query.bytes().map(|b| b.to_ascii_lowercase()).collect());
         let mut best: Vec<(i32, usize)> = Vec::new();
         for i in 0..self.len() {
+            if i % 16_384 == 0 && stale() {
+                return None;
+            }
             if self.parents[i] == NO_PARENT {
                 continue;
             }
             let name = self.name(i);
-            // Most names fail this cheap check, so the real scoring runs on few.
+            // Most names fail this cheap check, so the real scoring runs on few. It only judges plain ASCII
+            // names, where it agrees with the scorer.
             if let Some(q) = &ascii
+                && name.is_ascii()
                 && !has_subsequence(q, name.as_bytes())
             {
                 continue;
@@ -112,7 +123,7 @@ impl Index {
                 best.truncate(limit);
             }
         }
-        best
+        Some(best)
     }
 }
 
@@ -357,6 +368,60 @@ mod tests {
         assert_eq!(index.entry(notes).target, root.join("sub").join("notes.txt").to_string_lossy());
         assert_eq!(index.entry(notes).kind, Kind::File);
         assert!(index.search("t", 2).len() <= 2, "limit respected");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `cargo test --release walk_report -- --ignored --nocapture`: a real walk of this machine, and what a search costs.
+    #[test]
+    #[ignore]
+    fn walk_report() {
+        let started = std::time::Instant::now();
+        for root in roots() {
+            let t = std::time::Instant::now();
+            let index = walk(std::slice::from_ref(&root), CAP);
+            println!("{}: {} entries, capped {}, {:?}, names {} MB", root.display(), index.len(), index.capped(), t.elapsed(), index.names.len() / 1_000_000);
+        }
+        let t = std::time::Instant::now();
+        let all = walk(&roots(), CAP);
+        println!("all: {} entries, capped {}, {:?}", all.len(), all.capped(), t.elapsed());
+        for q in ["e", "re", "report", "xqzv", "Quarterly Report"] {
+            let t = std::time::Instant::now();
+            let hits = all.search(q, 6);
+            println!("search {q:?}: {} hits in {:?}", hits.len(), t.elapsed());
+        }
+        println!("total {:?}", started.elapsed());
+    }
+
+    #[test]
+    #[ignore]
+    fn search_cost_at_three_million() {
+        let mut index = Index::default();
+        let root = index.push("C:\\", NO_PARENT, true);
+        for i in 0..3_000_000u32 {
+            index.push(&format!("file-{i}-report_{}.txt", i % 977), root, false);
+        }
+        for q in ["e", "re", "report", "xqzv"] {
+            let t = std::time::Instant::now();
+            let hits = index.search(q, 6);
+            println!("search {q:?}: {} hits in {:?}", hits.len(), t.elapsed());
+        }
+    }
+
+    #[test]
+    fn a_non_ascii_name_is_found_by_an_ascii_query() {
+        let root = tree("accent", &["\u{130}stanbul.txt", "plain.txt"]);
+        let index = walk(std::slice::from_ref(&root), CAP);
+        let hits = index.search("istanbul", 5);
+        assert_eq!(hits.len(), 1, "the cheap pre-check must not drop what the scorer accepts");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_stale_search_stops() {
+        let root = tree("stale", &["alpha.txt"]);
+        let index = walk(std::slice::from_ref(&root), CAP);
+        assert!(index.search_until("a", 5, &|| true).is_none());
+        assert!(index.search_until("a", 5, &|| false).is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
 

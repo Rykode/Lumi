@@ -1,64 +1,121 @@
 //! What the search row holds: the entries to search, the text typed, which result is selected.
-//! Lives on the interface thread; the app scan runs on its own thread and hands its list over.
+//! Lives on the interface thread; the app scan, the file walk and each file search run on their own
+//! threads and hand their answers over.
 
 use std::cell::{Cell, RefCell};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, WPARAM},
+    UI::WindowsAndMessaging::{PostMessageW, WM_APP},
+};
 
 use super::catalog::{self, Entry, Kind};
 use super::files::{self, Index};
 use super::{launch, search, store};
 use crate::dashboard::LAUNCH_ROWS;
 
-/// A finished search: the list generation, the text, whether files were searched, and what was found.
-type Found = (u64, String, bool, Vec<Entry>);
+/// Posted to the window when a file search has an answer, so it is drawn.
+pub const WM_LAUNCHER: u32 = WM_APP + 10;
+
+/// A finished search: the list generation, the text, whether files were searched, how many file answers had
+/// arrived, and what was found.
+type Found = (u64, String, bool, u64, Vec<Entry>);
+
+/// What a file search found for one text on one version of the file list.
+type FileAnswer = (u64, String, Vec<(i32, Entry)>);
+
+/// The file list and the searches over it. A search over millions of names takes a while, so it runs on a
+/// thread of its own and the answer is picked up on the next draw.
+struct FileSearch {
+    index: Arc<Index>,
+    /// Counts the lists put here, so an answer about an older one is not used.
+    index_gen: u64,
+    found: Arc<Mutex<Option<FileAnswer>>>,
+    /// Counts the searches started; one that finds it is no longer the latest gives up.
+    latest: Arc<AtomicU64>,
+    /// Counts the answers stored, to redo the cached results when one arrives.
+    version: Arc<AtomicU64>,
+    asked: Option<(u64, String)>,
+}
 
 thread_local! {
     static ENTRIES: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
     static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
     static SELECTED: Cell<usize> = const { Cell::new(0) };
-    /// The last search: which list it ran on, for what text, and what it found. The pointer asks for the
-    /// results on every move, so a search runs again only when one of those changes.
+    /// The last search. The pointer asks for the results on every move, so a search runs again only when
+    /// the list, the text, the file setting or the file answers change.
     static CACHE: RefCell<Option<Found>> = const { RefCell::new(None) };
-    static FILES: RefCell<Index> = RefCell::new(Index::default());
     static GENERATION: Cell<u64> = const { Cell::new(0) };
+    static FILE: RefCell<FileSearch> = RefCell::new(FileSearch {
+        index: Arc::new(Index::default()),
+        index_gen: 0,
+        found: Arc::default(),
+        latest: Arc::default(),
+        version: Arc::default(),
+        asked: None,
+    });
 }
 
-/// The finished scan, waiting for the interface thread to pick it up.
+/// The finished scans, waiting for the interface thread to pick them up.
 static SCANNED: Mutex<Option<Vec<Entry>>> = Mutex::new(None);
 static FILES_SCANNED: Mutex<Option<Index>> = Mutex::new(None);
-static WALKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WALKING: AtomicBool = AtomicBool::new(false);
+static WALKED: AtomicBool = AtomicBool::new(false);
+/// The window to tell about a file answer.
+static WAKE: AtomicIsize = AtomicIsize::new(0);
 
-/// Lists the installed apps on a background thread, uses the file list saved last time right away,
-/// and walks the drives again for a fresh one.
-pub fn start_scan() {
+fn wake() {
+    let at = WAKE.load(Ordering::SeqCst);
+    if at != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(at as *mut _)), WM_LAUNCHER, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Lists the installed apps on a background thread and, if files are searched, starts the walk of the drives.
+/// `window` is told when an answer is ready.
+pub fn start_scan(window: HWND) {
+    WAKE.store(window.0 as isize, Ordering::SeqCst);
     std::thread::spawn(|| {
         let apps = catalog::scan_apps();
         if let Ok(mut slot) = SCANNED.lock() {
             *slot = Some(apps);
         }
+        wake();
     });
-    if let Some(saved) = files::load() {
-        set_files(saved);
+    if crate::settings::get().launcher_files {
+        rebuild_files();
     }
-    rebuild_files();
 }
 
-/// Walks the drives for file names on a background thread, at low priority; one walk at a time.
+/// Walks the drives for file names on a background thread, at low priority; one walk at a time. The list
+/// saved by the last walk is used at once while the new one is made.
 pub fn rebuild_files() {
-    use std::sync::atomic::Ordering;
     if WALKING.swap(true, Ordering::SeqCst) {
         return;
     }
+    WALKED.store(true, Ordering::SeqCst);
     std::thread::spawn(|| {
         use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
         let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+        if let Some(saved) = files::load() {
+            hand_over(saved);
+        }
         let index = files::walk(&files::roots(), files::CAP);
         files::save(&index);
-        if let Ok(mut slot) = FILES_SCANNED.lock() {
-            *slot = Some(index);
-        }
+        hand_over(index);
         WALKING.store(false, Ordering::SeqCst);
     });
+}
+
+fn hand_over(index: Index) {
+    if let Ok(mut slot) = FILES_SCANNED.lock() {
+        *slot = Some(index);
+    }
+    wake();
 }
 
 fn adopt_scan() {
@@ -71,12 +128,23 @@ fn adopt_scan() {
 }
 
 pub fn set_files(index: Index) {
-    FILES.with(|f| *f.borrow_mut() = index);
-    GENERATION.set(GENERATION.get() + 1);
+    FILE.with(|f| {
+        let mut f = f.borrow_mut();
+        f.index = Arc::new(index);
+        f.index_gen += 1;
+        f.asked = None;
+        *f.found.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    });
+    refresh();
 }
 
 pub fn set_entries(entries: Vec<Entry>) {
     ENTRIES.with(|e| *e.borrow_mut() = entries);
+    refresh();
+}
+
+/// Makes the next `results` search again, for when something it depends on changed.
+pub fn refresh() {
     GENERATION.set(GENERATION.get() + 1);
 }
 
@@ -89,28 +157,85 @@ pub fn query() -> String {
     QUERY.with(|q| q.borrow().clone())
 }
 
-/// The best matches for what is typed, at most as many as the rows there are.
+/// Whether a file search is still out, so the results may be missing files for now.
+pub fn pending() -> bool {
+    FILE.with(|f| {
+        let f = f.borrow();
+        let Some(asked) = &f.asked else {
+            return false;
+        };
+        let answered = f.found.lock().ok().is_some_and(|a| a.as_ref().is_some_and(|(g, q, _)| *g == asked.0 && *q == asked.1));
+        !answered
+    })
+}
+
+/// The file answer for `query`, asking for it on a thread of its own if it has not been asked for yet.
+fn file_hits(query: &str) -> Vec<(i32, Entry)> {
+    let query = query.trim();
+    // One letter matches nearly every name.
+    if query.chars().count() < 2 {
+        return Vec::new();
+    }
+    // Files were switched on after the start: nothing has walked the drives yet.
+    if !cfg!(test) && !WALKED.load(Ordering::SeqCst) {
+        rebuild_files();
+    }
+    FILE.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.index.is_empty() {
+            return Vec::new();
+        }
+        let key = (f.index_gen, query.to_string());
+        if let Some((g, q, hits)) = f.found.lock().ok().as_deref().and_then(|a| a.as_ref()) {
+            if *g == key.0 && *q == key.1 {
+                return hits.clone();
+            }
+        }
+        if f.asked.as_ref() != Some(&key) {
+            let id = f.latest.fetch_add(1, Ordering::SeqCst) + 1;
+            let (index, found, latest, version) = (f.index.clone(), f.found.clone(), f.latest.clone(), f.version.clone());
+            let (generation, text) = key.clone();
+            std::thread::spawn(move || {
+                let stale = || latest.load(Ordering::SeqCst) != id;
+                if let Some(hits) = index.search_until(&text, LAUNCH_ROWS, &stale) {
+                    let list = hits.into_iter().map(|(score, i)| (score, index.entry(i))).collect();
+                    if let Ok(mut slot) = found.lock() {
+                        *slot = Some((generation, text, list));
+                    }
+                    version.fetch_add(1, Ordering::SeqCst);
+                    wake();
+                }
+            });
+            f.asked = Some(key);
+        }
+        Vec::new()
+    })
+}
+
+/// The best matches for what is typed, at most as many as the rows there are. Files arrive a moment after
+/// the apps.
 pub fn results() -> Vec<Entry> {
     adopt_scan();
     let (query, generation, with_files) = (query(), GENERATION.get(), crate::settings::get().launcher_files);
-    if let Some(found) = CACHE.with(|c| c.borrow().as_ref().filter(|(g, q, f, _)| *g == generation && *q == query && *f == with_files).map(|(_, _, _, r)| r.clone())) {
+    let version = FILE.with(|f| f.borrow().version.load(Ordering::SeqCst));
+    if let Some(found) = CACHE.with(|c| c.borrow().as_ref().filter(|(g, q, f, v, _)| *g == generation && *q == query && *f == with_files && *v == version).map(|c| c.4.clone())) {
         return found;
     }
     let recents = store::recents();
     let mut found = ENTRIES.with(|e| search::scored(&e.borrow(), &recents, &query, LAUNCH_ROWS));
     if with_files {
-        FILES.with(|f| {
-            let f = f.borrow();
-            for (score, i) in f.search(&query, LAUNCH_ROWS) {
-                let entry = f.entry(i);
-                let lift = search::recent_lift(&recents, &entry.target);
-                found.push((score + lift, entry));
+        for (score, entry) in file_hits(&query) {
+            // A Start menu shortcut is both an app and a file on disk; it is listed once.
+            if found.iter().any(|(_, e)| e.target.eq_ignore_ascii_case(&entry.target)) {
+                continue;
             }
-        });
+            found.push((score + search::recent_lift(&recents, &entry.target), entry));
+        }
     }
     found.sort_by_key(|f| std::cmp::Reverse(f.0));
     let found: Vec<Entry> = found.into_iter().take(LAUNCH_ROWS).map(|(_, e)| e).collect();
-    CACHE.with(|c| *c.borrow_mut() = Some((generation, query, with_files, found.clone())));
+    let version = FILE.with(|f| f.borrow().version.load(Ordering::SeqCst));
+    CACHE.with(|c| *c.borrow_mut() = Some((generation, query, with_files, version, found.clone())));
     found
 }
 
@@ -130,7 +255,7 @@ pub fn move_selection(delta: i32) {
 pub fn launch_result(i: usize) {
     if let Some(entry) = results().get(i) {
         launch::open(&entry.target);
-        GENERATION.set(GENERATION.get() + 1);
+        refresh();
         set_query("");
     }
 }
@@ -139,7 +264,7 @@ pub fn launch_selected() {
     launch_result(selected());
 }
 
-/// Pins result `i`, or unpins it if it is pinned.
+/// Pins result `i`, or unpins it if it is pinned. Only apps are pinned.
 pub fn toggle_pin(i: usize) {
     if let Some(entry) = results().get(i).filter(|e| e.kind == Kind::App) {
         if store::is_pinned(&entry.target) {
@@ -150,6 +275,22 @@ pub fn toggle_pin(i: usize) {
     }
 }
 
+/// What the pin spot at the right of result `i` does: pins an app, and opens a file, which has no pin.
+/// Whether it opened something.
+pub fn pin_or_open(i: usize) -> bool {
+    match results().get(i).map(|e| e.kind) {
+        Some(Kind::File) => {
+            launch_result(i);
+            true
+        }
+        Some(Kind::App) => {
+            toggle_pin(i);
+            false
+        }
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +298,18 @@ mod tests {
 
     fn app(name: &str, target: &str) -> Entry {
         Entry { name: name.into(), target: target.into(), kind: Kind::App }
+    }
+
+    /// The results once the background file search has answered.
+    fn settled() -> Vec<Entry> {
+        let _ = results();
+        for _ in 0..1000 {
+            if !pending() {
+                return results();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the file search never finished");
     }
 
     fn some_apps() {
@@ -224,7 +377,7 @@ mod tests {
         set_entries(vec![app("Budget", "b.lnk")]);
         set_files(file_index("rank", &["Budget.xlsx", "Budget 2024 notes.txt"]));
         set_query("budget");
-        let found = results();
+        let found = settled();
         assert_eq!(found[0].target, "b.lnk", "the app comes first");
         assert!(found.len() >= 2 && found[1].kind == Kind::File);
     }
@@ -235,7 +388,7 @@ mod tests {
         set_entries(vec![app("Calculator", "c.lnk")]);
         set_files(file_index("fill", &["invoice-march.pdf"]));
         set_query("invoice");
-        let found = results();
+        let found = settled();
         assert_eq!(found.len(), 1);
         assert!(found[0].target.ends_with("invoice-march.pdf"));
     }
@@ -246,9 +399,9 @@ mod tests {
         set_files(file_index("off", &["invoice-march.pdf"]));
         set_query("invoice");
         crate::settings::set_for_session(|s| s.launcher_files = true);
-        assert_eq!(results().len(), 1);
+        assert_eq!(settled().len(), 1);
         crate::settings::set_for_session(|s| s.launcher_files = false);
-        assert!(results().is_empty(), "switching it off applies at once");
+        assert!(settled().is_empty(), "switching it off applies at once");
         crate::settings::set_for_session(|s| s.launcher_files = true);
     }
 
@@ -258,9 +411,61 @@ mod tests {
         set_entries(vec![]);
         set_files(file_index("pin", &["report.docx"]));
         set_query("report");
-        let target = results()[0].target.clone();
+        let target = settled()[0].target.clone();
         toggle_pin(0);
         assert!(!store::is_pinned(&target));
+    }
+
+    #[test]
+    fn a_pin_click_on_a_file_row_opens_the_file_and_on_an_app_pins_it() {
+        crate::settings::set_for_session(|s| s.launcher_files = true);
+        set_entries(vec![app("Calculator", "c.lnk")]);
+        set_files(file_index("pinopen", &["report.docx"]));
+        set_query("report");
+        let target = settled()[0].target.clone();
+        assert!(pin_or_open(0), "a file is opened");
+        assert_eq!(query(), "");
+        assert_eq!(store::recents().first(), Some(&target));
+        set_query("calc");
+        assert!(!pin_or_open(0), "an app is pinned, not opened");
+        assert!(store::is_pinned("c.lnk"));
+        assert_eq!(query(), "calc");
+    }
+
+    #[test]
+    fn a_start_menu_shortcut_is_listed_once() {
+        crate::settings::set_for_session(|s| s.launcher_files = true);
+        let index = file_index("dupe", &["Notepad.lnk"]);
+        let path = index.entry((0..index.len()).find(|&i| index.name(i) == "Notepad.lnk").unwrap()).target;
+        set_entries(vec![app("Notepad", &path)]);
+        set_files(index);
+        set_query("notepad");
+        let found = settled();
+        assert_eq!(found.iter().filter(|e| e.target == path).count(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn files_wait_for_two_characters() {
+        crate::settings::set_for_session(|s| s.launcher_files = true);
+        set_entries(vec![]);
+        set_files(file_index("two", &["rrr.txt"]));
+        set_query("r");
+        assert!(settled().is_empty(), "one letter matches nearly everything");
+        set_query("rr");
+        assert_eq!(settled().len(), 1);
+    }
+
+    #[test]
+    fn the_file_search_answers_in_the_background_and_a_newer_query_wins() {
+        crate::settings::set_for_session(|s| s.launcher_files = true);
+        set_entries(vec![]);
+        set_files(file_index("bg", &["alpha.txt", "beta.txt"]));
+        set_query("alpha");
+        let _ = results();
+        set_query("beta");
+        let found = settled();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].target.ends_with("beta.txt"));
     }
 
     #[test]

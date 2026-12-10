@@ -6,7 +6,7 @@ GitHub release says.
 ## [Unreleased]
 
 ### Added
-- A search row at the top of the Dashboard: type to find an installed app by name (fuzzy, so `vsc` finds Visual Studio Code), up and down to choose, Enter to open it, Esc to clear and leave. Apps you open often come first. The pin on a result pins the app as an icon beside the search field (up to six); click an icon to open the app, right click to unpin
+- A search row at the top of the Dashboard: type to find an installed app (Store apps included) by name (fuzzy, so `vsc` finds Visual Studio Code), up and down to choose, Enter to open it, Esc to clear and leave. Apps you opened lately come first. The pin on a result pins the app as an icon beside the search field (up to six); click an icon to open the app, right click to unpin
 - The search row also finds files and folders anywhere on the fixed drives, by name. Lumi keeps a list of names, built by a low-priority walk in the background (not in `Windows`, `node_modules`, `.git`, `target` or the recycle bin), saved so results are there right after a start. Settings, Widgets, Launcher turns it off, rebuilds the list and clears recent launches
 - "Hotkey starts search" (Settings, Behavior, Hotkeys, off at first): the hotkey opens the island with the cursor already in the search field
 - Notifications you can act on: click one to open the app it came from (a minimised window is restored, an app that is not running is started) and clear it, also from Windows' own list; a round close button beside it clears it without opening anything. The pointer on a notification keeps it on screen and never opens the island

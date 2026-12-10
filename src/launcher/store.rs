@@ -80,8 +80,11 @@ pub fn is_pinned(target: &str) -> bool {
     pins().iter().any(|p| p == target)
 }
 
+/// The most pinned apps; the dashboard has room for this many icons.
+const MAX_PINNED: usize = crate::dashboard::MAX_PINNED;
+
 pub fn pin(target: &str) {
-    if !is_pinned(target) {
+    if !is_pinned(target) && pins().len() < MAX_PINNED {
         edit(&PINS, "pins.txt", |l| {
             let mut out = l.to_vec();
             out.push(target.to_string());
@@ -135,6 +138,15 @@ mod tests {
     #[test]
     fn without_removes_only_that_item() {
         assert_eq!(without(&v(&["a", "b", "c"]), "b"), v(&["a", "c"]));
+    }
+
+    #[test]
+    fn pin_stops_at_six() {
+        for n in 0..9 {
+            pin(&format!("app{n}"));
+        }
+        assert_eq!(pins().len(), 6);
+        assert!(!is_pinned("app8"));
     }
 
     #[test]

@@ -1021,6 +1021,7 @@ mod tests {
         assert_eq!(hit(clip_clear().x + 10.0, clip_clear().y + 5.0, clips), Some(Hit::ClipClear));
         // The dashboard's parts do not answer while the clipboard page is open.
         assert_eq!(hit(notes().x + 30.0, notes().y + 10.0, clips), None);
+        assert_eq!(hit(launch_field(0).x + 20.0, launch_field(0).y + 5.0, Shown { page: Page::Files, ..BOTH }), None, "nor does the search row");
         assert!(clip_row(CLIP_ROWS - 1).y + 36.0 <= clip_card().y + clip_card().h);
         assert!(clip_search().y + clip_search().h < clip_row(0).y);
     }
