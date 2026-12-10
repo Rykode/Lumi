@@ -5,3 +5,4 @@ pub mod store;
 pub mod catalog;
 pub mod search;
 pub mod launch;
+pub mod state;
