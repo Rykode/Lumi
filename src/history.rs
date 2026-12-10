@@ -15,6 +15,9 @@ pub struct Entry {
     pub wall: SystemTime,
 }
 
+/// The list generation and search a copy of the matches was made for, and the matches.
+type Matches = (u64, String, Rc<Vec<Entry>>);
+
 thread_local! {
     static LIST: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
     static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
@@ -22,7 +25,7 @@ thread_local! {
     /// Bumped whenever the list changes, so the filtered copy below is made again.
     static GENERATION: Cell<u64> = const { Cell::new(0) };
     /// The entries that match the search: the page asks for them many times a frame.
-    static SHOWN: RefCell<Option<(u64, String, Rc<Vec<Entry>>)>> = const { RefCell::new(None) };
+    static SHOWN: RefCell<Option<Matches>> = const { RefCell::new(None) };
 }
 
 /// Adds a notification at the top. The same toast listed again (Windows does that) replaces its old entry.
