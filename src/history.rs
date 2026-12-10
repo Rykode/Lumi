@@ -80,6 +80,7 @@ pub fn at(row: usize) -> Option<Entry> {
     rows(&query()).into_iter().nth(scroll() + row)
 }
 
+#[cfg(test)]
 pub fn count() -> usize {
     LIST.with(|l| l.borrow().len())
 }

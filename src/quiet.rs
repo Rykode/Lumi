@@ -70,7 +70,7 @@ static SNOOZED: AtomicBool = AtomicBool::new(false);
 
 /// Tells the drawing whether a snooze is on, which it cannot ask the hush itself.
 pub fn publish(hush: &Hush) {
-    SNOOZED.store(hush.snoozed.is_some(), Ordering::Relaxed);
+    SNOOZED.store(hush.snoozed_until().is_some(), Ordering::Relaxed);
 }
 
 /// For previews: shows the Snooze button as on or off.

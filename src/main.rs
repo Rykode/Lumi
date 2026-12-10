@@ -351,8 +351,11 @@ fn main() -> Result<()> {
                     history::record(notice.clone(), now);
                     sync_hush(&mut hush, &cfg);
                     match quiet::route(hush.hushed(hour_now(), std::time::SystemTime::now()), cfg.pop_notify) {
-                        quiet::Route::Skip => {}
-                        quiet::Route::Hold => hush.note_missed(),
+                        quiet::Route::Skip => redraw = true,
+                        quiet::Route::Hold => {
+                            hush.note_missed();
+                            redraw = true;
+                        }
                         quiet::Route::Show => {
                             notices.set_cap(usize::from(cfg.notice_stack), now);
                             notices.push(notice, now, std::time::Duration::from_secs(u64::from(cfg.notice_secs)));
@@ -370,8 +373,12 @@ fn main() -> Result<()> {
                 hush.apply(choice, clock::local_minutes(), std::time::SystemTime::now());
                 redraw = true;
             }
+            // The tick is what ends an expired snooze, so what the Snooze button says is read after it.
+            let missed = hush.tick(hour_now(), std::time::SystemTime::now());
+            let was_snoozed = quiet::snoozed();
             quiet::publish(&hush);
-            if let Some(count) = hush.tick(hour_now(), std::time::SystemTime::now()) {
+            redraw |= was_snoozed != quiet::snoozed();
+            if let Some(count) = missed {
                 live.show(live::Kind::Summary { count }, Instant::now());
                 redraw = true;
             }
