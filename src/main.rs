@@ -34,6 +34,7 @@ mod update;
 mod motion;
 mod history;
 mod notes;
+mod quiet;
 mod picker;
 mod notifications;
 mod settings;
