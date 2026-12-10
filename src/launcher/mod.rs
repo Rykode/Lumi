@@ -7,3 +7,4 @@ pub mod search;
 pub mod launch;
 pub mod state;
 pub mod icon;
+pub mod files;
