@@ -161,6 +161,12 @@ impl Gfx {
                 let fitted = self.fit_text(title, &fonts.track, room.max(40.0), scale);
                 self.text_at(&fitted, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
             }
+            Kind::Summary { count } => {
+                self.chip_icon(icons_data::BELL, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ds::TEXT_2, a));
+                self.text_at(&utf16("While you were away"), &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
+                let words = utf16(&if *count == 1 { "1 notification".to_string() } else { format!("{count} notifications") });
+                self.text_at(&words, &fonts.label, look.suffix, a, (p(right - 22.0), p(cy + 4.5)), Align::Right);
+            }
             Kind::Rain { what, when } => {
                 let icon = match *what {
                     "Snow" => icons_data::CLOUD_SNOW,

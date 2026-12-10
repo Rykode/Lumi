@@ -42,6 +42,8 @@ pub enum Kind {
     Rain { what: &'static str, when: String },
     /// A Claude limit is nearly or fully used.
     Limit { name: &'static str, percent: u32 },
+    /// Quiet time or a snooze ended and this many notifications came in meanwhile; clicking the chip opens them.
+    Summary { count: usize },
 }
 
 impl Kind {
@@ -58,6 +60,7 @@ impl Kind {
             Kind::Downloaded { .. } => Duration::from_millis(3500),
             Kind::Event { .. } => Duration::from_millis(7000),
             Kind::Rain { .. } | Kind::Limit { .. } => Duration::from_millis(5000),
+            Kind::Summary { .. } => Duration::from_millis(6000),
         }
     }
 
@@ -74,6 +77,7 @@ impl Kind {
             Kind::Downloaded { .. } => 360.0,
             Kind::Event { .. } => 340.0,
             Kind::Rain { .. } | Kind::Limit { .. } => 300.0,
+            Kind::Summary { .. } => 340.0,
         };
         // A notification has two lines.
         // A notification has two lines, and a download three: the label, the name and its bar.
@@ -350,6 +354,13 @@ pub fn start(hwnd: HWND) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_summary_chip_is_wide_enough_to_read_and_stays_a_while() {
+        let chip = Kind::Summary { count: 12 };
+        assert!(chip.hold() >= Duration::from_secs(5));
+        assert!(chip.size((180.0, 45.0)).0 >= 300.0);
+    }
+
     use super::*;
 
     #[test]

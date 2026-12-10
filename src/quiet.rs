@@ -56,6 +56,25 @@ impl Hush {
     }
 }
 
+/// What to do with a notification that arrived.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Route {
+    /// Put it on the island, with its sound.
+    Show,
+    /// It is quiet: only the history gets it, and it is counted for the summary.
+    Hold,
+    /// Pop-ups for notifications are off: only the history gets it.
+    Skip,
+}
+
+pub fn route(hushed: bool, pop_notify: bool) -> Route {
+    match (pop_notify, hushed) {
+        (false, _) => Route::Skip,
+        (true, true) => Route::Hold,
+        (true, false) => Route::Show,
+    }
+}
+
 /// The next 08:00, from local `local_minutes` after midnight, as a time.
 pub fn tomorrow_morning(local_minutes: u32, now: SystemTime) -> SystemTime {
     const MORNING: u32 = 8 * 60;
@@ -75,6 +94,14 @@ mod tests {
 
     fn at(secs: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn a_notification_is_shown_held_or_skipped() {
+        assert_eq!(route(false, true), Route::Show);
+        assert_eq!(route(true, true), Route::Hold, "quiet: kept for the summary");
+        assert_eq!(route(true, false), Route::Skip, "no pop-ups wanted, nothing to summarise");
+        assert_eq!(route(false, false), Route::Skip);
     }
 
     #[test]

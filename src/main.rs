@@ -152,6 +152,7 @@ fn main() -> Result<()> {
     let mut shown_now = true;
     let mut live = live::Live::default();
     let mut notices = stack::Stack::default();
+    let mut hush = quiet::Hush::default();
     // The download the user scrolled to; otherwise the first going.
     let mut flow = download_flow::Flow::new(Instant::now());
     let mut alerts = alerts::Alerts::default();
@@ -345,15 +346,29 @@ fn main() -> Result<()> {
 
             if NOTICE_TICK.replace(false) {
                 while let Some(notice) = notifications::take() {
-                    if settings::get().pop_notify {
-                        let cfg = settings::get();
-                        let now = Instant::now();
-                        notices.set_cap(usize::from(cfg.notice_stack), now);
-                        notices.push(notice, now, std::time::Duration::from_secs(u64::from(cfg.notice_secs)));
-                        show_front_notice(hwnd, &mut live, &notices, now);
-                        redraw = true;
+                    let (cfg, now) = (settings::get(), Instant::now());
+                    // Every notification goes in the history, whatever happens to its pop-up.
+                    history::record(notice.clone(), now);
+                    sync_hush(&mut hush, &cfg);
+                    match quiet::route(hush.hushed(hour_now(), std::time::SystemTime::now()), cfg.pop_notify) {
+                        quiet::Route::Skip => {}
+                        quiet::Route::Hold => hush.note_missed(),
+                        quiet::Route::Show => {
+                            notices.set_cap(usize::from(cfg.notice_stack), now);
+                            notices.push(notice, now, std::time::Duration::from_secs(u64::from(cfg.notice_secs)));
+                            show_front_notice(hwnd, &mut live, &notices, now);
+                            sound::play(&sound::current());
+                            redraw = true;
+                        }
                     }
                 }
+            }
+
+            // Quiet time or a snooze ending with something missed: one chip says how much.
+            sync_hush(&mut hush, &settings::get());
+            if let Some(count) = hush.tick(hour_now(), std::time::SystemTime::now()) {
+                live.show(live::Kind::Summary { count }, Instant::now());
+                redraw = true;
             }
 
             if LIVE_TICK.replace(false) {
@@ -810,13 +825,23 @@ fn region_of(i: &Island, scale: f32) -> Vec<Vec<(f32, f32)>> {
     shapes
 }
 
+/// Gives the hush the quiet hours from the settings.
+fn sync_hush(hush: &mut quiet::Hush, cfg: &settings::Settings) {
+    hush.set_quiet(cfg.quiet_on.then_some((cfg.quiet_from as u8, cfg.quiet_until as u8)));
+}
+
+/// The local hour, 0 to 23.
+fn hour_now() -> u8 {
+    (clock::local_minutes() / 60) as u8
+}
+
 /// Brings an island up to date with what is going on, and moves it a step. Returns whether it was moving.
 fn sync_island(i: &mut Island, live: &live::Live, media: &media::Media, sensors: usize, showing: bool, now: Instant, dt: f32) -> bool {
     i.sensors = sensors;
     i.player = media.active;
     i.live = if showing { live.size(i.closed_size()) } else { None };
     i.live_count = if showing { live.count(now) } else { 0 };
-    i.live_click = showing && matches!(live.kind(), Some(live::Kind::Downloaded { .. } | live::Kind::Event { .. } | live::Kind::Limit { .. } | live::Kind::Rain { .. } | live::Kind::Notice(_)));
+    i.live_click = showing && matches!(live.kind(), Some(live::Kind::Downloaded { .. } | live::Kind::Event { .. } | live::Kind::Limit { .. } | live::Kind::Rain { .. } | live::Kind::Notice(_) | live::Kind::Summary { .. }));
     i.live_notice = showing && matches!(live.kind(), Some(live::Kind::Notice(_)));
     i.notice_front = match live.kind() {
         Some(live::Kind::Notice(n)) if showing => n.id,

@@ -95,6 +95,12 @@ impl Clock {
 }
 
 /// A time of day as the user's regional settings show it, like "7:44 AM" or "07:44".
+/// How many minutes into the local day it is.
+pub fn local_minutes() -> u32 {
+    let st = unsafe { GetLocalTime() };
+    u32::from(st.wHour) * 60 + u32::from(st.wMinute)
+}
+
 pub fn minutes_label(minutes: u32) -> String {
     let st = SYSTEMTIME { wYear: 2024, wMonth: 1, wDay: 1, wHour: (minutes / 60 % 24) as u16, wMinute: (minutes % 60) as u16, ..Default::default() };
     let mut buf = [0u16; 32];
@@ -147,6 +153,11 @@ pub fn iso_week(year: i32, month: u32, day: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_local_time_of_day_is_a_minute_of_the_day() {
+        assert!(local_minutes() < 24 * 60);
+    }
+
     use super::*;
 
     #[test]
