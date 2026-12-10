@@ -397,6 +397,12 @@ fn activate(hwnd: HWND, control: Control) {
         Control::Hotkey => change(|s| s.hotkey = !s.hotkey),
         Control::EscCloses => change(|s| s.esc_closes = !s.esc_closes),
         Control::HotkeySearch => change(|s| s.hotkey_search = !s.hotkey_search),
+        Control::LauncherFiles => change(|s| s.launcher_files = !s.launcher_files),
+        Control::RebuildIndex => crate::launcher::state::rebuild_files(),
+        Control::ClearRecents => {
+            crate::launcher::store::clear_recents();
+            crate::window::TYPING_TICK.set(true);
+        }
         Control::CheckUpdates => change(|s| s.check_updates = !s.check_updates),
         Control::CheckNow => crate::update::start_check(),
         Control::InstallUpdate => crate::update::install_now(),

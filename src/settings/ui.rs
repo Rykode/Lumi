@@ -83,6 +83,9 @@ pub enum Control {
     HotkeyCombo,
     EscCloses,
     HotkeySearch,
+    LauncherFiles,
+    RebuildIndex,
+    ClearRecents,
     AllMonitors,
     /// Steps through the screens the island can sit on.
     Monitor,
@@ -245,7 +248,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 84] = [
+    pub const ALL: [Control; 87] = [
         Control::TabLook,
         Control::TabDisplay,
         Control::TabBehavior,
@@ -314,6 +317,9 @@ impl Control {
         Control::HotkeyCombo,
         Control::EscCloses,
         Control::HotkeySearch,
+        Control::LauncherFiles,
+        Control::RebuildIndex,
+        Control::ClearRecents,
         Control::AllMonitors,
         Control::Monitor,
         Control::ClearHistory,
@@ -473,6 +479,10 @@ const WIDGETS: &[Band] = &[&[
     &[(
         "Google Calendar",
         &[("Link", Widget::Button(Control::CalendarPaste, "Paste link")), ("Remove link", Widget::Button(Control::CalendarClear, "Remove"))],
+    ),
+    (
+        "Launcher",
+        &[("Search files", Widget::Toggle(Control::LauncherFiles)), ("File index", Widget::Button(Control::RebuildIndex, "Rebuild")), ("Recent launches", Widget::Button(Control::ClearRecents, "Clear"))],
     )],
 ]];
 
@@ -780,6 +790,7 @@ impl View {
             Control::Hotkey => s.hotkey,
             Control::EscCloses => s.esc_closes,
             Control::HotkeySearch => s.hotkey_search,
+            Control::LauncherFiles => s.launcher_files,
             Control::CheckUpdates => s.check_updates,
             Control::AllMonitors => s.all_monitors,
             Control::AgentClaude => s.agent_claude,
@@ -805,7 +816,8 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 32] = [
+const TOGGLES: [Control; 33] = [
+    Control::LauncherFiles,
     Control::HotkeySearch,
     Control::Hour24,
     Control::ShowDate,

@@ -138,6 +138,15 @@ mod tests {
     }
 
     #[test]
+    fn clear_recents_empties_the_list() {
+        note_launched("a");
+        note_launched("b");
+        assert_eq!(recents(), v(&["b", "a"]));
+        clear_recents();
+        assert!(recents().is_empty());
+    }
+
+    #[test]
     fn pins_keep_order_and_ignore_repeats() {
         pin("x");
         pin("y");

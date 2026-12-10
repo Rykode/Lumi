@@ -2,10 +2,20 @@ use super::catalog::{Entry, Kind};
 use super::fuzzy::score;
 
 const APP_BONUS: i32 = 40;
-const RECENT_BONUS: i32 = 30;
+pub const RECENT_BONUS: i32 = 30;
+
+/// How much a recent launch lifts a result: the newest most, none once it is past the bonus.
+pub fn recent_lift(recents: &[String], target: &str) -> i32 {
+    recents.iter().position(|r| r == target).map_or(0, |i| (RECENT_BONUS - i as i32).max(0))
+}
 
 /// The best `limit` entries for `query`: fuzzy score on the name, apps above files, recent launches lifted.
 pub fn search(entries: &[Entry], recents: &[String], query: &str, limit: usize) -> Vec<Entry> {
+    scored(entries, recents, query, limit).into_iter().map(|(_, e)| e).collect()
+}
+
+/// The same with each entry's score, best first, so results from other places can be merged by it.
+pub fn scored(entries: &[Entry], recents: &[String], query: &str, limit: usize) -> Vec<(i32, Entry)> {
     let query = query.trim();
     if query.is_empty() {
         return Vec::new();
@@ -15,12 +25,11 @@ pub fn search(entries: &[Entry], recents: &[String], query: &str, limit: usize) 
         .filter_map(|e| {
             let base = score(query, &e.name)?;
             let app = if e.kind == Kind::App { APP_BONUS } else { 0 };
-            let recent = recents.iter().position(|r| *r == e.target).map_or(0, |i| (RECENT_BONUS - i as i32).max(0));
-            Some((base + app + recent, e))
+            Some((base + app + recent_lift(recents, &e.target), e))
         })
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.name.chars().count().cmp(&b.1.name.chars().count())).then_with(|| a.1.name.cmp(&b.1.name)));
-    scored.into_iter().take(limit).map(|(_, e)| e.clone()).collect()
+    scored.into_iter().take(limit).map(|(score, e)| (score, e.clone())).collect()
 }
 
 #[cfg(test)]

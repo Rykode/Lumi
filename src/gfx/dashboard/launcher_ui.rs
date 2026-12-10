@@ -98,7 +98,11 @@ impl Gfx {
             self.launcher_icon(&entry.target, o, (row.x + 8.0, row.y + (row.h - 22.0) / 2.0), 22.0, a);
             let ink_y = row.y + row.h / 2.0 + 4.5;
             let pin_x = row.x + row.w - 24.0;
-            let kind = if entry.kind == Kind::App { "App".to_string() } else { entry.target.clone() };
+            // An app says so; a file shows the folder it is in.
+            let kind = match entry.kind {
+                Kind::App => "App".to_string(),
+                Kind::File => std::path::Path::new(&entry.target).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
+            };
             let room = pin_x - 18.0 - (row.x + 40.0);
             let name = self.fit_text(&entry.name, &fonts.label, room * 0.62, scale);
             self.text_at(&name, &fonts.label, ds::TEXT, a, o.at(row.x + 40.0, ink_y), Align::Left);
