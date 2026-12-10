@@ -77,7 +77,7 @@ impl Gfx {
 
         match kind {
             Kind::Notice(n) => self.notice_card(n, a, (left, right, cy), scale),
-            Kind::Download { name, bytes, total, speed, count, paused, idle } => {
+            Kind::Download { name, bytes, total, speed, count, paused, idle, .. } => {
                 self.chip_icon(icons_data::DOWNLOAD, (p(left + 27.0), p(cy - 2.0)), p(18.0), Ink::new(ds::TEXT_2, a));
                 let room = right - 22.0 - (left + 50.0);
                 let running = count.saturating_sub(*idle);

@@ -47,7 +47,8 @@ impl Flow {
         if step != 0 {
             self.pick = Some(item.key.clone());
         }
-        Some(Kind::Download { name: item.name, bytes: item.bytes, total: item.total, speed: item.speed, count, paused: item.paused, idle })
+        let path = item.path().to_string();
+        Some(Kind::Download { name: item.name, bytes: item.bytes, total: item.total, speed: item.speed, count, paused: item.paused, idle, path })
     }
 
     /// One look at the downloads under way (once a second). Returns whether the notch needs drawing.
@@ -148,6 +149,15 @@ mod tests {
     }
 
     /// A whole session, one look a second: a download, a second, one paused, all paused, one resumed.
+    #[test]
+    fn the_chip_carries_the_path_of_the_partial_file() {
+        let mut flow = Flow::new(Instant::now());
+        let Some(Kind::Download { path, .. }) = flow.kind(&[item("a.zip", 5, false)], 0) else {
+            panic!("a download chip");
+        };
+        assert_eq!(path, "C:/dl/a.zip");
+    }
+
     #[test]
     fn several_downloads_over_time() {
         let t0 = Instant::now();

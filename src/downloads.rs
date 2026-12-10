@@ -49,6 +49,11 @@ pub struct Item {
 }
 
 impl Item {
+    /// The partial file it comes from: the key is that path, then the name it is becoming.
+    pub fn path(&self) -> &str {
+        self.key.split('\u{0}').next().unwrap_or(&self.key)
+    }
+
     /// How far along it is, 0 to 1, when the total is known.
     pub fn fraction(&self) -> Option<f32> {
         self.total.filter(|t| *t > 0).map(|t| (self.bytes as f64 / t as f64).clamp(0.0, 1.0) as f32)
@@ -723,6 +728,13 @@ pub fn start(hwnd: HWND) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_item_knows_the_partial_file_it_comes_from() {
+        let item = |key: &str| Item { key: key.into(), name: "a.zip".into(), bytes: 1, total: None, speed: 0.0, paused: false };
+        assert_eq!(item("C:/dl/a.zip.crdownload\u{0}a.zip").path(), "C:/dl/a.zip.crdownload", "the key is the file, then the name it is becoming");
+        assert_eq!(item("C:/dl/a.zip").path(), "C:/dl/a.zip", "a key without a name is the file itself");
+    }
+
     use super::*;
 
     #[test]

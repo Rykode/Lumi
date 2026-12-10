@@ -1896,6 +1896,35 @@ mod tests {
         }
     }
 
+    /// The folder button beside a download chip, on the real window: a click asks to show the file, and the
+    /// island does not open under it.
+    #[test]
+    fn the_folder_button_on_a_download_chip_asks_to_show_the_file() {
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.live = Some((340.0, 56.0));
+            i.live_count = 1;
+            i.live_downloads = 1;
+            i.live_park = true;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let ((x, y), _) = with_island(|i| i.open_spot()).unwrap();
+        LIVE_NAV.set(0);
+        click(hwnd, x, y);
+        assert_eq!(LIVE_NAV.take(), 5, "the folder button asks for the file to be shown");
+        assert!(!with_island(|i| i.hovered), "and the island did not open");
+        // The chip's own body is not the button.
+        click(hwnd, 0.0, 28.0);
+        assert_eq!(LIVE_NAV.take(), 0);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
     /// A download chip's arrow that puts it away, and the button that brings it back, on the real window.
     #[test]
     fn a_download_can_be_put_away_and_brought_back_by_clicking_the_buttons() {

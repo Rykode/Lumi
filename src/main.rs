@@ -498,6 +498,12 @@ fn main() -> Result<()> {
                     flow.put_away(&mut live, now);
                     redraw = true;
                 }
+                // Show the download on show in its folder.
+                5 => {
+                    if let Some(live::Kind::Download { path, .. }) = live.kind() {
+                        reveal(path);
+                    }
+                }
                 // Close the notification on show, in Windows' list too.
                 4 => {
                     close_notice(hwnd, &mut live, &mut notices, window::NOTICE_TARGET.take(), now);

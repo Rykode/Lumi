@@ -329,6 +329,18 @@ impl Island {
         Some(((x, h / 2.0), r))
     }
 
+    /// The round button that shows the download on show in its folder: left of the chip, past the left arrow when
+    /// there are some. Centre and radius, like `live_arrow_spots`.
+    pub fn open_spot(&self) -> Option<((f32, f32), f32)> {
+        let (w, h) = self.live?;
+        if self.expanded() || self.live_downloads == 0 {
+            return None;
+        }
+        let r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
+        let x = if self.live_count >= 2 { w / 2.0 + 8.0 + 2.0 + 2.0 * r + 4.0 + r } else { w / 2.0 + 8.0 + 2.0 + r };
+        Some(((-x, h / 2.0), r))
+    }
+
     /// The round button that closes the notification on show: right of the chip, past the arrows when there are some.
     pub fn notice_spot(&self) -> Option<((f32, f32), f32)> {
         let (w, h) = self.live?;
@@ -414,8 +426,8 @@ impl Island {
         Some(((w / 2.0 + 8.0 + 2.0 + r, h / 2.0), r))
     }
 
-    /// Every round button beside the notch now: its id (-1 previous, 1 next, 2 put away, 3 bring back, 4 close a notification),
-    /// centre and radius.
+    /// Every round button beside the notch now: its id (-1 previous, 1 next, 2 put away, 3 bring back, 4 close a notification,
+    /// 5 show a download in its folder), centre and radius.
     pub fn side_buttons(&self) -> Vec<(i8, (f32, f32), f32)> {
         let mut out = Vec::new();
         if let Some((spots, r)) = self.live_arrow_spots() {
@@ -427,6 +439,9 @@ impl Island {
         }
         if let Some((spot, r)) = self.restore_spot() {
             out.push((3, spot, r));
+        }
+        if let Some((spot, r)) = self.open_spot() {
+            out.push((5, spot, r));
         }
         if let Some((spot, r)) = self.notice_spot() {
             out.push((4, spot, r));
@@ -897,6 +912,26 @@ mod tests {
         island.retarget();
         let card = dashboard::clip_card();
         assert_eq!(island.h.target, card.y + card.h + dashboard::EDGE, "the search row only lengthens the dashboard");
+    }
+
+    #[test]
+    fn the_folder_button_sits_left_of_a_download_chip_and_nowhere_else() {
+        let mut island = Island::new(Style::Notch);
+        island.live = Some((340.0, 56.0));
+        island.live_count = 1;
+        assert!(island.open_spot().is_none(), "no download on show, no button");
+        island.live_downloads = 1;
+        let ((x, y), r) = island.open_spot().expect("a download chip is on show");
+        assert!(x < -170.0 && (y - 28.0).abs() < 0.01 && (14.0..=18.0).contains(&r), "left of the chip, on its middle line: {x} {y} {r}");
+        assert!(island.side_buttons().iter().any(|(id, _, _)| *id == 5));
+        assert_eq!(island.live_arrow_at(x, y), Some(5));
+        // With several activities the left arrow keeps its place and the folder button goes past it.
+        island.live_count = 3;
+        let ((later, _), _) = island.open_spot().unwrap();
+        let (spots, arrow_r) = island.live_arrow_spots().unwrap();
+        assert!(later < spots[0].0 - 2.0 * arrow_r, "clear of the arrow: {later} {spots:?}");
+        island.hovered = true;
+        assert!(island.open_spot().is_none(), "the open notch has no round buttons");
     }
 
     #[test]

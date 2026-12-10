@@ -32,7 +32,8 @@ pub enum Kind {
     /// An app started using the microphone, camera or location.
     Sensor { sensor: Sensor, app: String },
     /// A file is arriving: its name, what has come so far, how fast, and how many downloads are under way.
-    Download { name: String, bytes: u64, total: Option<u64>, speed: f64, count: usize, paused: bool, idle: usize },
+    /// `path` is the partial file, for the button that shows it in its folder.
+    Download { name: String, bytes: u64, total: Option<u64>, speed: f64, count: usize, paused: bool, idle: usize, path: String },
     /// A download finished; clicking the chip shows the file.
     Downloaded { name: String, bytes: u64, path: String },
     /// A calendar event starts in a few minutes.
@@ -394,7 +395,7 @@ mod tests {
     fn the_looks_at_a_download_do_not_take_the_stage_from_downloaded() {
         let mut live = Live::default();
         let t0 = Instant::now();
-        let dl = |bytes| Kind::Download { name: "a.iso".into(), bytes, total: None, speed: 1.0, count: 1, paused: false, idle: 0 };
+        let dl = |bytes| Kind::Download { name: "a.iso".into(), bytes, total: None, speed: 1.0, count: 1, paused: false, idle: 0, path: String::new() };
         live.show(dl(1), t0);
         live.show(Kind::Downloaded { name: "b.zip".into(), bytes: 5, path: String::new() }, t0 + Duration::from_millis(500));
         assert!(matches!(live.kind(), Some(Kind::Downloaded { .. })));
@@ -474,7 +475,7 @@ mod tests {
     #[test]
     fn a_download_can_be_put_away_and_brought_back() {
         let t0 = Instant::now();
-        let dl = |bytes| Kind::Download { name: "a.iso".into(), bytes, total: None, speed: 1.0, count: 1, paused: false, idle: 0 };
+        let dl = |bytes| Kind::Download { name: "a.iso".into(), bytes, total: None, speed: 1.0, count: 1, paused: false, idle: 0, path: String::new() };
         let mut live = Live::default();
         live.show(dl(1), t0);
         assert!(live.download_on_show(t0));
