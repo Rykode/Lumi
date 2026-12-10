@@ -129,7 +129,7 @@ To make a release:
 - The installer, updater and uninstaller are covered by tests in scratch folders, and a real update from one published version to the next has been run by hand; other machines and Windows versions are untried
 
 **Planned**
-- Notification sounds and extras Windows' own notifications lack: rules per app (hide, quiet, important), quiet times and snooze, grouping repeats, and a soft pulse or coloured glow on the island when one arrives
+- More for notifications: rules per app (hide, quiet, important), grouping repeats, a soft pulse or coloured glow on the island when one arrives, a button to copy a one-time code and .mp3 sounds
 - Quick Claude chats in the island with the Haiku model, pinnable across restarts
 - A phone link: scan a QR code, then drag files or text between the PC and the phone's browser
 

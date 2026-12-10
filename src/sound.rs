@@ -164,6 +164,20 @@ fn browse(owner: HWND) -> Option<PathBuf> {
     }
 }
 
+/// The sound file Windows ships for a notification alias, in its Media folder. Playing the file is certain; an
+/// alias plays only if the user's sound scheme has a sound for it.
+fn windows_file(alias: &str) -> Option<PathBuf> {
+    let name = match alias {
+        "Notification.Default" => "Windows Notify System Generic.wav",
+        "Notification.Mail" => "Windows Notify Email.wav",
+        "Notification.SMS" => "Windows Notify Messaging.wav",
+        "Notification.Reminder" => "Windows Notify Calendar.wav",
+        "Notification.IM" => "Windows Notify.wav",
+        _ => return None,
+    };
+    Some(std::path::Path::new(&std::env::var_os("SystemRoot")?).join("Media").join(name))
+}
+
 /// Plays it without waiting. A missing or unreadable file makes no sound at all (not the system beep).
 pub fn play(sound: &Sound) {
     use windows::{
@@ -175,7 +189,10 @@ pub fn play(sound: &Sound) {
     };
     let (name, flags) = match sound {
         Sound::Off => return,
-        Sound::Windows(alias) => (HSTRING::from(*alias), SND_ALIAS | SND_ASYNC | SND_NODEFAULT),
+        Sound::Windows(alias) => match windows_file(alias).filter(|f| f.is_file()) {
+            Some(file) => (HSTRING::from(file.as_os_str()), SND_FILENAME | SND_ASYNC | SND_NODEFAULT),
+            None => (HSTRING::from(*alias), SND_ALIAS | SND_ASYNC | SND_NODEFAULT),
+        },
         Sound::File(path) if path.is_file() => (HSTRING::from(path.as_os_str()), SND_FILENAME | SND_ASYNC | SND_NODEFAULT),
         Sound::File(_) => return,
     };
@@ -187,6 +204,18 @@ pub fn play(sound: &Sound) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_windows_sound_is_a_different_file_that_is_really_there() {
+        let mut seen = Vec::new();
+        for (label, alias) in WINDOWS {
+            let file = windows_file(alias).unwrap_or_else(|| panic!("{label} has no file"));
+            assert!(file.is_file(), "{label}: {}", file.display());
+            assert!(!seen.contains(&file), "{label} repeats another sound");
+            seen.push(file);
+        }
+        assert!(windows_file("Notification.Nope").is_none());
+    }
 
     #[test]
     fn a_fresh_install_is_silent_and_a_choice_is_remembered() {
