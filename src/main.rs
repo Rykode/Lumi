@@ -32,6 +32,7 @@ mod setup;
 mod sha256;
 mod update;
 mod motion;
+mod history;
 mod notes;
 mod picker;
 mod notifications;
