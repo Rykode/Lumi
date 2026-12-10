@@ -3,6 +3,7 @@ mod agents_ui;
 mod calendar_ui;
 mod files_ui;
 mod notes_ui;
+mod launcher_ui;
 pub(super) mod clipboard;
 mod glances;
 pub mod settings_ui;
@@ -59,7 +60,9 @@ impl Gfx {
         let o = Origin { mid: mid - page * layout::slide(), ..home };
         // A page is drawn while any of it is on screen.
         let near = |index: f32| (page - index).abs() < 0.999;
-        let dash = |c: &Card| if near(0.0) { visible(c) } else { 0.0 };
+        let searching = !crate::launcher::state::query().trim().is_empty();
+        let dash = |c: &Card| if near(0.0) && !searching { visible(c) } else { 0.0 };
+        let always = |c: &Card| if near(0.0) { visible(c) } else { 0.0 };
         let sliding = (page - page.round()).abs() > 0.001;
         // Keep the sliding pages inside the body's own shape (its rounded bottom corners too), clear of the top strip.
         let masked = sliding && self.push_body_mask(mid, half, top, height, scale);
@@ -79,6 +82,10 @@ impl Gfx {
         // The first row shows as soon as it is inside the body; the list under it as the body grows.
         let (first, full) = (dash(&glance.card()), dash(&scene.island.glance_card(glance)));
         self.glance_panel(scene, glances, first, full, pop(motion.open_date.value, 1.0));
+        self.launcher_widget(scene, o, always(&layout::launch_field(0)));
+        if searching {
+            self.launcher_rows(scene, o, always(&layout::launch_row(0)));
+        }
         let incoming = Origin { mid: mid + (1.0 - page) * layout::slide(), ..home };
         self.clipboard_page(scene, incoming, if near(1.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
         let agents = Origin { mid: mid + (2.0 - page) * layout::slide(), ..home };

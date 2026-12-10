@@ -57,6 +57,8 @@ pub struct Gfx {
     art: std::cell::RefCell<Option<(u64, ID2D1Bitmap)>>,
     /// Thumbnails of copied pictures as Direct2D bitmaps, by picture key, oldest first.
     thumbs: std::cell::RefCell<Vec<(u64, ID2D1Bitmap)>>,
+    /// App and file icons of the launcher as Direct2D bitmaps, by icon id, oldest first.
+    icons: std::cell::RefCell<Vec<(u64, ID2D1Bitmap)>>,
     /// The colour of the current cover, by picture id.
     cover_tint: std::cell::RefCell<Option<(u64, Option<Rgb>)>>,
     _dcomp_device: IDCompositionDevice,
@@ -154,6 +156,7 @@ impl Gfx {
                 fit_cache: Default::default(),
                 art: Default::default(),
                 thumbs: Default::default(),
+                icons: Default::default(),
                 cover_tint: Default::default(),
                 _dcomp_device: dcomp_device,
                 _dcomp_target: dcomp_target,
@@ -661,6 +664,29 @@ impl Gfx {
             cache.push((image.key, bitmap.cast().ok()?));
         }
         let bitmap = &cache.iter().find(|(key, _)| *key == image.key)?.1;
+        let brush = D2D1_BRUSH_PROPERTIES { opacity, transform: place };
+        unsafe { self.ctx.CreateBitmapBrush(bitmap, None, Some(&brush)) }.ok()
+    }
+
+    /// A brush that paints a launcher icon, placed by `place`.
+    fn icon_brush(&self, art: &Art, place: Matrix3x2, opacity: f32) -> Option<ID2D1BitmapBrush1> {
+        let mut cache = self.icons.borrow_mut();
+        if !cache.iter().any(|(id, _)| *id == art.id) {
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                colorContext: ManuallyDrop::new(None),
+            };
+            let size = D2D_SIZE_U { width: art.size, height: art.size };
+            let bitmap = unsafe { self.ctx.CreateBitmap(size, Some(art.bgra.as_ptr() as *const std::ffi::c_void), art.size * 4, &props) }.ok()?;
+            if cache.len() >= 40 {
+                cache.remove(0);
+            }
+            cache.push((art.id, bitmap.cast().ok()?));
+        }
+        let bitmap = &cache.iter().find(|(id, _)| *id == art.id)?.1;
         let brush = D2D1_BRUSH_PROPERTIES { opacity, transform: place };
         unsafe { self.ctx.CreateBitmapBrush(bitmap, None, Some(&brush)) }.ok()
     }
@@ -1482,6 +1508,41 @@ mod preview {
         shot
     }
 
+    /// The dashboard with the search row: `query` typed into it, pinned apps beside it.
+    pub fn render_launcher(scale: f32, query: &str, typing: bool, pins: usize) -> (u32, u32, Vec<u8>) {
+        use crate::launcher::{catalog::{Entry, Kind}, state, store};
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
+        let apps = [
+            ("File Explorer", "C:\\Windows\\explorer.exe"),
+            ("Notepad", "C:\\Windows\\notepad.exe"),
+            ("Calculator", "C:\\Windows\\System32\\calc.exe"),
+            ("Paint", "C:\\Windows\\System32\\mspaint.exe"),
+            ("Command Prompt", "C:\\Windows\\System32\\cmd.exe"),
+            ("Task Manager", "C:\\Windows\\System32\\Taskmgr.exe"),
+        ];
+        let mut entries: Vec<Entry> = apps.iter().map(|(n, t)| Entry { name: (*n).into(), target: (*t).into(), kind: Kind::App }).collect();
+        entries.push(Entry { name: "Notes for the quarter.docx".into(), target: "S:\\Documents\\Work\\Notes for the quarter.docx".into(), kind: Kind::File });
+        state::set_entries(entries);
+        for (_, t) in apps.iter().take(pins) {
+            store::pin(t);
+        }
+        state::set_query(query);
+        crate::window::preview_launch(typing);
+        let island = island(Style::Notch, true);
+        let clock = Clock::fixed("12:44");
+        let motion = settled(true, "12:44");
+        let edit = crate::settings::TextEdit::new(query);
+        let shot = shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: typing.then_some(&edit), time: 0.3 });
+        state::set_query("");
+        crate::window::preview_launch(false);
+        for (_, t) in apps.iter().take(pins) {
+            store::unpin(t);
+        }
+        shot
+    }
+
     /// The Agents page with sample usage.
     pub fn render_agents(scale: f32, empty: bool, at: f32) -> (u32, u32, Vec<u8>) {
         use crate::agents::{Provider, Row, State, Snapshot, Totals, Usage};
@@ -2072,6 +2133,10 @@ mod preview {
             shots.push(("look_closed", render_look(false, 3.0, look)));
             shots.push(("look_open", render_look(true, 2.0, look)));
         }
+        shots.push(("launcher_idle", render_launcher(2.0, "", false, 3)));
+        shots.push(("launcher_typing", render_launcher(2.0, "", true, 3)));
+        shots.push(("launcher_results", render_launcher(2.0, "no", true, 3)));
+        shots.push(("launcher_nomatch", render_launcher(2.0, "zzz", true, 0)));
         shots.push(("files", render_files(2.0, true, false)));
         shots.push(("files_empty", render_files(2.0, false, true)));
         shots.push(("note_empty", render_note(2.0, "", false)));

@@ -131,6 +131,7 @@ fn main() -> Result<()> {
     agents::start(hwnd);
     spectrum::start();
     calendar::start(hwnd);
+    launcher::state::start_scan();
     let mut notes = notes::all();
     let mut shelf = shelf::all();
     dragdrop::accept(hwnd);

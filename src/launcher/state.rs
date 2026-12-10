@@ -12,6 +12,10 @@ thread_local! {
     static ENTRIES: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
     static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
     static SELECTED: Cell<usize> = const { Cell::new(0) };
+    /// The last search: which list it ran on, for what text, and what it found. The pointer asks for the
+    /// results on every move, so a search runs again only when one of those changes.
+    static CACHE: RefCell<Option<(u64, String, Vec<Entry>)>> = const { RefCell::new(None) };
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
 /// The finished scan, waiting for the interface thread to pick it up.
@@ -35,6 +39,7 @@ fn adopt_scan() {
 
 pub fn set_entries(entries: Vec<Entry>) {
     ENTRIES.with(|e| *e.borrow_mut() = entries);
+    GENERATION.set(GENERATION.get() + 1);
 }
 
 pub fn set_query(text: &str) {
@@ -49,8 +54,13 @@ pub fn query() -> String {
 /// The best matches for what is typed, at most as many as the rows there are.
 pub fn results() -> Vec<Entry> {
     adopt_scan();
-    let query = query();
-    ENTRIES.with(|e| search::search(&e.borrow(), &store::recents(), &query, LAUNCH_ROWS))
+    let (query, generation) = (query(), GENERATION.get());
+    if let Some(found) = CACHE.with(|c| c.borrow().as_ref().filter(|(g, q, _)| *g == generation && *q == query).map(|(_, _, r)| r.clone())) {
+        return found;
+    }
+    let found = ENTRIES.with(|e| search::search(&e.borrow(), &store::recents(), &query, LAUNCH_ROWS));
+    CACHE.with(|c| *c.borrow_mut() = Some((generation, query, found.clone())));
+    found
 }
 
 pub fn selected() -> usize {
@@ -69,6 +79,7 @@ pub fn move_selection(delta: i32) {
 pub fn launch_result(i: usize) {
     if let Some(entry) = results().get(i) {
         launch::open(&entry.target);
+        GENERATION.set(GENERATION.get() + 1);
         set_query("");
     }
 }

@@ -24,7 +24,7 @@ impl Gfx {
         self.begin_card(&c, o, a, pose);
         let (accent, fonts) = (self.look.accent, &self.fonts);
         let scale = o.scale;
-        let editing = scene.typing.filter(|_| !crate::window::searching());
+        let editing = scene.typing.filter(|_| !crate::window::searching() && !crate::window::launching());
         self.glyph(icons_data::NOTE, o.at(c.x + 24.0, c.y + c.h / 2.0), 16.0 * scale, Ink::new(if editing.is_some() { ds::TEXT } else { ds::TEXT_2 }, a));
 
         let (left, ink_y) = (c.x + 48.0, c.y + c.h / 2.0 + 4.5);

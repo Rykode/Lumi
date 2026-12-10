@@ -52,7 +52,7 @@ fn shortcuts_in(dir: &Path, out: &mut Vec<Entry>) {
 fn start_menus() -> Vec<PathBuf> {
     ["ProgramData", "APPDATA"]
         .iter()
-        .filter_map(|var| std::env::var_os(var))
+        .filter_map(std::env::var_os)
         .map(|base| Path::new(&base).join("Microsoft").join("Windows").join("Start Menu").join("Programs"))
         .collect()
 }
@@ -109,10 +109,10 @@ fn registered_apps(root: HKEY, path: &str, out: &mut Vec<Entry>) {
                 continue;
             }
             let hidden = reg_dword(app, "SystemComponent") == Some(1);
-            if let (false, Some(name), Some(exe)) = (hidden, reg_string(app, "DisplayName"), reg_string(app, "DisplayIcon").and_then(|v| icon_exe(&v))) {
-                if !name.to_lowercase().contains("uninstall") {
-                    out.push(Entry { name, target: exe, kind: Kind::App });
-                }
+            if let (false, Some(name), Some(exe)) = (hidden, reg_string(app, "DisplayName"), reg_string(app, "DisplayIcon").and_then(|v| icon_exe(&v)))
+                && !name.to_lowercase().contains("uninstall")
+            {
+                out.push(Entry { name, target: exe, kind: Kind::App });
             }
             let _ = RegCloseKey(app);
         }

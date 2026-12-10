@@ -155,6 +155,12 @@ pub fn typing_snapshot() -> Option<crate::settings::TextEdit> {
 enum Field {
     Note,
     Search,
+    Launch,
+}
+
+/// Whether the keyboard is typing into the launcher's search field.
+pub fn launching() -> bool {
+    typing() && FIELD.get() == Field::Launch
 }
 
 /// Whether the keyboard is typing into the clipboard's search field.
@@ -166,6 +172,13 @@ pub fn searching() -> bool {
 #[cfg(test)]
 pub fn preview_search(on: bool) {
     FIELD.set(if on { Field::Search } else { Field::Note });
+    TYPING.with(|t| *t.borrow_mut() = on.then(|| crate::settings::TextEdit::new("")));
+}
+
+/// Pretends the launcher's search field has the keyboard, for previews.
+#[cfg(test)]
+pub fn preview_launch(on: bool) {
+    FIELD.set(if on { Field::Launch } else { Field::Note });
     TYPING.with(|t| *t.borrow_mut() = on.then(|| crate::settings::TextEdit::new("")));
 }
 
@@ -182,7 +195,11 @@ fn begin_typing(hwnd: HWND, field: Field) {
     unsafe {
         RETURN_TO.set(GetForegroundWindow());
         FIELD.set(field);
-        let start = if field == Field::Search { crate::clipboard::query() } else { crate::notes::get() };
+        let start = match field {
+            Field::Search => crate::clipboard::query(),
+            Field::Launch => crate::launcher::state::query(),
+            Field::Note => crate::notes::get(),
+        };
         TYPING.with(|t| *t.borrow_mut() = Some(crate::settings::TextEdit::new(&start)));
         with_island(|i| i.typing = true);
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -224,9 +241,14 @@ fn type_with(change: impl FnOnce(&mut crate::settings::TextEdit)) {
             change(edit);
         }
     });
-    if FIELD.get() == Field::Search {
-        crate::clipboard::set_query(&typing_snapshot().map(|e| e.text()).unwrap_or_default());
-        CLIP_TICK.set(true);
+    let text = typing_snapshot().map(|e| e.text()).unwrap_or_default();
+    match FIELD.get() {
+        Field::Search => {
+            crate::clipboard::set_query(&text);
+            CLIP_TICK.set(true);
+        }
+        Field::Launch => crate::launcher::state::set_query(&text),
+        Field::Note => {}
     }
     TYPING_TICK.set(true);
 }
@@ -309,6 +331,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
     if with_island(|i| i.notice_area_at(dx, dy)) {
         return None;
     }
+    let searching = !crate::launcher::state::query().trim().is_empty();
     let (shown, shift) = with_island(|i| {
         // Without a player row the lower part is drawn higher: measure in the layout's own terms.
         let shift = i.shift();
@@ -319,17 +342,17 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
         let list = glance == Some(Glance::Music) && i.sources_open && past(&i.glance_card(Glance::Music));
         let rows = if list { i.source_rows.min(dashboard::MAX_SOURCES).min(media::source_count()) } else { 0 };
         let shown = Shown {
-            player: i.player && past(&dashboard::media()),
-            cards: past(&dashboard::clock()),
-            glance,
+            player: i.player && past(&dashboard::media()) && !searching,
+            cards: past(&dashboard::clock()) && !searching,
+            glance: glance.filter(|_| !searching),
             sources: rows,
             floating: i.floating() > 0.6,
             update: i.update_ready,
             page: i.page,
             clip_rows: crate::clipboard::visible_rows(),
-            note: past(&dashboard::notes()),
-            pinned: 0,
-            launch_rows: 0,
+            note: past(&dashboard::notes()) && !searching,
+            pinned: crate::launcher::store::pins().len().min(dashboard::MAX_PINNED),
+            launch_rows: crate::launcher::state::results().len(),
             agent_reload: i.page == dashboard::Page::Agents
                 && crate::settings::get().claude_limits
                 && crate::agents::snapshot().is_some_and(|s| s.visible().get(i.agent).is_some_and(|r| r.provider == crate::agents::Provider::ClaudeCode)),
@@ -343,7 +366,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
         (shown, shift)
     });
     // Below the cards, what is drawn higher is hit as if it were where the layout puts it.
-    let dy = if shift > 0.0 && dy >= dashboard::media().y { dy + shift } else { dy };
+    let dy = if shift > 0.0 && !searching && dy >= dashboard::media().y { dy + shift } else { dy };
     let hit = dashboard::hit(dx, dy, shown)?;
     let live = match hit {
         Hit::Button(button) => media::enabled(command_for(button)),
@@ -958,6 +981,21 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             CALENDAR_TICK.set(true);
                         }
                         Some(Hit::NoteField) => begin_typing(hwnd, Field::Note),
+                        Some(Hit::LaunchField) => begin_typing(hwnd, Field::Launch),
+                        Some(Hit::LaunchRow(i)) => {
+                            crate::launcher::state::launch_result(i);
+                            type_with(|e| *e = crate::settings::TextEdit::new(""));
+                            end_typing(hwnd);
+                        }
+                        Some(Hit::LaunchPin(i)) => {
+                            crate::launcher::state::toggle_pin(i);
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::Pinned(i)) => {
+                            if let Some(target) = crate::launcher::store::pins().get(i) {
+                                crate::launcher::launch::open(target);
+                            }
+                        }
                         Some(Hit::AgentNext) => {
                             let tools = crate::agents::snapshot().map_or(0, |s| s.visible().len());
                             with_island(|i| i.agent = if tools > 0 { (i.agent + 1) % tools } else { 0 });
@@ -1068,6 +1106,14 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 LRESULT(0)
             }
             WM_RBUTTONUP => {
+                let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+                if let Some(Hit::Pinned(i)) = live_hit(x, y) {
+                    if let Some(target) = crate::launcher::store::pins().get(i) {
+                        crate::launcher::store::unpin(target);
+                    }
+                    TYPING_TICK.set(true);
+                    return LRESULT(0);
+                }
                 // On the download chip a right click sends that download away; anywhere else it pins the island.
                 if with_island(|i| !i.expanded() && i.live_downloads > 0) {
                     DL_DISMISS.set(true);
@@ -1087,6 +1133,23 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
             WM_KEYDOWN if typing() => {
                 use crate::settings::TextEdit;
                 match VIRTUAL_KEY(wparam.0 as u16) {
+                    VK_ESCAPE if FIELD.get() == Field::Launch => {
+                        // The first Esc clears what was typed, the next one leaves the field.
+                        if crate::launcher::state::query().is_empty() {
+                            end_typing(hwnd);
+                        } else {
+                            type_with(|e| *e = TextEdit::new(""));
+                        }
+                    }
+                    VK_UP | VK_DOWN if FIELD.get() == Field::Launch => {
+                        crate::launcher::state::move_selection(if VIRTUAL_KEY(wparam.0 as u16) == VK_UP { -1 } else { 1 });
+                        TYPING_TICK.set(true);
+                    }
+                    VK_RETURN if FIELD.get() == Field::Launch => {
+                        crate::launcher::state::launch_selected();
+                        type_with(|e| *e = TextEdit::new(""));
+                        end_typing(hwnd);
+                    }
                     VK_ESCAPE => {
                         if FIELD.get() == Field::Search {
                             crate::clipboard::set_query("");
@@ -1578,6 +1641,73 @@ mod tests {
             let _ = DestroyWindow(hwnd);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Searches and launches from the dashboard's search row in the real window, the way a person does:
+    /// `cargo test the_search_row`.
+    #[test]
+    fn the_search_row_types_selects_launches_and_pins() {
+        use crate::launcher::{catalog::{Entry, Kind}, state, store};
+        let _guard = crate::appdata_lock();
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        let app = |name: &str, target: &str| Entry { name: name.into(), target: target.into(), kind: Kind::App };
+        state::set_entries(vec![app("Notepad", "n.lnk"), app("Notes", "no.lnk"), app("Calculator", "c.lnk")]);
+        state::set_query("");
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.hovered = true;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let field = dashboard::launch_field(0);
+        click(hwnd, field.x + 40.0, field.y + 10.0);
+        assert!(launching(), "a click on the field starts typing");
+        unsafe {
+            for c in ['n', 'o'] {
+                SendMessageW(hwnd, WM_CHAR, Some(WPARAM(c as usize)), Some(LPARAM(0)));
+            }
+        }
+        assert_eq!(state::query(), "no");
+        assert_eq!(state::results().len(), 2, "Notepad and Notes match");
+        let row = dashboard::launch_row(1);
+        assert_eq!(live_hit(((CANVAS_W / 2.0 + row.x + 30.0) * SCALE.get()) as i32, ((row.y + 5.0) * SCALE.get()) as i32), Some(Hit::LaunchRow(1)));
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_DOWN.0 as usize)), Some(LPARAM(0)));
+        }
+        assert_eq!(state::selected(), 1);
+        let chosen = state::results()[1].target.clone();
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_RETURN.0 as usize)), Some(LPARAM(0)));
+        }
+        assert!(!typing(), "Enter launches and leaves the field");
+        assert_eq!(state::query(), "");
+        assert_eq!(store::recents().first(), Some(&chosen));
+
+        // Pin the first result from its pin, see the icon, and let it go with a right click.
+        click(hwnd, field.x + 40.0, field.y + 10.0);
+        unsafe {
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM('c' as usize)), Some(LPARAM(0)));
+        }
+        let pin = dashboard::launch_row(0);
+        click(hwnd, pin.x + pin.w - 10.0, pin.y + 5.0);
+        assert!(store::is_pinned("c.lnk"));
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), Some(LPARAM(0)));
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), Some(LPARAM(0)));
+        }
+        assert!(!typing(), "the first Esc clears the text, the second leaves");
+        let slot = dashboard::pinned_slot(0, 1);
+        let (x, y) = (((CANVAS_W / 2.0 + slot.x + 5.0) * SCALE.get()) as i32, ((slot.y + 5.0) * SCALE.get()) as i32);
+        assert_eq!(live_hit(x, y), Some(Hit::Pinned(0)));
+        unsafe {
+            SendMessageW(hwnd, WM_RBUTTONUP, Some(WPARAM(0)), Some(LPARAM((x as isize & 0xffff) | ((y as isize & 0xffff) << 16))));
+        }
+        assert!(!store::is_pinned("c.lnk"), "a right click on a pinned icon unpins it");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     /// The arrows of the live chip, on the real window: the pointer on one lights it without opening the
