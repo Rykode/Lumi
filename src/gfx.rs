@@ -52,7 +52,7 @@ pub struct Gfx {
     /// Round caps and joins, for the wavy progress line.
     round: ID2D1StrokeStyle,
     /// Texts cut to fit (city, track title, artist), each for one string and scale.
-    fit_cache: std::cell::RefCell<[Option<Fitted>; 3 + crate::dashboard::CLIP_ROWS]>,
+    fit_cache: std::cell::RefCell<[Option<Fitted>; 3 + crate::dashboard::CLIP_ROWS + 2 * crate::dashboard::LAUNCH_ROWS]>,
     /// The cover art as a Direct2D bitmap, by picture id.
     art: std::cell::RefCell<Option<(u64, ID2D1Bitmap)>>,
     /// Thumbnails of copied pictures as Direct2D bitmaps, by picture key, oldest first.
@@ -1509,7 +1509,7 @@ mod preview {
     }
 
     /// The dashboard with the search row: `query` typed into it, pinned apps beside it.
-    pub fn render_launcher(scale: f32, query: &str, typing: bool, pins: usize) -> (u32, u32, Vec<u8>) {
+    pub fn render_launcher(scale: f32, query: &str, typing: bool, pins: usize, tweak: impl FnOnce(&mut Motion)) -> (u32, u32, Vec<u8>) {
         use crate::launcher::{catalog::{Entry, Kind}, state, store};
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
@@ -1532,7 +1532,13 @@ mod preview {
         crate::window::preview_launch(typing);
         let island = island(Style::Notch, true);
         let clock = Clock::fixed("12:44");
-        let motion = settled(true, "12:44");
+        let mut motion = settled(true, "12:44");
+        motion.on_pins(0);
+        motion.on_pins(pins);
+        for s in motion.pin_pop.iter_mut() {
+            s.snap();
+        }
+        tweak(&mut motion);
         let edit = crate::settings::TextEdit::new(query);
         let shot = shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: typing.then_some(&edit), time: 0.3 });
         state::set_query("");
@@ -2133,10 +2139,50 @@ mod preview {
             shots.push(("look_closed", render_look(false, 3.0, look)));
             shots.push(("look_open", render_look(true, 2.0, look)));
         }
-        shots.push(("launcher_idle", render_launcher(2.0, "", false, 3)));
-        shots.push(("launcher_typing", render_launcher(2.0, "", true, 3)));
-        shots.push(("launcher_results", render_launcher(2.0, "no", true, 3)));
-        shots.push(("launcher_nomatch", render_launcher(2.0, "zzz", true, 0)));
+        {
+            use crate::dashboard::Target;
+            let on = |m: &mut Motion| {
+                m.search.value = 1.0;
+                m.search.target = 1.0;
+                m.focus.value = 1.0;
+                m.focus.target = 1.0;
+            };
+            shots.push(("launcher_idle", render_launcher(2.0, "", false, 3, |_| {})));
+            shots.push(("launcher_typing", render_launcher(2.0, "", true, 3, |m| {
+                m.focus.value = 1.0;
+                m.focus.target = 1.0;
+            })));
+            shots.push(("launcher_results", render_launcher(2.0, "no", true, 3, on)));
+            shots.push(("launcher_nomatch", render_launcher(2.0, "zzz", true, 0, on)));
+            shots.push(("launcher_arriving", render_launcher(2.0, "no", true, 3, |m| {
+                m.search.value = 0.45;
+                m.search.target = 1.0;
+                m.focus.value = 0.6;
+                m.focus.target = 1.0;
+            })));
+            shots.push(("launcher_gliding", render_launcher(2.0, "no", true, 3, |m| {
+                on(m);
+                m.launch_sel.value = 1.4;
+                m.launch_sel.target = 2.0;
+            })));
+            shots.push(("launcher_pin_pop", render_launcher(2.0, "", false, 3, |m| {
+                m.pin_pop[2].value = 0.45;
+                m.pin_pop[2].target = 1.0;
+                m.pin_kick[0].value = 0.14;
+            })));
+            shots.push(("launcher_hover_pin", render_launcher(2.0, "", false, 3, |m| {
+                m.bubbles.aim(Some(Target::Pinned(1)), None);
+                for _ in 0..240 {
+                    m.step(1.0 / 120.0);
+                }
+            })));
+            shots.push(("launcher_hover_field", render_launcher(2.0, "", false, 3, |m| {
+                m.bubbles.aim(Some(Target::LaunchField), None);
+                for _ in 0..240 {
+                    m.step(1.0 / 120.0);
+                }
+            })));
+        }
         shots.push(("files", render_files(2.0, true, false)));
         shots.push(("files_empty", render_files(2.0, false, true)));
         shots.push(("note_empty", render_note(2.0, "", false)));

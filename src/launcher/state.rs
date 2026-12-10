@@ -100,8 +100,10 @@ pub fn rebuild_files() {
     }
     WALKED.store(true, Ordering::SeqCst);
     std::thread::spawn(|| {
-        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
-        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+        // Background mode lowers the disk and memory priority too, which is what keeps a walk of a slow drive
+        // from getting in the way of everything else.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
         if let Some(saved) = files::load() {
             hand_over(saved);
         }

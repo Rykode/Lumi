@@ -608,6 +608,15 @@ fn main() -> Result<()> {
             agents::set_watching((expanded && page == dashboard::Page::Agents) || screens.any_island(|i| i.expanded() && i.page == dashboard::Page::Agents));
             let (hover, pressed) = window::pointer_targets();
             motion.bubbles.aim(hover, pressed);
+            let searching = !launcher::state::query().trim().is_empty();
+            motion.set_search(searching);
+            motion.set_launch_selection(launcher::state::selected(), searching);
+            motion.set_focus(window::launching());
+            motion.on_pins(launcher::store::pin_count());
+            if let Some(i) = window::PIN_KICK.take() {
+                motion.kick_pin(i);
+                redraw = true;
+            }
             if open_anywhere != stats_on {
                 stats_on = open_anywhere;
                 set_stats_timer(hwnd, open_anywhere);

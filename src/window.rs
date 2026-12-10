@@ -33,6 +33,8 @@ thread_local! {
     pub static MEDIA_TICK: Cell<bool> = const { Cell::new(false) };
     pub static WAVE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static CLIP_TICK: Cell<bool> = const { Cell::new(false) };
+    /// A pinned app was just opened: its icon swells once.
+    pub static PIN_KICK: Cell<Option<usize>> = const { Cell::new(None) };
     pub static SETTINGS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static LIVE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static AGENTS_TICK: Cell<bool> = const { Cell::new(false) };
@@ -1015,6 +1017,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         Some(Hit::Pinned(i)) => {
                             if let Some(target) = crate::launcher::store::pins().get(i) {
                                 crate::launcher::launch::open(target);
+                                PIN_KICK.set(Some(i));
                                 end_typing_with(hwnd, false);
                             }
                         }

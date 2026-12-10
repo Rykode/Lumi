@@ -60,8 +60,10 @@ impl Gfx {
         let o = Origin { mid: mid - page * layout::slide(), ..home };
         // A page is drawn while any of it is on screen.
         let near = |index: f32| (page - index).abs() < 0.999;
-        let searching = !crate::launcher::state::query().trim().is_empty();
-        let dash = |c: &Card| if near(0.0) && !searching { visible(c) } else { 0.0 };
+        // A search clears the cards well before the results have come in, so the two do not show through each other.
+        let search = scene.motion.search.value.clamp(0.0, 1.0);
+        let cards = (1.0 - search * 3.0).clamp(0.0, 1.0);
+        let dash = |c: &Card| if near(0.0) { visible(c) * cards } else { 0.0 };
         let always = |c: &Card| if near(0.0) { visible(c) } else { 0.0 };
         let sliding = (page - page.round()).abs() > 0.001;
         // Keep the sliding pages inside the body's own shape (its rounded bottom corners too), clear of the top strip.
@@ -83,7 +85,7 @@ impl Gfx {
         let (first, full) = (dash(&glance.card()), dash(&scene.island.glance_card(glance)));
         self.glance_panel(scene, glances, first, full, pop(motion.open_date.value, 1.0));
         self.launcher_widget(scene, o, always(&layout::launch_field(0)));
-        if searching {
+        if search > 0.003 {
             self.launcher_rows(scene, o, always(&layout::launch_row(0)));
         }
         let incoming = Origin { mid: mid + (1.0 - page) * layout::slide(), ..home };
