@@ -35,6 +35,8 @@ thread_local! {
     pub static CLIP_TICK: Cell<bool> = const { Cell::new(false) };
     /// A pinned app was just opened: its icon swells once.
     pub static PIN_KICK: Cell<Option<usize>> = const { Cell::new(None) };
+    /// What the Snooze list picked, for the main loop to apply.
+    pub static SNOOZE: Cell<Option<crate::quiet::Snooze>> = const { Cell::new(None) };
     pub static SETTINGS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static LIVE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static AGENTS_TICK: Cell<bool> = const { Cell::new(false) };
@@ -158,6 +160,12 @@ enum Field {
     Note,
     Search,
     Launch,
+    Alerts,
+}
+
+/// Whether the keyboard is typing into the Alerts page's search field.
+pub fn alerting() -> bool {
+    typing() && FIELD.get() == Field::Alerts
 }
 
 /// Whether the keyboard is typing into the launcher's search field.
@@ -204,6 +212,7 @@ fn begin_typing(hwnd: HWND, field: Field) {
         let start = match field {
             Field::Search => crate::clipboard::query(),
             Field::Launch => crate::launcher::state::query(),
+            Field::Alerts => crate::history::query(),
             Field::Note => crate::notes::get(),
         };
         TYPING.with(|t| *t.borrow_mut() = Some(crate::settings::TextEdit::new(&start)));
@@ -263,6 +272,7 @@ fn type_with(change: impl FnOnce(&mut crate::settings::TextEdit)) {
             crate::clipboard::set_query(&text);
             CLIP_TICK.set(true);
         }
+        Field::Alerts => crate::history::set_query(&text),
         Field::Launch => {
             crate::launcher::state::set_query(&text);
             // The cards and glances give way to the results, so the body must not stay as tall as a glance.
@@ -375,6 +385,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             note: past(&dashboard::notes()) && !searching,
             pinned: crate::launcher::store::pins().len().min(dashboard::MAX_PINNED),
             launch_rows: crate::launcher::state::results().len(),
+            alert_rows: crate::history::visible_rows(),
             agent_reload: i.page == dashboard::Page::Agents
                 && crate::settings::get().claude_limits
                 && crate::agents::snapshot().is_some_and(|s| s.visible().get(i.agent).is_some_and(|r| r.provider == crate::agents::Provider::ClaudeCode)),
@@ -1004,6 +1015,22 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         }
                         Some(Hit::NoteField) => begin_typing(hwnd, Field::Note),
                         Some(Hit::LaunchField) => begin_typing(hwnd, Field::Launch),
+                        Some(Hit::AlertSearch) => begin_typing(hwnd, Field::Alerts),
+                        Some(Hit::AlertRow(i)) => {
+                            if let Some(entry) = crate::history::at(i) {
+                                crate::notifications::open_app(&entry.notice);
+                            }
+                        }
+                        Some(Hit::AlertClear) => {
+                            crate::history::clear();
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::AlertSnooze) => {
+                            if let Some(choice) = crate::quiet::choose_snooze(crate::quiet::snoozed()) {
+                                SNOOZE.set(Some(choice));
+                                TYPING_TICK.set(true);
+                            }
+                        }
                         Some(Hit::LaunchRow(i)) => {
                             crate::launcher::state::launch_result(i);
                             end_typing_with(hwnd, false);
@@ -1107,6 +1134,11 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             SHELF_TICK.set(true);
                             moved
                         }
+                        dashboard::Page::Alerts => {
+                            let moved = crate::history::scroll_by(step);
+                            TYPING_TICK.set(true);
+                            moved
+                        }
                         dashboard::Page::Clipboard => {
                             let moved = crate::clipboard::scroll_by(step);
                             CLIP_TICK.set(true);
@@ -1180,6 +1212,8 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         if FIELD.get() == Field::Search {
                             crate::clipboard::set_query("");
                             CLIP_TICK.set(true);
+                        } else if FIELD.get() == Field::Alerts {
+                            crate::history::set_query("");
                         } else {
                             // Leaving a note with Esc keeps what was saved; every other way out saves the edit.
                             type_with(|e| *e = TextEdit::new(&crate::notes::get()));
@@ -1739,6 +1773,53 @@ mod tests {
             SendMessageW(hwnd, WM_RBUTTONUP, Some(WPARAM(0)), Some(LPARAM((x as isize & 0xffff) | ((y as isize & 0xffff) << 16))));
         }
         assert!(!store::is_pinned("c.lnk"), "a right click on a pinned icon unpins it");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// The Alerts page on the real window: its tab opens it, the search field filters it, Esc clears the
+    /// search and Clear empties the list.
+    #[test]
+    fn the_alerts_tab_opens_the_page_and_its_search_and_clear_work() {
+        use crate::{history, notifications::Notice};
+        let _guard = crate::appdata_lock();
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        history::clear();
+        history::set_query("");
+        let now = Instant::now();
+        for (id, title) in [(1, "alpha"), (2, "beta"), (3, "alpine")] {
+            history::record(Notice { app: "zzqq".into(), title: title.into(), body: String::new(), id, aumid: String::new() }, now);
+        }
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.hovered = true;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let tab = dashboard::tab(dashboard::Page::Alerts);
+        click(hwnd, tab.x + tab.w / 2.0, tab.y + tab.h / 2.0);
+        assert_eq!(with_island(|i| i.page), dashboard::Page::Alerts, "the sixth tab opens the page");
+        assert_eq!(history::visible_rows(), 3);
+        let field = dashboard::alert_search();
+        click(hwnd, field.x + 40.0, field.y + 10.0);
+        assert!(alerting(), "a click on the search field starts typing");
+        unsafe {
+            for c in ['a', 'l', 'p'] {
+                SendMessageW(hwnd, WM_CHAR, Some(WPARAM(c as usize)), Some(LPARAM(0)));
+            }
+        }
+        assert_eq!((history::query(), history::visible_count()), ("alp".to_string(), 2), "alpha and alpine");
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), Some(LPARAM(0)));
+        }
+        assert!(!typing() && history::query().is_empty(), "Esc clears the search and leaves the field");
+        assert_eq!(history::visible_count(), 3);
+        let clear = dashboard::alert_clear();
+        click(hwnd, clear.x + 10.0, clear.y + 10.0);
+        assert_eq!(history::count(), 0, "Clear empties the list");
         unsafe {
             let _ = DestroyWindow(hwnd);
         }

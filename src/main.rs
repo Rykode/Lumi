@@ -366,6 +366,11 @@ fn main() -> Result<()> {
 
             // Quiet time or a snooze ending with something missed: one chip says how much.
             sync_hush(&mut hush, &settings::get());
+            if let Some(choice) = window::SNOOZE.take() {
+                hush.apply(choice, clock::local_minutes(), std::time::SystemTime::now());
+                redraw = true;
+            }
+            quiet::publish(&hush);
             if let Some(count) = hush.tick(hour_now(), std::time::SystemTime::now()) {
                 live.show(live::Kind::Summary { count }, Instant::now());
                 redraw = true;
@@ -582,6 +587,7 @@ fn main() -> Result<()> {
                     Some(live::Kind::Event { .. }) => open_page(dashboard::Page::Calendar),
                     Some(live::Kind::Limit { .. }) => open_page(dashboard::Page::Agents),
                     Some(live::Kind::Rain { .. }) => open_page(dashboard::Page::Dashboard),
+                    Some(live::Kind::Summary { .. }) => open_page(dashboard::Page::Alerts),
                     _ => {}
                 }
                 redraw = true;

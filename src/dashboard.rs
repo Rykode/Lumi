@@ -238,6 +238,11 @@ pub enum Hit {
     NoteField,
     /// The search field, result row `i`, the pin on it, and a pinned app's icon.
     LaunchField,
+    /// The Alerts page: a row, Clear, Snooze and the search field.
+    AlertRow(usize),
+    AlertClear,
+    AlertSnooze,
+    AlertSearch,
     LaunchRow(usize),
     LaunchPin(usize),
     Pinned(usize),
@@ -281,6 +286,9 @@ pub enum Target {
     /// The launcher's search field, and pinned app `i` beside it.
     LaunchField,
     Pinned(usize),
+    /// The Alerts page's search field and Snooze button.
+    AlertSearch,
+    AlertSnooze,
 }
 
 /// The icon buttons of the calendar page and the Agents page.
@@ -318,7 +326,7 @@ const ROW_SLOTS: usize = 6;
 
 impl Target {
     const ROW_TOOLS_END: usize = 26 + ROW_SLOTS + Tool::ALL.len() + RowTool::ALL.len() * ROW_SLOTS;
-    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 1;
+    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 4;
 
     pub fn index(self) -> usize {
         match self {
@@ -348,6 +356,9 @@ impl Target {
             Target::RowTool(t, i) => 26 + ROW_SLOTS + Tool::ALL.len() + t.slot() * ROW_SLOTS + i.min(ROW_SLOTS - 1),
             Target::Pinned(i) => Self::ROW_TOOLS_END + i.min(ROW_SLOTS - 1),
             Target::LaunchField => Self::ROW_TOOLS_END + ROW_SLOTS,
+            Target::Floating(Floating::Page(Page::Alerts)) => Self::ROW_TOOLS_END + ROW_SLOTS + 1,
+            Target::AlertSearch => Self::ROW_TOOLS_END + ROW_SLOTS + 2,
+            Target::AlertSnooze => Self::ROW_TOOLS_END + ROW_SLOTS + 3,
         }
     }
 
@@ -361,7 +372,7 @@ impl Target {
             .chain(Tool::ALL.into_iter().map(Target::Tool))
             .chain(RowTool::ALL.into_iter().flat_map(|t| (0..ROW_SLOTS).map(move |i| Target::RowTool(t, i))))
             .chain((0..ROW_SLOTS).map(Target::Pinned))
-            .chain([Target::LaunchField])
+            .chain([Target::LaunchField, Target::AlertSearch, Target::AlertSnooze])
     }
 
     /// How much bigger it gets while the pointer is over it (0.1 = 10 %).
@@ -380,7 +391,8 @@ impl Target {
             Target::Tool(_) | Target::RowTool(..) => 0.12,
             // A pinned app is a button: it rises a little, and the field only takes a surface step.
             Target::Pinned(_) => 0.08,
-            Target::LaunchField => 0.001,
+            Target::LaunchField | Target::AlertSearch => 0.001,
+            Target::AlertSnooze => 0.001,
         }
     }
 
@@ -398,7 +410,8 @@ impl Target {
             Target::ClipRow(_) => -0.01,
             Target::Tool(_) | Target::RowTool(..) => -0.1,
             Target::Pinned(_) => -0.1,
-            Target::LaunchField => -0.01,
+            Target::LaunchField | Target::AlertSearch => -0.01,
+            Target::AlertSnooze => -0.03,
         }
     }
 
@@ -423,6 +436,10 @@ impl Target {
             Hit::CalendarRefresh => Target::Tool(Tool::CalendarRefresh),
             Hit::NoteField => Target::NoteCard,
             Hit::LaunchField => Target::LaunchField,
+            Hit::AlertRow(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
+            Hit::AlertClear => Target::ClipClear,
+            Hit::AlertSnooze => Target::AlertSnooze,
+            Hit::AlertSearch => Target::AlertSearch,
             Hit::LaunchRow(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
             Hit::Pinned(i) => Target::Pinned(i.min(ROW_SLOTS - 1)),
             Hit::LaunchPin(i) => Target::RowTool(RowTool::Pin, i.min(ROW_SLOTS - 1)),
@@ -445,10 +462,11 @@ pub enum Page {
     Agents,
     Calendar,
     Files,
+    Alerts,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Files];
+    pub const ALL: [Page; 6] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Files, Page::Alerts];
 
     /// The position of the page in the row of tabs, which is also where it sits while sliding.
     pub fn index(self) -> usize {
@@ -462,6 +480,7 @@ impl Page {
             Page::Agents => "Agents",
             Page::Calendar => "Calendar",
             Page::Files => "Files",
+            Page::Alerts => "Alerts",
         }
     }
 }
@@ -488,7 +507,7 @@ pub fn slide() -> f32 {
 }
 
 impl Floating {
-    pub const ALL: [Floating; 7] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Settings, Floating::Update];
+    pub const ALL: [Floating; 8] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Page(Page::Alerts), Floating::Settings, Floating::Update];
 
     /// The buttons that are there: the update one only when there is an update.
     pub fn shown(update: bool) -> impl Iterator<Item = Floating> {
@@ -546,6 +565,21 @@ pub fn clip_search() -> Card {
     Card { x: -half() + 112.0, y: 14.0 + BAR + 8.0, w: 2.0 * half() - 202.0, h: 28.0 }
 }
 pub const CLIP_ROWS: usize = 4;
+
+/// The Alerts page has the clipboard page's shape: a title, a search field, Snooze and Clear in the header,
+/// and the same rows under it.
+pub fn alert_row(i: usize) -> Card {
+    clip_row(i)
+}
+pub fn alert_clear() -> Card {
+    clip_clear()
+}
+pub fn alert_snooze() -> Card {
+    Card { x: half() - 82.0 - GAP - 84.0, y: 14.0 + BAR + 8.0, w: 84.0, h: 28.0 }
+}
+pub fn alert_search() -> Card {
+    Card { x: -half() + 112.0, y: 14.0 + BAR + 8.0, w: 2.0 * half() - 202.0 - 92.0, h: 28.0 }
+}
 
 /// The calendar page: month arrows beside the title, Today and Refresh at the right, and the grid.
 pub fn cal_prev() -> Card {
@@ -625,6 +659,8 @@ pub struct Shown {
     /// How many pinned icons and search result rows are drawn on the dashboard.
     pub pinned: usize,
     pub launch_rows: usize,
+    /// How many Alerts rows are drawn.
+    pub alert_rows: usize,
     /// How many parked items are drawn.
     pub shelf_rows: usize,
     /// Whether the calendar page shows its connect buttons.
@@ -691,6 +727,14 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             return Some(Hit::AgentReload);
         }
         return clip_card().contains(dx, dy).then_some(Hit::AgentNext);
+    }
+    if shown.page == Page::Alerts {
+        for (card, hit) in [(alert_clear(), Hit::AlertClear), (alert_snooze(), Hit::AlertSnooze), (alert_search(), Hit::AlertSearch)] {
+            if card.contains(dx, dy) {
+                return Some(hit);
+            }
+        }
+        return (0..shown.alert_rows.min(CLIP_ROWS)).find(|&i| alert_row(i).contains(dx, dy)).map(Hit::AlertRow);
     }
     if shown.page == Page::Clipboard {
         if clip_clear().contains(dx, dy) {
@@ -906,6 +950,7 @@ mod tests {
         note: true,
         pinned: 0,
         launch_rows: 0,
+        alert_rows: 0,
         agent_reload: true,
         shelf_rows: 0,
         calendar_connect: false,
@@ -970,6 +1015,38 @@ mod tests {
     }
 
     #[test]
+    fn six_tabs_share_the_strip_and_each_is_hit_where_it_is_drawn() {
+        assert_eq!(Page::ALL.len(), 6);
+        assert_eq!(Page::Alerts.label(), "Alerts");
+        assert_eq!(Page::ALL[5], Page::Alerts);
+        for pair in Page::ALL.windows(2) {
+            let (a, b) = (tab(pair[0]), tab(pair[1]));
+            assert!(a.x + a.w < b.x, "{:?} and {:?} do not overlap", pair[0], pair[1]);
+        }
+        let (first, last) = (tab(Page::Dashboard), tab(Page::Alerts));
+        assert!((last.x + last.w) - first.x >= 2.0 * half() - 0.01, "together they span the width");
+        for page in Page::ALL {
+            let t = tab(page);
+            assert_eq!(hit(t.x + t.w / 2.0, t.y + t.h / 2.0, BOTH), Some(Hit::Floating(Floating::Page(page))), "{page:?}");
+        }
+        assert!(tab(Page::Alerts).w >= 70.0, "a label still fits: {}", tab(Page::Alerts).w);
+    }
+
+    #[test]
+    fn the_alerts_page_answers_on_its_own_and_hides_the_dashboard() {
+        let on = Shown { page: Page::Alerts, alert_rows: 2, ..BOTH };
+        assert_eq!(hit(alert_row(1).x + 40.0, alert_row(1).y + 5.0, on), Some(Hit::AlertRow(1)));
+        assert_eq!(hit(alert_row(2).x + 40.0, alert_row(2).y + 5.0, on), None, "rows that are not drawn");
+        assert_eq!(hit(alert_clear().x + 10.0, alert_clear().y + 5.0, on), Some(Hit::AlertClear));
+        assert_eq!(hit(alert_snooze().x + 10.0, alert_snooze().y + 5.0, on), Some(Hit::AlertSnooze));
+        assert_eq!(hit(alert_search().x + 20.0, alert_search().y + 5.0, on), Some(Hit::AlertSearch));
+        assert!(alert_search().x + alert_search().w < alert_snooze().x && alert_snooze().x + alert_snooze().w < alert_clear().x, "the header's parts sit side by side");
+        assert_eq!(hit(notes().x + 30.0, notes().y + 10.0, on), None, "the dashboard's parts do not answer here");
+        assert_eq!(Target::from_hit(Hit::AlertSearch), Target::AlertSearch);
+        assert_ne!(Target::from_hit(Hit::AlertSnooze), Target::from_hit(Hit::AlertSearch), "each lights on its own");
+    }
+
+    #[test]
     fn the_search_field_and_each_pinned_icon_answer_the_pointer_on_their_own() {
         assert_ne!(Target::from_hit(Hit::LaunchField), Target::NoteCard, "hovering the search must not move the note row");
         assert_eq!(Target::from_hit(Hit::Pinned(3)), Target::Pinned(3));
@@ -1027,7 +1104,7 @@ mod tests {
                 }
             }
         }
-        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Files));
+        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Alerts));
         assert!(a.x + a.w < b.x && b.x + b.w < c.x, "the tabs do not overlap");
         assert!((c.x + c.w) - a.x >= 480.0, "and together they span the width");
         // A click anywhere along a tab, not only its middle, switches page.

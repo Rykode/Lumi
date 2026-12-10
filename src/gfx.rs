@@ -1486,6 +1486,34 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &list, live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
     }
 
+    /// The Alerts page with `n` sample notifications, and the Snooze button lit when `snoozed`.
+    pub fn render_alerts(scale: f32, n: usize, snoozed: bool) -> (u32, u32, Vec<u8>) {
+        use crate::{history, notifications::Notice};
+        history::clear();
+        history::set_query("");
+        let apps = [("Mail", "Invoice from Northwind", "Due on Friday, 4,210.00"), ("Slack", "Sana", "Are you free for a quick call at 3?"), ("Calendar", "Design review", "Starts in 10 minutes in Room 4"), ("Messages", "Mum", "Dinner on Sunday?"), ("GitHub", "Build passed", "main is green again after the last merge"), ("Photos", "A memory from 2019", "Open it to look back")];
+        let now = std::time::Instant::now();
+        for (id, (app, title, body)) in apps.iter().take(n).enumerate() {
+            history::record(Notice { app: (*app).into(), title: (*title).into(), body: (*body).into(), id: id as u32, aumid: String::new() }, now);
+        }
+        crate::quiet::publish_for_preview(snoozed);
+        let mut island = island(Style::Notch, true);
+        island.page = crate::dashboard::Page::Alerts;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(true, "12:44");
+        motion.set_page(crate::dashboard::Page::Alerts);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        let shot = shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 });
+        history::clear();
+        crate::quiet::publish_for_preview(false);
+        shot
+    }
+
     /// The clipboard page with a search typed in: only the copies that match are listed.
     pub fn render_clipboard_search(scale: f32, query: &str) -> (u32, u32, Vec<u8>) {
         let mut island = island(Style::Notch, true);
@@ -2185,6 +2213,10 @@ mod preview {
                 }
             })));
         }
+        shots.push(("alerts", render_alerts(2.0, 6, false)));
+        shots.push(("alerts_snoozed", render_alerts(2.0, 3, true)));
+        shots.push(("alerts_empty", render_alerts(2.0, 0, false)));
+        shots.push(("live_summary", render_live(Style::Notch, 3.0, &crate::live::Kind::Summary { count: 12 })));
         shots.push(("files", render_files(2.0, true, false)));
         shots.push(("files_empty", render_files(2.0, false, true)));
         shots.push(("note_empty", render_note(2.0, "", false)));

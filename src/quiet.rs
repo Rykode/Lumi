@@ -1,6 +1,7 @@
 //! When Lumi holds its chips and sounds back: a daily quiet span and a snooze. What arrives meanwhile is counted,
 //! so a summary can say so when it ends.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 #[derive(Default)]
@@ -23,6 +24,15 @@ impl Hush {
 
     pub fn stop_snooze(&mut self) {
         self.snoozed = None;
+    }
+
+    /// Does what the Snooze list picked; `local_minutes` is the time of day now, for "until tomorrow".
+    pub fn apply(&mut self, choice: Snooze, local_minutes: u32, now: SystemTime) {
+        match choice {
+            Snooze::Minutes(m) => self.snooze_until(now + Duration::from_secs(u64::from(m) * 60)),
+            Snooze::Tomorrow => self.snooze_until(tomorrow_morning(local_minutes, now)),
+            Snooze::Stop => self.stop_snooze(),
+        }
     }
 
     pub fn snoozed_until(&self) -> Option<SystemTime> {
@@ -54,6 +64,48 @@ impl Hush {
         }
         (ended && self.missed > 0).then(|| std::mem::take(&mut self.missed))
     }
+}
+
+static SNOOZED: AtomicBool = AtomicBool::new(false);
+
+/// Tells the drawing whether a snooze is on, which it cannot ask the hush itself.
+pub fn publish(hush: &Hush) {
+    SNOOZED.store(hush.snoozed.is_some(), Ordering::Relaxed);
+}
+
+/// For previews: shows the Snooze button as on or off.
+#[cfg(test)]
+pub fn publish_for_preview(on: bool) {
+    SNOOZED.store(on, Ordering::Relaxed);
+}
+
+pub fn snoozed() -> bool {
+    SNOOZED.load(Ordering::Relaxed)
+}
+
+/// What the Snooze button's list can do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Snooze {
+    Minutes(u32),
+    Tomorrow,
+    Stop,
+}
+
+/// The rows of that list; the way out only while a snooze is on.
+pub fn snooze_choices(active: bool) -> Vec<(&'static str, Snooze)> {
+    let mut rows = vec![("30 minutes", Snooze::Minutes(30)), ("1 hour", Snooze::Minutes(60)), ("Until tomorrow morning", Snooze::Tomorrow)];
+    if active {
+        rows.push(("Stop snoozing", Snooze::Stop));
+    }
+    rows
+}
+
+/// Opens the list at the pointer. What was picked, if anything.
+pub fn choose_snooze(active: bool) -> Option<Snooze> {
+    use crate::picker::{self, Item, Mark};
+    let rows = snooze_choices(active);
+    let items = rows.iter().map(|(label, _)| Item::new((*label).to_string(), Mark::None, true)).collect();
+    picker::choose("Snooze notifications", items).and_then(|at| rows.get(at).map(|r| r.1))
 }
 
 /// What to do with a notification that arrived.
@@ -94,6 +146,27 @@ mod tests {
 
     fn at(secs: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn the_snooze_list_offers_the_lengths_and_a_way_out_only_while_snoozing() {
+        let idle: Vec<&str> = snooze_choices(false).iter().map(|c| c.0).collect();
+        assert_eq!(idle, ["30 minutes", "1 hour", "Until tomorrow morning"]);
+        let active = snooze_choices(true);
+        assert_eq!(active.last().map(|c| c.1), Some(Snooze::Stop));
+        assert_eq!(active.len(), 4);
+    }
+
+    #[test]
+    fn a_snooze_choice_sets_or_ends_the_snooze() {
+        let mut h = hush(None);
+        let now = at(10_000);
+        h.apply(Snooze::Minutes(30), 12 * 60, now);
+        assert_eq!(h.snoozed_until(), Some(at(10_000 + 1800)));
+        h.apply(Snooze::Tomorrow, 23 * 60, now);
+        assert_eq!(h.snoozed_until(), Some(at(10_000 + 9 * 3600)));
+        h.apply(Snooze::Stop, 12 * 60, now);
+        assert!(h.snoozed_until().is_none());
     }
 
     #[test]

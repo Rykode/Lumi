@@ -102,7 +102,7 @@ impl Gfx {
         let lit = Card { x: first.x + (second.x - first.x) * t, ..first };
         self.fill_round(o.at(lit.x, lit.y), size, radius, ds::SURFACE_SEL, a);
 
-        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::CALENDAR, icons_data::FOLDER];
+        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::CALENDAR, icons_data::FOLDER, icons_data::BELL];
         for page in Page::ALL {
             let (label, glyph) = (page.label(), glyphs[page.index()]);
             let weight = (1.0 - (t - page.index() as f32).abs()).clamp(0.0, 1.0);
