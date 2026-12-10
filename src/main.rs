@@ -609,10 +609,9 @@ fn main() -> Result<()> {
             let (hover, pressed) = window::pointer_targets();
             motion.bubbles.aim(hover, pressed);
             let searching = !launcher::state::query().trim().is_empty();
-            motion.set_search(searching);
-            motion.set_launch_selection(launcher::state::selected(), searching);
+            let (selected, pinned) = (launcher::state::selected(), launcher::store::pin_count());
+            motion.follow_launcher(searching, selected, pinned);
             motion.set_focus(window::launching());
-            motion.on_pins(launcher::store::pin_count());
             if let Some(i) = window::PIN_KICK.take() {
                 motion.kick_pin(i);
                 redraw = true;
@@ -683,6 +682,7 @@ fn main() -> Result<()> {
                 screen.motion.set_page(page);
                 screen.motion.set_agent(agent);
                 screen.motion.bubbles.aim(hover, pressed);
+                screen.motion.follow_launcher(searching, selected, pinned);
                 screen.motion.set_music(playing && settings::get().music);
                 if stats_on {
                     screen.motion.set_playing(playing);

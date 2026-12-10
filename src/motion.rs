@@ -120,6 +120,14 @@ impl Motion {
         }
     }
 
+    /// What every island does about the launcher: the search fades in, the highlight goes to the selection and
+    /// new pins pop in.
+    pub fn follow_launcher(&mut self, searching: bool, selected: usize, pins: usize) {
+        self.set_search(searching);
+        self.set_launch_selection(selected, searching);
+        self.on_pins(pins);
+    }
+
     pub fn set_focus(&mut self, on: bool) {
         self.focus.target = if on { 1.0 } else { 0.0 };
     }
@@ -233,6 +241,8 @@ impl Motion {
             && self.music.at_rest()
             && self.page.at_rest()
             && self.live.at_rest()
+            && self.sources.at_rest()
+            && self.working.at_rest()
             && self.notices.at_rest()
             && self.agent.at_rest()
             && self.search.at_rest()
@@ -265,6 +275,31 @@ mod tests {
                 m.step(1.0 / 120.0);
             }
         }
+    }
+
+    #[test]
+    fn every_island_follows_the_launcher_the_same_way() {
+        let mut m = Motion::new();
+        m.on_pins(1);
+        m.follow_launcher(true, 2, 2);
+        assert_eq!(m.search.target, 1.0);
+        assert_eq!(m.launch_sel.target, 2.0);
+        assert_eq!(m.pin_pop[1].value, 0.0, "a pin added meanwhile pops in");
+        m.follow_launcher(false, 0, 2);
+        assert_eq!((m.search.target, m.launch_sel.value), (0.0, 0.0), "no search: the selection waits at the top");
+    }
+
+    #[test]
+    fn the_working_wave_and_the_sources_list_keep_the_loop_running_until_they_arrive() {
+        let mut m = Motion::new();
+        m.set_working(true);
+        assert!(m.animating(), "the wave beside the notch has somewhere to go");
+        settled_after(&mut m, 600);
+        assert!((m.working.value - 1.0).abs() < 0.01, "it arrives instead of freezing part way: {}", m.working.value);
+        m.set_sources(true);
+        assert!(m.animating());
+        settled_after(&mut m, 600);
+        assert!((m.sources.value - 1.0).abs() < 0.01, "{}", m.sources.value);
     }
 
     #[test]
