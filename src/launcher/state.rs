@@ -48,6 +48,7 @@ thread_local! {
     /// the list, the text, the file setting or the file answers change.
     static CACHE: RefCell<Option<Found>> = const { RefCell::new(None) };
     static GENERATION: Cell<u64> = const { Cell::new(0) };
+    static LAST_SHOWN: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
     static FILE: RefCell<FileSearch> = RefCell::new(FileSearch {
         index: Arc::new(Index::default()),
         index_gen: 0,
@@ -66,7 +67,7 @@ static WALKED: AtomicBool = AtomicBool::new(false);
 /// The window to tell about a file answer.
 static WAKE: AtomicIsize = AtomicIsize::new(0);
 
-fn wake() {
+pub fn wake() {
     let at = WAKE.load(Ordering::SeqCst);
     if at != 0 {
         unsafe {
@@ -235,6 +236,17 @@ pub fn results() -> Vec<Entry> {
     let found: Vec<Entry> = found.into_iter().take(LAUNCH_ROWS).map(|(_, e)| e).collect();
     let version = FILE.with(|f| f.borrow().version.load(Ordering::SeqCst));
     CACHE.with(|c| *c.borrow_mut() = Some((generation, query, with_files, version, found.clone())));
+    found
+}
+
+/// What the rows show: the results while something is typed, and the last ones while the search is fading out,
+/// so the rows do not empty before they are gone.
+pub fn shown() -> Vec<Entry> {
+    if query().trim().is_empty() {
+        return LAST_SHOWN.with(|l| l.borrow().clone());
+    }
+    let found = results();
+    LAST_SHOWN.with(|l| *l.borrow_mut() = found.clone());
     found
 }
 
@@ -441,6 +453,19 @@ mod tests {
         set_query("notepad");
         let found = settled();
         assert_eq!(found.iter().filter(|e| e.target == path).count(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn the_last_results_stay_on_show_while_the_search_fades_out() {
+        some_apps();
+        assert!(shown().is_empty());
+        set_query("not");
+        let typed = shown();
+        assert!(!typed.is_empty());
+        set_query("");
+        assert_eq!(shown(), typed, "the rows keep their text while they fade away");
+        set_query("zzz");
+        assert!(shown().is_empty(), "a search that finds nothing shows nothing, not the old rows");
     }
 
     #[test]

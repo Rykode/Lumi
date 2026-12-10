@@ -1,5 +1,8 @@
 //! The icon of an app or file as the shell draws it, as premultiplied BGRA for the cover-art pipeline.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, mpsc};
+
 use windows::{
     Win32::{
         Foundation::SIZE,
@@ -44,23 +47,69 @@ fn fit_square(src: &[u8], w: usize, h: usize, size: usize) -> Vec<u8> {
     out
 }
 
-thread_local! {
-    static SEEN: std::cell::RefCell<std::collections::HashMap<u64, Option<std::rc::Rc<Art>>>> = Default::default();
+/// Icons that have been looked up (`None`: the shell has none), and the ones asked for.
+static READY: Mutex<Option<HashMap<u64, Option<Arc<Art>>>>> = Mutex::new(None);
+static ASKED: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+static QUEUE: Mutex<Option<mpsc::Sender<(u64, String)>>> = Mutex::new(None);
+/// Held while the shell is asked, so a lookup from anywhere never overlaps another.
+static SHELL: Mutex<()> = Mutex::new(());
+
+/// The icon of `target` if it is ready. The first call starts the lookup on a thread of its own and
+/// returns `None`, and the window is told when it is done: asking the shell takes a few milliseconds and
+/// must never happen while a frame is being drawn.
+pub fn cached(target: &str) -> Option<Arc<Art>> {
+    let key = id(target);
+    if let Some(found) = READY.lock().ok().as_deref().and_then(|r| r.as_ref()).and_then(|r| r.get(&key)) {
+        return found.clone();
+    }
+    let first = ASKED.lock().ok().is_some_and(|mut a| a.get_or_insert_with(HashSet::new).insert(key));
+    if first && let Ok(mut queue) = QUEUE.lock() {
+        let sender = queue.get_or_insert_with(|| {
+            let (sender, jobs) = mpsc::channel::<(u64, String)>();
+            std::thread::spawn(move || worker(jobs));
+            sender
+        });
+        let _ = sender.send((key, target.to_string()));
+    }
+    None
 }
 
-/// The icon of `target` for drawing, loaded once (a miss is remembered too).
-pub fn cached(target: &str) -> Option<std::rc::Rc<Art>> {
-    SEEN.with(|seen| {
-        let mut seen = seen.borrow_mut();
-        if seen.len() > 300 {
-            seen.clear();
+/// The one thread that asks the shell for icons, in turn: the shell does not take many at once.
+fn worker(jobs: mpsc::Receiver<(u64, String)>) {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    let started = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
+    for (key, target) in jobs {
+        let art = load(&target, 48).map(Arc::new);
+        if let Ok(mut ready) = READY.lock() {
+            let ready = ready.get_or_insert_with(HashMap::new);
+            // Past this many the oldest are simply looked up again.
+            if ready.len() > 300 {
+                ready.clear();
+                if let Ok(mut asked) = ASKED.lock() {
+                    asked.get_or_insert_with(HashSet::new).clear();
+                }
+            }
+            ready.insert(key, art);
         }
-        seen.entry(id(target)).or_insert_with(|| load(target, 48).map(std::rc::Rc::new)).clone()
-    })
+        super::state::wake();
+    }
+    if started {
+        unsafe { CoUninitialize() };
+    }
+}
+
+/// Whether the lookup for `target` has been started and is not done yet.
+#[cfg(test)]
+pub fn loading(target: &str) -> bool {
+    let key = id(target);
+    let asked = ASKED.lock().ok().is_some_and(|a| a.as_ref().is_some_and(|a| a.contains(&key)));
+    let done = READY.lock().ok().is_some_and(|r| r.as_ref().is_some_and(|r| r.contains_key(&key)));
+    asked && !done
 }
 
 /// The icon of `target` (a path or an app id) at `px` pixels square, or `None` if the shell has none.
 pub fn load(target: &str, px: u32) -> Option<Art> {
+    let _one_at_a_time = SHELL.lock().unwrap_or_else(|e| e.into_inner());
     let name = HSTRING::from(super::launch::shell_target(target));
     unsafe {
         let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&name, None::<&IBindCtx>).ok()?;
@@ -126,6 +175,30 @@ mod tests {
         assert_eq!(out.len(), 16);
         assert_eq!(out[0], 1);
         assert_eq!(out[4], 2);
+    }
+
+    #[test]
+    fn an_icon_loads_in_the_background_and_a_miss_is_remembered() {
+        let target = "C:\\Windows\\explorer.exe";
+        let first = cached(target);
+        let mut art = first;
+        for _ in 0..4000 {
+            if art.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            art = cached(target);
+        }
+        assert!(art.is_some(), "the icon arrives without the caller waiting for the shell");
+        let missing = "C:\\no\\such\\thing.exe";
+        assert!(cached(missing).is_none());
+        for _ in 0..4000 {
+            if !loading(missing) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(cached(missing).is_none() && !loading(missing), "a miss is not asked for again");
     }
 
     #[test]

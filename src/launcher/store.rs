@@ -76,6 +76,10 @@ pub fn pins() -> Vec<String> {
     read(&PINS, "pins.txt")
 }
 
+pub fn pin_count() -> usize {
+    PINS.with(|c| c.borrow_mut().get_or_insert_with(|| load("pins.txt")).len())
+}
+
 pub fn is_pinned(target: &str) -> bool {
     pins().iter().any(|p| p == target)
 }
@@ -138,6 +142,14 @@ mod tests {
     #[test]
     fn without_removes_only_that_item() {
         assert_eq!(without(&v(&["a", "b", "c"]), "b"), v(&["a", "c"]));
+    }
+
+    #[test]
+    fn pin_count_matches_the_list_without_copying_it() {
+        assert_eq!(pin_count(), 0);
+        pin("a");
+        pin("b");
+        assert_eq!(pin_count(), 2);
     }
 
     #[test]
