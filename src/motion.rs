@@ -23,6 +23,16 @@ pub struct Motion {
     pub notices: Spring,
     /// 0 on the dashboard, 1 on the clipboard page: the two fade through each other.
     pub page: Spring,
+    /// 1 while something is searched for in the launcher: the cards fade out and the results come in.
+    pub search: Spring,
+    /// Which result is selected, as a position so the highlight glides.
+    pub launch_sel: Spring,
+    /// 1 while the search field has the keyboard: its ring fades in.
+    pub focus: Spring,
+    /// How far each pinned app has arrived, and how much its icon swells after being opened.
+    pub pin_pop: [Spring; crate::dashboard::MAX_PINNED],
+    pub pin_kick: [Spring; crate::dashboard::MAX_PINNED],
+    pins_seen: Option<usize>,
     /// How each interactive part answers the pointer.
     pub bubbles: Bubbles,
     /// One spring per character of the time, in fractions of the font size.
@@ -84,9 +94,53 @@ impl Motion {
             working: pop(0.0, 120.0, 22.0),
             notices: pop(0.0, 260.0, 32.0),
             agent: pop(0.0, 260.0, 32.0),
+            search: pop(0.0, 260.0, 32.0),
+            // Quick, so the highlight keeps up with the arrow keys.
+            launch_sel: pop(0.0, 700.0, 53.0),
+            focus: pop(0.0, 400.0, 40.0),
+            pin_pop: std::array::from_fn(|_| pop(1.0, 380.0, 39.0)),
+            pin_kick: std::array::from_fn(|_| pop(0.0, 520.0, 46.0)),
+            pins_seen: None,
             bubbles: Bubbles::new(),
             hops: Vec::new(),
             last: Vec::new(),
+        }
+    }
+
+    pub fn set_search(&mut self, on: bool) {
+        self.search.target = if on { 1.0 } else { 0.0 };
+    }
+
+    /// Points the highlight at result `index`. With no search showing there is nothing to glide across,
+    /// so it just sits there ready for the first one.
+    pub fn set_launch_selection(&mut self, index: usize, searching: bool) {
+        self.launch_sel.target = index as f32;
+        if !searching {
+            self.launch_sel.snap();
+        }
+    }
+
+    pub fn set_focus(&mut self, on: bool) {
+        self.focus.target = if on { 1.0 } else { 0.0 };
+    }
+
+    /// A pinned app that was not there before pops in; the ones already there, and the first count, do not move.
+    pub fn on_pins(&mut self, count: usize) {
+        if let Some(before) = self.pins_seen {
+            for i in before..count.min(self.pin_pop.len()) {
+                self.pin_pop[i].value = 0.0;
+                self.pin_pop[i].velocity = 0.0;
+                self.pin_pop[i].target = 1.0;
+            }
+        }
+        self.pins_seen = Some(count);
+    }
+
+    /// The icon of pinned app `i` swells as it is opened and settles back.
+    pub fn kick_pin(&mut self, i: usize) {
+        if let Some(spring) = self.pin_kick.get_mut(i) {
+            spring.value = 0.16;
+            spring.velocity = 0.0;
         }
     }
 
@@ -154,8 +208,10 @@ impl Motion {
     }
 
     fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music, &mut self.page, &mut self.live, &mut self.sources, &mut self.working, &mut self.notices, &mut self.agent]
+        [&mut self.open_time, &mut self.open_date, &mut self.closed_time, &mut self.wave, &mut self.music, &mut self.page, &mut self.live, &mut self.sources, &mut self.working, &mut self.notices, &mut self.agent, &mut self.search, &mut self.launch_sel, &mut self.focus]
             .into_iter()
+            .chain(self.pin_pop.iter_mut())
+            .chain(self.pin_kick.iter_mut())
             .chain(self.bubbles.springs.iter_mut())
             .chain(self.hops.iter_mut())
     }
@@ -179,6 +235,11 @@ impl Motion {
             && self.live.at_rest()
             && self.notices.at_rest()
             && self.agent.at_rest()
+            && self.search.at_rest()
+            && self.launch_sel.at_rest()
+            && self.focus.at_rest()
+            && self.pin_pop.iter().all(Spring::at_rest)
+            && self.pin_kick.iter().all(Spring::at_rest)
             && self.bubbles.springs.iter().all(Spring::at_rest)
             && self.hops.iter().all(Spring::at_rest))
     }
@@ -196,6 +257,91 @@ mod tests {
         for _ in 0..600 {
             m.step(1.0 / 120.0);
         }
+    }
+
+    fn settled_after(m: &mut Motion, frames: usize) {
+        for _ in 0..frames {
+            if m.animating() {
+                m.step(1.0 / 120.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_search_fades_the_cards_out_and_the_results_in_and_back() {
+        let mut m = Motion::new();
+        assert_eq!(m.search.value, 0.0);
+        m.set_search(true);
+        assert!(m.animating());
+        m.step(1.0 / 120.0);
+        assert!(m.search.value > 0.0 && m.search.value < 0.5, "it eases in, not a cut: {}", m.search.value);
+        settled_after(&mut m, 600);
+        assert!((m.search.value - 1.0).abs() < 0.01 && !m.animating());
+        m.set_search(false);
+        settled_after(&mut m, 600);
+        assert_eq!(m.search.value, 0.0);
+    }
+
+    #[test]
+    fn the_selection_glides_between_rows_and_jumps_when_nothing_is_searched() {
+        let mut m = Motion::new();
+        m.set_launch_selection(0, true);
+        settled_after(&mut m, 600);
+        m.set_launch_selection(3, true);
+        assert_eq!(m.launch_sel.value, 0.0, "it starts from the row it was on");
+        let mut last = 0.0;
+        for _ in 0..12 {
+            m.step(1.0 / 120.0);
+            assert!(m.launch_sel.value >= last && m.launch_sel.value < 3.0, "a smooth, forward glide: {}", m.launch_sel.value);
+            last = m.launch_sel.value;
+        }
+        assert!(last > 0.0);
+        settled_after(&mut m, 600);
+        assert!((m.launch_sel.value - 3.0).abs() < 0.01);
+        m.set_launch_selection(1, false);
+        assert_eq!(m.launch_sel.value, 1.0, "with no search showing there is nothing to glide across");
+    }
+
+    #[test]
+    fn a_new_pin_pops_in_and_the_others_stay_put() {
+        let mut m = Motion::new();
+        m.on_pins(2);
+        assert!(m.pin_pop.iter().all(|s| s.value == 1.0), "pins already there at the start do not animate");
+        m.on_pins(3);
+        assert_eq!((m.pin_pop[0].value, m.pin_pop[1].value, m.pin_pop[2].value), (1.0, 1.0, 0.0));
+        assert!(m.animating());
+        let mut high = 0.0_f32;
+        for _ in 0..600 {
+            m.step(1.0 / 120.0);
+            high = high.max(m.pin_pop[2].value);
+        }
+        assert!((m.pin_pop[2].value - 1.0).abs() < 0.01 && high < 1.02, "arrives without overshoot: {high}");
+        m.on_pins(2);
+        assert!(m.pin_pop[2].value > 0.9, "an unpinned icon just goes");
+    }
+
+    #[test]
+    fn launching_a_pinned_app_swells_its_icon_and_settles() {
+        let mut m = Motion::new();
+        m.kick_pin(1);
+        assert!(m.pin_kick[1].value > 0.1 && m.pin_kick[0].value == 0.0);
+        assert!(m.animating());
+        let mut low = f32::MAX;
+        for _ in 0..600 {
+            m.step(1.0 / 120.0);
+            low = low.min(m.pin_kick[1].value);
+        }
+        assert!(low >= -0.001 && m.pin_kick[1].value == 0.0, "it settles back without dipping below: {low}");
+    }
+
+    #[test]
+    fn the_search_field_ring_fades_with_the_keyboard() {
+        let mut m = Motion::new();
+        m.set_focus(true);
+        m.step(1.0 / 120.0);
+        assert!(m.focus.value > 0.0 && m.focus.value < 1.0);
+        settled_after(&mut m, 600);
+        assert!((m.focus.value - 1.0).abs() < 0.01);
     }
 
     #[test]

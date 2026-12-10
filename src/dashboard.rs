@@ -278,6 +278,9 @@ pub enum Target {
     Tool(Tool),
     /// An icon button on row `i` of a list.
     RowTool(RowTool, usize),
+    /// The launcher's search field, and pinned app `i` beside it.
+    LaunchField,
+    Pinned(usize),
 }
 
 /// The icon buttons of the calendar page and the Agents page.
@@ -314,7 +317,8 @@ impl RowTool {
 const ROW_SLOTS: usize = 6;
 
 impl Target {
-    pub const COUNT: usize = 26 + ROW_SLOTS + Tool::ALL.len() + RowTool::ALL.len() * ROW_SLOTS;
+    const ROW_TOOLS_END: usize = 26 + ROW_SLOTS + Tool::ALL.len() + RowTool::ALL.len() * ROW_SLOTS;
+    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 1;
 
     pub fn index(self) -> usize {
         match self {
@@ -342,6 +346,8 @@ impl Target {
             Target::Floating(Floating::Page(Page::Agents)) => 20 + ROW_SLOTS,
             Target::Tool(t) => 26 + ROW_SLOTS + t as usize,
             Target::RowTool(t, i) => 26 + ROW_SLOTS + Tool::ALL.len() + t.slot() * ROW_SLOTS + i.min(ROW_SLOTS - 1),
+            Target::Pinned(i) => Self::ROW_TOOLS_END + i.min(ROW_SLOTS - 1),
+            Target::LaunchField => Self::ROW_TOOLS_END + ROW_SLOTS,
         }
     }
 
@@ -354,6 +360,8 @@ impl Target {
             .chain((0..ROW_SLOTS).map(Target::ClipRow))
             .chain(Tool::ALL.into_iter().map(Target::Tool))
             .chain(RowTool::ALL.into_iter().flat_map(|t| (0..ROW_SLOTS).map(move |i| Target::RowTool(t, i))))
+            .chain((0..ROW_SLOTS).map(Target::Pinned))
+            .chain([Target::LaunchField])
     }
 
     /// How much bigger it gets while the pointer is over it (0.1 = 10 %).
@@ -370,6 +378,9 @@ impl Target {
             Target::ClipRow(_) => 0.001,
             // Icon buttons grow a little and take their hover colour and motion.
             Target::Tool(_) | Target::RowTool(..) => 0.12,
+            // A pinned app is a button: it rises a little, and the field only takes a surface step.
+            Target::Pinned(_) => 0.08,
+            Target::LaunchField => 0.001,
         }
     }
 
@@ -386,6 +397,8 @@ impl Target {
             Target::AgentCard | Target::NoteCard => -0.01,
             Target::ClipRow(_) => -0.01,
             Target::Tool(_) | Target::RowTool(..) => -0.1,
+            Target::Pinned(_) => -0.1,
+            Target::LaunchField => -0.01,
         }
     }
 
@@ -408,9 +421,10 @@ impl Target {
             Hit::CalendarPrev => Target::Tool(Tool::CalendarPrev),
             Hit::CalendarNext => Target::Tool(Tool::CalendarNext),
             Hit::CalendarRefresh => Target::Tool(Tool::CalendarRefresh),
-            Hit::NoteField | Hit::LaunchField => Target::NoteCard,
+            Hit::NoteField => Target::NoteCard,
+            Hit::LaunchField => Target::LaunchField,
             Hit::LaunchRow(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
-            Hit::Pinned(_) => Target::AgentCard,
+            Hit::Pinned(i) => Target::Pinned(i.min(ROW_SLOTS - 1)),
             Hit::LaunchPin(i) => Target::RowTool(RowTool::Pin, i.min(ROW_SLOTS - 1)),
             Hit::CalendarDay(_) => Target::AgentCard,
             Hit::CalendarOpen | Hit::CalendarPaste | Hit::CalendarToday | Hit::ShelfClear => Target::ClipClear,
@@ -953,6 +967,14 @@ mod tests {
         assert!(arrow().0 - arrow().2 > volume().x1 + 8.0);
         assert!(sources_height(MAX_SOURCES) > sources_height(1));
         assert_eq!(sources_height(0), sources_height(1));
+    }
+
+    #[test]
+    fn the_search_field_and_each_pinned_icon_answer_the_pointer_on_their_own() {
+        assert_ne!(Target::from_hit(Hit::LaunchField), Target::NoteCard, "hovering the search must not move the note row");
+        assert_eq!(Target::from_hit(Hit::Pinned(3)), Target::Pinned(3));
+        assert!(Target::all().any(|t| t == Target::Pinned(MAX_PINNED - 1)) && Target::all().any(|t| t == Target::LaunchField));
+        assert!(Target::Pinned(0).press() < -0.05 && Target::Pinned(0).hover() > 0.02, "a pinned icon grows a little and shrinks when pressed");
     }
 
     #[test]
