@@ -5,6 +5,8 @@ GitHub release says.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
 ### Added
 - A search row at the top of the Dashboard: type to find an installed app (Store apps included) by name (fuzzy, so `vsc` finds Visual Studio Code), up and down to choose, Enter to open it, Esc to clear and leave. Apps you opened lately come first. The pin on a result pins the app as an icon beside the search field (up to six); click an icon to open the app, right click to unpin
 - The search row also finds files and folders anywhere on the fixed drives, by name. Lumi keeps a list of names, built by a low-priority walk in the background (not in `Windows`, `node_modules`, `.git`, `target` or the recycle bin), saved so results are there right after a start. Settings, Widgets, Launcher turns it off, rebuilds the list and clears recent launches
@@ -83,7 +85,8 @@ The first release.
   island; it downloads the installer, checks it against its published SHA-256, closes Lumi, installs it
   and opens it again
 
-[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Rykode/Lumi/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Rykode/Lumi/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Rykode/Lumi/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Rykode/Lumi/releases/tag/v1.0.0
