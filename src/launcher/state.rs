@@ -9,13 +9,16 @@ use super::files::{self, Index};
 use super::{launch, search, store};
 use crate::dashboard::LAUNCH_ROWS;
 
+/// A finished search: the list generation, the text, whether files were searched, and what was found.
+type Found = (u64, String, bool, Vec<Entry>);
+
 thread_local! {
     static ENTRIES: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
     static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
     static SELECTED: Cell<usize> = const { Cell::new(0) };
     /// The last search: which list it ran on, for what text, and what it found. The pointer asks for the
     /// results on every move, so a search runs again only when one of those changes.
-    static CACHE: RefCell<Option<(u64, String, bool, Vec<Entry>)>> = const { RefCell::new(None) };
+    static CACHE: RefCell<Option<Found>> = const { RefCell::new(None) };
     static FILES: RefCell<Index> = RefCell::new(Index::default());
     static GENERATION: Cell<u64> = const { Cell::new(0) };
 }
@@ -105,7 +108,7 @@ pub fn results() -> Vec<Entry> {
             }
         });
     }
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
     let found: Vec<Entry> = found.into_iter().take(LAUNCH_ROWS).map(|(_, e)| e).collect();
     CACHE.with(|c| *c.borrow_mut() = Some((generation, query, with_files, found.clone())));
     found

@@ -10,6 +10,7 @@ pub fn recent_lift(recents: &[String], target: &str) -> i32 {
 }
 
 /// The best `limit` entries for `query`: fuzzy score on the name, apps above files, recent launches lifted.
+#[cfg(test)]
 pub fn search(entries: &[Entry], recents: &[String], query: &str, limit: usize) -> Vec<Entry> {
     scored(entries, recents, query, limit).into_iter().map(|(_, e)| e).collect()
 }

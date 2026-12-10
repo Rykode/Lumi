@@ -29,11 +29,13 @@ impl Index {
         self.ends.len()
     }
 
+    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.ends.is_empty()
     }
 
     /// Whether the walk stopped at the cap.
+    #[allow(dead_code)]
     pub fn capped(&self) -> bool {
         self.capped
     }
@@ -43,6 +45,7 @@ impl Index {
         &self.names[start..self.ends[i] as usize]
     }
 
+    #[allow(dead_code)]
     pub fn is_dir(&self, i: usize) -> bool {
         self.dirs[i]
     }
