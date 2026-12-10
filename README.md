@@ -124,7 +124,7 @@ To make a release:
 **Planned**
 - A quick launcher that searches installed apps and files (fuzzy, across the whole PC if it can), and pinned apps shown as icons on the dashboard
 - Controls for downloads (pause, cancel, open) and a history of notifications
-- Notification sounds and extras Windows' own notifications lack: rules per app (hide, quiet, important), quiet times and snooze, grouping repeats
+- Notification sounds and extras Windows' own notifications lack: rules per app (hide, quiet, important), quiet times and snooze, grouping repeats, and a soft pulse or coloured glow on the island when one arrives
 - Quick Claude chats in the island with the Haiku model, pinnable across restarts
 - A phone link: scan a QR code, then drag files or text between the PC and the phone's browser
 
