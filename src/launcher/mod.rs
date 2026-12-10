@@ -4,3 +4,4 @@ pub mod fuzzy;
 pub mod store;
 pub mod catalog;
 pub mod search;
+pub mod launch;
