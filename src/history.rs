@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::{Instant, SystemTime};
 
 use crate::notifications::Notice;
@@ -18,6 +19,10 @@ thread_local! {
     static LIST: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
     static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
     static SCROLL: Cell<usize> = const { Cell::new(0) };
+    /// Bumped whenever the list changes, so the filtered copy below is made again.
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// The entries that match the search: the page asks for them many times a frame.
+    static SHOWN: RefCell<Option<(u64, String, Rc<Vec<Entry>>)>> = const { RefCell::new(None) };
 }
 
 /// Adds a notification at the top. The same toast listed again (Windows does that) replaces its old entry.
@@ -28,6 +33,7 @@ pub fn record(notice: Notice, now: Instant) {
         l.insert(0, Entry { notice, at: now, wall: SystemTime::now() });
         l.truncate(CAP);
     });
+    GENERATION.set(GENERATION.get() + 1);
 }
 
 /// The entries that contain `query` in the app, title or message, newest first; a blank query lists all.
@@ -54,7 +60,18 @@ pub fn set_query(text: &str) {
 
 /// How many entries match the search.
 pub fn visible_count() -> usize {
-    rows(&query()).len()
+    shown().len()
+}
+
+/// What matches the search, worked out again only when the list or the search changed.
+fn shown() -> Rc<Vec<Entry>> {
+    let (generation, query) = (GENERATION.get(), query());
+    if let Some(found) = SHOWN.with(|s| s.borrow().as_ref().filter(|(g, q, _)| *g == generation && *q == query).map(|(_, _, f)| f.clone())) {
+        return found;
+    }
+    let found = Rc::new(rows(&query));
+    SHOWN.with(|s| *s.borrow_mut() = Some((generation, query, found.clone())));
+    found
 }
 
 /// The first row drawn, kept inside the list.
@@ -77,7 +94,7 @@ pub fn scroll_by(rows: i32) -> bool {
 
 /// The entry in drawn row `row`.
 pub fn at(row: usize) -> Option<Entry> {
-    rows(&query()).into_iter().nth(scroll() + row)
+    shown().get(scroll() + row).cloned()
 }
 
 #[cfg(test)]
@@ -87,6 +104,7 @@ pub fn count() -> usize {
 
 pub fn clear() {
     LIST.with(|l| l.borrow_mut().clear());
+    GENERATION.set(GENERATION.get() + 1);
 }
 
 /// "now", "5 min", "2 h", "3 d".
@@ -182,6 +200,21 @@ mod tests {
         fill(2);
         assert_eq!((visible_rows(), scroll_by(1)), (2, false), "a short list has nothing to scroll");
         assert!(at(5).is_none());
+    }
+
+    #[test]
+    fn what_the_page_reads_stays_current_as_notifications_come_and_go() {
+        fill(3);
+        assert_eq!(visible_count(), 3);
+        record(notice(99, "App", "late", ""), Instant::now());
+        assert_eq!((visible_count(), at(0).unwrap().notice.title), (4, "late".to_string()), "a new one shows at once");
+        set_query("late");
+        assert_eq!(visible_count(), 1);
+        record(notice(100, "App", "late again", ""), Instant::now());
+        assert_eq!(visible_count(), 2, "a new one that matches joins the search");
+        clear();
+        assert_eq!(visible_count(), 0);
+        set_query("");
     }
 
     #[test]

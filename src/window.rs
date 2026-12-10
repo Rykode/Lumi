@@ -37,6 +37,8 @@ thread_local! {
     pub static PIN_KICK: Cell<Option<usize>> = const { Cell::new(None) };
     /// What the Snooze list picked, for the main loop to apply.
     pub static SNOOZE: Cell<Option<crate::quiet::Snooze>> = const { Cell::new(None) };
+    /// A list opened from the island closes on a press; the release that follows is not a click on the island.
+    pub static SWALLOW_UP: Cell<bool> = const { Cell::new(false) };
     pub static SETTINGS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static LIVE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static AGENTS_TICK: Cell<bool> = const { Cell::new(false) };
@@ -385,7 +387,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             note: past(&dashboard::notes()) && !searching,
             pinned: crate::launcher::store::pins().len().min(dashboard::MAX_PINNED),
             launch_rows: crate::launcher::state::results().len(),
-            alert_rows: crate::history::visible_rows(),
+            alert_rows: if i.page == dashboard::Page::Alerts { crate::history::visible_rows() } else { 0 },
             agent_reload: i.page == dashboard::Page::Agents
                 && crate::settings::get().claude_limits
                 && crate::agents::snapshot().is_some_and(|s| s.visible().get(i.agent).is_some_and(|r| r.provider == crate::agents::Provider::ClaudeCode)),
@@ -858,6 +860,9 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
             WM_LBUTTONUP => {
                 let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
                 PRESSED.set(None);
+                if SWALLOW_UP.take() {
+                    return LRESULT(0);
+                }
                 match DRAG.take() {
                     Some(drag) => {
                         let _ = ReleaseCapture();
@@ -1019,6 +1024,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         Some(Hit::AlertRow(i)) => {
                             if let Some(entry) = crate::history::at(i) {
                                 crate::notifications::open_app(&entry.notice);
+                                end_typing_with(hwnd, false);
                             }
                         }
                         Some(Hit::AlertClear) => {
@@ -1026,7 +1032,12 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             TYPING_TICK.set(true);
                         }
                         Some(Hit::AlertSnooze) => {
-                            if let Some(choice) = crate::quiet::choose_snooze(crate::quiet::snoozed()) {
+                            // The list reads the keyboard itself, so a search being typed lets go of it first.
+                            end_typing_with(hwnd, false);
+                            let picked = crate::quiet::choose_snooze(crate::quiet::snoozed());
+                            // Only a press that closed it has a release still to come; a key did not.
+                            SWALLOW_UP.set(GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0);
+                            if let Some(choice) = picked {
                                 SNOOZE.set(Some(choice));
                                 TYPING_TICK.set(true);
                             }
@@ -1820,6 +1831,37 @@ mod tests {
         let clear = dashboard::alert_clear();
         click(hwnd, clear.x + 10.0, clear.y + 10.0);
         assert_eq!(history::count(), 0, "Clear empties the list");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// A list opened from the island closes on the press that picks, and the release of that press must not click
+    /// whatever lies under it.
+    #[test]
+    fn the_release_that_ends_a_list_does_not_click_what_is_under_it() {
+        use crate::{history, notifications::Notice};
+        let _guard = crate::appdata_lock();
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        history::clear();
+        history::set_query("");
+        history::record(Notice { app: "zzqq".into(), title: "t".into(), body: String::new(), id: 1, aumid: String::new() }, Instant::now());
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.hovered = true;
+            i.page = dashboard::Page::Alerts;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let clear = dashboard::alert_clear();
+        SWALLOW_UP.set(true);
+        click(hwnd, clear.x + 10.0, clear.y + 10.0);
+        assert_eq!(history::count(), 1, "the release that closed a list is not a click");
+        assert!(!SWALLOW_UP.get(), "and only that one is dropped");
+        click(hwnd, clear.x + 10.0, clear.y + 10.0);
+        assert_eq!(history::count(), 0, "the next click works");
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
