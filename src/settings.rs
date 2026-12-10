@@ -43,6 +43,8 @@ pub mod range {
     pub const NOTICE_SECS: (u16, u16) = (2, 20);
     /// How many notifications the stack shows.
     pub const NOTICE_STACK: (u16, u16) = (3, 5);
+    /// An hour of the day.
+    pub const QUIET_HOUR: (u16, u16) = (0, 23);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -125,6 +127,10 @@ pub struct Settings {
     pub speed: u16,
     pub notice_secs: u16,
     pub notice_stack: u16,
+    /// Lumi holds its chips and sounds between these hours (0 to 23) while it is on.
+    pub quiet_on: bool,
+    pub quiet_from: u16,
+    pub quiet_until: u16,
 }
 
 impl Default for Settings {
@@ -180,6 +186,9 @@ impl Default for Settings {
             speed: 100,
             notice_secs: 5,
             notice_stack: 3,
+            quiet_on: false,
+            quiet_from: 22,
+            quiet_until: 7,
         }
     }
 }
@@ -252,6 +261,9 @@ impl Settings {
                 "speed" => s.speed = number(range::SPEED, s.speed),
                 "notice_secs" => s.notice_secs = number(range::NOTICE_SECS, s.notice_secs),
                 "notice_stack" => s.notice_stack = number(range::NOTICE_STACK, s.notice_stack),
+                "quiet_on" => s.quiet_on = on(value),
+                "quiet_from" => s.quiet_from = number(range::QUIET_HOUR, s.quiet_from),
+                "quiet_until" => s.quiet_until = number(range::QUIET_HOUR, s.quiet_until),
                 "look" => look = number((0, 99), 0),
                 _ => {}
             }
@@ -266,7 +278,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_search={}\nlauncher_files={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\nnotice_secs={}\nnotice_stack={}\n",
+            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_search={}\nlauncher_files={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\nnotice_secs={}\nnotice_stack={}\nquiet_on={}\nquiet_from={}\nquiet_until={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -315,7 +327,10 @@ impl Settings {
             self.accent_time,
             self.speed,
             self.notice_secs,
-            self.notice_stack
+            self.notice_stack,
+            self.quiet_on,
+            self.quiet_from,
+            self.quiet_until
         )
     }
 
@@ -485,6 +500,18 @@ wavy_download=true");
     }
 
     #[test]
+    fn quiet_time_is_off_by_default_from_ten_to_seven_and_survives_a_save() {
+        let d = Settings::default();
+        assert!(!d.quiet_on);
+        assert_eq!((d.quiet_from, d.quiet_until), (22, 7));
+        assert!(!Settings::parse("look=2").quiet_on, "a file from before the setting has it off");
+        let saved = Settings { quiet_on: true, quiet_from: 23, quiet_until: 6, ..Settings::default() };
+        let back = Settings::parse(&saved.to_text());
+        assert_eq!((back.quiet_on, back.quiet_from, back.quiet_until), (true, 23, 6));
+        assert_eq!(Settings::parse("quiet_from=99").quiet_from, range::QUIET_HOUR.1, "an hour is held to the day");
+    }
+
+    #[test]
     fn settings_round_trip_through_text() {
         let s = Settings {
             style: Style::Pill,
@@ -537,6 +564,9 @@ wavy_download=true");
             speed: 140,
             notice_secs: 12,
             notice_stack: 5,
+            quiet_on: true,
+            quiet_from: 21,
+            quiet_until: 8,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(&Settings::default().to_text()), Settings::default());

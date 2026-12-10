@@ -1,7 +1,10 @@
 //! The sound Lumi may play for a notification: nothing (the default), one of Windows' own notification sounds
 //! or a .wav file of the user's.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+
+use windows::Win32::Foundation::HWND;
 
 pub const WINDOWS: [(&str, &str); 5] = [
     ("Default", "Notification.Default"),
@@ -49,6 +52,118 @@ impl Sound {
     }
 }
 
+thread_local! {
+    static CURRENT: RefCell<Option<Sound>> = const { RefCell::new(None) };
+}
+
+fn file() -> Option<PathBuf> {
+    Some(std::path::Path::new(&std::env::var_os("APPDATA")?).join("Lumi").join("notice_sound.txt"))
+}
+
+/// The sound chosen in Settings, kept in `%APPDATA%` (off until one is chosen). Tests keep it in memory.
+pub fn current() -> Sound {
+    CURRENT.with(|c| {
+        c.borrow_mut()
+            .get_or_insert_with(|| {
+                if cfg!(test) {
+                    return Sound::Off;
+                }
+                file().and_then(|f| std::fs::read_to_string(f).ok()).map_or(Sound::Off, |t| Sound::parse(t.trim_start_matches('\u{feff}')))
+            })
+            .clone()
+    })
+}
+
+pub fn set(sound: Sound) {
+    if !cfg!(test)
+        && let Some(path) = file()
+    {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, sound.to_text());
+    }
+    CURRENT.with(|c| *c.borrow_mut() = Some(sound));
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick {
+    Sound(Sound),
+    Browse,
+}
+
+pub struct PickerRow {
+    pub label: String,
+    pub checked: bool,
+    /// What a click does; none for a note or a rule.
+    pub choice: Option<Pick>,
+}
+
+/// The rows of the list that opens from Settings: the Do Not Disturb note, then the choices.
+pub fn picker_rows(now: &Sound) -> Vec<PickerRow> {
+    let row = |label: &str, checked: bool, choice: Option<Pick>| PickerRow { label: label.to_string(), checked, choice };
+    let mut rows = vec![row("Windows plays its own sound too.", false, None), row("To hear only Lumi's, turn on Do Not Disturb.", false, None), row("", false, None)];
+    rows.push(row("Off", *now == Sound::Off, Some(Pick::Sound(Sound::Off))));
+    for (label, alias) in WINDOWS {
+        rows.push(row(label, *now == Sound::Windows(alias), Some(Pick::Sound(Sound::Windows(alias)))));
+    }
+    rows.push(row("", false, None));
+    let own = matches!(now, Sound::File(_));
+    rows.push(row(&if own { format!("Choose another file… ({})", now.label()) } else { "Choose a file…".to_string() }, own, Some(Pick::Browse)));
+    rows
+}
+
+/// Opens the list of sounds; a pick is kept and played once so it can be heard. Whether something changed.
+pub fn choose(owner: HWND) -> bool {
+    use crate::picker::{self, Item, Mark};
+    let now = current();
+    let rows = picker_rows(&now);
+    let items: Vec<Item> = rows
+        .iter()
+        .map(|r| match (&r.choice, r.label.is_empty()) {
+            (_, true) => Item::rule(),
+            (None, false) => Item::new(r.label.clone(), Mark::None, false),
+            (Some(Pick::Browse), _) => Item::new(r.label.clone(), if r.checked { Mark::Check } else { Mark::Plus }, true),
+            (Some(_), _) => Item::new(r.label.clone(), if r.checked { Mark::Check } else { Mark::None }, true),
+        })
+        .collect();
+    let Some(at) = picker::choose("Notification sound", items) else {
+        return false;
+    };
+    let sound = match rows.get(at).and_then(|r| r.choice.clone()) {
+        Some(Pick::Sound(sound)) => sound,
+        Some(Pick::Browse) => match browse(owner) {
+            Some(path) => Sound::File(path),
+            None => return false,
+        },
+        None => return false,
+    };
+    set(sound.clone());
+    play(&sound);
+    true
+}
+
+/// Asks for a .wav file.
+fn browse(owner: HWND) -> Option<PathBuf> {
+    use windows::{
+        Win32::{
+            System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
+            UI::Shell::{Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH},
+        },
+        core::w,
+    };
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Sound files (.wav)"), pszSpec: w!("*.wav") }]).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_FILEMUSTEXIST).ok()?;
+        dialog.Show(Some(owner)).ok()?;
+        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(name.0 as *const _));
+        path
+    }
+}
+
 /// Plays it without waiting. A missing or unreadable file makes no sound at all (not the system beep).
 pub fn play(sound: &Sound) {
     use windows::{
@@ -72,6 +187,25 @@ pub fn play(sound: &Sound) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fresh_install_is_silent_and_a_choice_is_remembered() {
+        assert_eq!(current(), Sound::Off, "off by default");
+        set(Sound::Windows("Notification.Mail"));
+        assert_eq!(current(), Sound::Windows("Notification.Mail"));
+        set(Sound::Off);
+        assert_eq!(current(), Sound::Off);
+    }
+
+    #[test]
+    fn the_picker_rows_line_up_with_what_they_choose() {
+        let rows = picker_rows(&Sound::Windows("Notification.Mail"));
+        assert_eq!(rows.iter().filter(|r| r.checked).count(), 1, "one is ticked");
+        let mail = rows.iter().find(|r| r.label == "Mail").unwrap();
+        assert!(mail.checked && mail.choice == Some(Pick::Sound(Sound::Windows("Notification.Mail"))));
+        assert!(rows.iter().any(|r| r.choice == Some(Pick::Browse)), "there is a way to choose a file");
+        assert!(rows.iter().filter(|r| r.choice.is_none() && !r.label.is_empty()).count() >= 2, "the Do Not Disturb note is there, not clickable");
+    }
 
     #[test]
     fn every_choice_survives_a_save() {

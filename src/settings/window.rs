@@ -350,6 +350,8 @@ fn drag_slider(control: Control, lparam: LPARAM) {
         Control::Speed => s.speed = value,
         Control::NoticeSecs => s.notice_secs = value,
         Control::NoticeStack => s.notice_stack = value,
+        Control::QuietFrom => s.quiet_from = value,
+        Control::QuietUntil => s.quiet_until = value,
         // Moving the hue picks the custom colour.
         Control::Hue => {
             s.hue = value;
@@ -397,6 +399,10 @@ fn activate(hwnd: HWND, control: Control) {
         Control::Hotkey => change(|s| s.hotkey = !s.hotkey),
         Control::EscCloses => change(|s| s.esc_closes = !s.esc_closes),
         Control::HotkeySearch => change(|s| s.hotkey_search = !s.hotkey_search),
+        Control::QuietOn => change(|s| s.quiet_on = !s.quiet_on),
+        Control::NoticeSound => {
+            crate::sound::choose(hwnd);
+        }
         Control::LauncherFiles => change(|s| s.launcher_files = !s.launcher_files),
         Control::RebuildIndex => crate::launcher::state::rebuild_files(),
         Control::ClearRecents => {
