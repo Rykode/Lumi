@@ -190,7 +190,11 @@ pub fn typing() -> bool {
 /// is allowed to for as long as something is being typed.
 fn begin_typing(hwnd: HWND, field: Field) {
     if typing() {
-        return;
+        if FIELD.get() == field {
+            return;
+        }
+        // Another field has the keyboard: it keeps what was typed, then this one takes over.
+        end_typing(hwnd);
     }
     unsafe {
         RETURN_TO.set(GetForegroundWindow());
@@ -247,7 +251,13 @@ fn type_with(change: impl FnOnce(&mut crate::settings::TextEdit)) {
             crate::clipboard::set_query(&text);
             CLIP_TICK.set(true);
         }
-        Field::Launch => crate::launcher::state::set_query(&text),
+        Field::Launch => {
+            crate::launcher::state::set_query(&text);
+            // The cards and glances give way to the results, so the body must not stay as tall as a glance.
+            if !text.trim().is_empty() {
+                with_island(|i| i.glance = None);
+            }
+        }
         Field::Note => {}
     }
     TYPING_TICK.set(true);
@@ -984,7 +994,6 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         Some(Hit::LaunchField) => begin_typing(hwnd, Field::Launch),
                         Some(Hit::LaunchRow(i)) => {
                             crate::launcher::state::launch_result(i);
-                            type_with(|e| *e = crate::settings::TextEdit::new(""));
                             end_typing(hwnd);
                         }
                         Some(Hit::LaunchPin(i)) => {
@@ -1303,6 +1312,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         begin_typing(hwnd, Field::Launch);
                     }
                 } else {
+                    end_typing(hwnd);
                     with_island(|i| {
                         i.hovered = false;
                         i.pinned = false;
@@ -1713,6 +1723,40 @@ mod tests {
         }
     }
 
+    /// Typing into the search row closes an open glance, and a click on it takes the keyboard from the note.
+    #[test]
+    fn the_search_row_closes_glances_and_takes_the_keyboard_from_the_note() {
+        let _guard = crate::appdata_lock();
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        crate::launcher::state::set_query("");
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.hovered = true;
+            i.glance = Some(Glance::Clock);
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let field = dashboard::launch_field(0);
+        click(hwnd, field.x + 40.0, field.y + 10.0);
+        unsafe {
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM('n' as usize)), Some(LPARAM(0)));
+        }
+        assert!(with_island(|i| i.glance.is_none()), "the glance gives way to the results");
+        end_typing(hwnd);
+        crate::launcher::state::set_query("");
+
+        begin_typing(hwnd, Field::Note);
+        assert!(typing() && !launching());
+        click(hwnd, field.x + 40.0, field.y + 10.0);
+        assert!(launching(), "clicking the search row while a note is typed moves the keyboard to it");
+        end_typing(hwnd);
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
     /// The hotkey opens the island, and with "Hotkey starts search" on it also puts the cursor in the search field.
     #[test]
     fn the_hotkey_starts_the_search_only_when_asked() {
@@ -1738,8 +1782,7 @@ mod tests {
         press(hwnd);
         assert!(launching(), "on: the search field has the keyboard");
         press(hwnd);
-        assert!(with_island(|i| !i.hovered), "a second press still folds the island");
-        end_typing(hwnd);
+        assert!(with_island(|i| !i.expanded()) && !typing(), "a second press folds the island and ends the typing");
         crate::settings::set_for_session(|s| s.hotkey_search = false);
         unsafe {
             let _ = DestroyWindow(hwnd);
