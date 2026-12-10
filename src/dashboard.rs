@@ -13,6 +13,16 @@ pub const BAR: f32 = 42.0;
 pub const EDGE: f32 = 12.0;
 pub const GAP: f32 = 8.0;
 
+/// The search row at the top of the dashboard, and how far it pushes everything under it down.
+pub const SEARCH_H: f32 = 34.0;
+pub const SEARCH_SHIFT: f32 = SEARCH_H + GAP;
+/// A pinned app's icon, the space between two, and the most that are shown.
+pub const PINNED_SIZE: f32 = 28.0;
+const PINNED_STEP: f32 = PINNED_SIZE + 4.0;
+pub const MAX_PINNED: usize = 6;
+/// The result rows that replace the cards while something is searched for.
+pub const LAUNCH_ROWS: usize = 6;
+
 /// The width of the open body, which the user can change, and what is laid out inside it.
 pub const DEFAULT_OPEN_W: f32 = 520.0;
 pub const OPEN_W_RANGE: (f32, f32) = (480.0, 570.0);
@@ -42,18 +52,18 @@ fn stretch() -> f32 {
 }
 
 pub fn clock() -> Card {
-    Card { x: -half(), y: 14.0 + BAR, w: 200.0 * stretch(), h: 140.0 }
+    Card { x: -half(), y: 14.0 + BAR + SEARCH_SHIFT, w: 200.0 * stretch(), h: 140.0 }
 }
 pub fn weather() -> Card {
-    Card { x: -half() + clock().w + GAP, y: 14.0 + BAR, w: 152.0 * stretch(), h: 140.0 }
+    Card { x: -half() + clock().w + GAP, y: 14.0 + BAR + SEARCH_SHIFT, w: 152.0 * stretch(), h: 140.0 }
 }
 pub fn system() -> Card {
     let w = 128.0 * stretch();
-    Card { x: half() - w, y: 14.0 + BAR, w, h: 140.0 }
+    Card { x: half() - w, y: 14.0 + BAR + SEARCH_SHIFT, w, h: 140.0 }
 }
 /// The music player, a full-width row under the other cards.
 pub fn media() -> Card {
-    Card { x: -half(), y: 162.0 + BAR, w: 2.0 * half(), h: 64.0 }
+    Card { x: -half(), y: 162.0 + BAR + SEARCH_SHIFT, w: 2.0 * half(), h: 64.0 }
 }
 /// The room the title and the progress line have in the player row: what is left of its width after the cover
 /// at the left and the buttons at the right.
@@ -63,10 +73,28 @@ pub fn media_text_w() -> f32 {
 /// How far the glances (and the bottom of the body) move up when the player row is not shown.
 pub const PLAYER_SHIFT: f32 = 64.0 + 8.0;
 /// Where a glance starts: under the player row.
-pub const GLANCE_Y: f32 = 298.0 + BAR;
+pub const GLANCE_Y: f32 = 298.0 + BAR + SEARCH_SHIFT;
 /// The note, a full-width row under the player.
 pub fn notes() -> Card {
-    Card { x: -half(), y: 234.0 + BAR, w: 2.0 * half(), h: 56.0 }
+    Card { x: -half(), y: 234.0 + BAR + SEARCH_SHIFT, w: 2.0 * half(), h: 56.0 }
+}
+
+/// The search field: with pinned icons beside it, it gives them room at the right.
+pub fn launch_field(pinned: usize) -> Card {
+    let icons = pinned.min(MAX_PINNED);
+    let taken = if icons == 0 { 0.0 } else { icons as f32 * PINNED_STEP + GAP - 4.0 };
+    Card { x: -half(), y: 14.0 + BAR, w: 2.0 * half() - taken, h: SEARCH_H }
+}
+
+/// Pinned icon `i` of `count`, which sit together against the right edge.
+pub fn pinned_slot(i: usize, count: usize) -> Card {
+    let count = count.min(MAX_PINNED);
+    Card { x: half() - (count - i.min(count)) as f32 * PINNED_STEP + 4.0, y: 14.0 + BAR + (SEARCH_H - PINNED_SIZE) / 2.0, w: PINNED_SIZE, h: PINNED_SIZE }
+}
+
+/// Result row `i`, under the search field.
+pub fn launch_row(i: usize) -> Card {
+    Card { x: -half(), y: 14.0 + BAR + SEARCH_SHIFT + 34.0 * i as f32, w: 2.0 * half(), h: 30.0 }
 }
 
 /// More detail for one part of the dashboard, shown under the player when its card is clicked.
@@ -208,6 +236,11 @@ pub enum Hit {
     AgentReload,
     /// The note being typed, a note to copy, and the cross that deletes one.
     NoteField,
+    /// The search field, result row `i`, the pin on it, and a pinned app's icon.
+    LaunchField,
+    LaunchRow(usize),
+    LaunchPin(usize),
+    Pinned(usize),
     /// A parked file or folder, and the cross that takes it off the shelf.
     ShelfItem(usize),
     ShelfDelete(usize),
@@ -375,7 +408,9 @@ impl Target {
             Hit::CalendarPrev => Target::Tool(Tool::CalendarPrev),
             Hit::CalendarNext => Target::Tool(Tool::CalendarNext),
             Hit::CalendarRefresh => Target::Tool(Tool::CalendarRefresh),
-            Hit::NoteField => Target::NoteCard,
+            Hit::NoteField | Hit::LaunchField => Target::NoteCard,
+            Hit::LaunchRow(i) | Hit::Pinned(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
+            Hit::LaunchPin(i) => Target::RowTool(RowTool::Pin, i.min(ROW_SLOTS - 1)),
             Hit::CalendarDay(_) => Target::AgentCard,
             Hit::CalendarOpen | Hit::CalendarPaste | Hit::CalendarToday | Hit::ShelfClear => Target::ClipClear,
             Hit::ShelfDelete(i) => Target::RowTool(RowTool::Delete, i),
@@ -572,6 +607,9 @@ pub struct Shown {
     pub agent_reload: bool,
     /// Whether the note row is drawn.
     pub note: bool,
+    /// How many pinned icons and search result rows are drawn on the dashboard.
+    pub pinned: usize,
+    pub launch_rows: usize,
     /// How many parked items are drawn.
     pub shelf_rows: usize,
     /// Whether the calendar page shows its connect buttons.
@@ -656,6 +694,29 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
                 Some(Hit::ClipRow(i))
             }
         });
+    }
+    if shown.launch_rows > 0
+        && let Some(hit) = (0..shown.launch_rows.min(LAUNCH_ROWS)).find_map(|i| {
+            let row = launch_row(i);
+            if !row.contains(dx, dy) {
+                None
+            } else if dx >= row.x + row.w - 40.0 {
+                Some(Hit::LaunchPin(i))
+            } else {
+                Some(Hit::LaunchRow(i))
+            }
+        })
+    {
+        return Some(hit);
+    }
+    if launch_field(shown.pinned).contains(dx, dy) {
+        return Some(Hit::LaunchField);
+    }
+    if let Some(i) = (0..shown.pinned.min(MAX_PINNED)).find(|&i| pinned_slot(i, shown.pinned).contains(dx, dy)) {
+        return Some(Hit::Pinned(i));
+    }
+    if shown.launch_rows > 0 {
+        return None;
     }
     for button in Button::ALL.into_iter().filter(|_| shown.player) {
         let (cx, cy, r) = button.spot();
@@ -801,7 +862,7 @@ mod tests {
         let cards = [clock(), weather(), system()];
         for c in cards.into_iter().chain([media(), notes()]) {
             assert!(c.x >= -260.0 + EDGE - 0.01 && c.x + c.w <= 260.0 - EDGE + 0.01);
-            assert!(c.y >= 12.0 && c.y + c.h <= 302.0 + BAR - EDGE + 0.01);
+            assert!(c.y >= 12.0 && c.y + c.h <= 302.0 + BAR + SEARCH_SHIFT - EDGE + 0.01);
         }
         assert!((notes().y - (media().y + media().h) - 8.0).abs() < 0.01);
         assert!((GLANCE_Y - (notes().y + notes().h) - 8.0).abs() < 0.01);
@@ -814,8 +875,8 @@ mod tests {
             assert!((gap - 8.0).abs() < 0.01, "gap {gap}");
         }
         assert!((media().y - (clock().y + clock().h) - 8.0).abs() < 0.01);
-        assert!(weather().contains(0.0, 60.0));
-        assert!(!weather().contains(-100.0, 60.0));
+        assert!(weather().contains(0.0, clock().y + 4.0));
+        assert!(!weather().contains(-100.0, clock().y + 4.0));
     }
 
     const BOTH: Shown = Shown {
@@ -828,6 +889,8 @@ mod tests {
         page: Page::Dashboard,
         clip_rows: 0,
         note: true,
+        pinned: 0,
+        launch_rows: 0,
         agent_reload: true,
         shelf_rows: 0,
         calendar_connect: false,
@@ -956,7 +1019,7 @@ mod tests {
         assert!(clip_search().x + clip_search().w < clip_clear().x && clip_search().w > 120.0);
         assert_eq!(hit(clip_clear().x + 10.0, clip_clear().y + 5.0, clips), Some(Hit::ClipClear));
         // The dashboard's parts do not answer while the clipboard page is open.
-        assert_eq!(hit(clock().x + 20.0, clock().y + 20.0, clips), None);
+        assert_eq!(hit(notes().x + 30.0, notes().y + 10.0, clips), None);
         assert!(clip_row(CLIP_ROWS - 1).y + 36.0 <= clip_card().y + clip_card().h);
         assert!(clip_search().y + clip_search().h < clip_row(0).y);
     }
@@ -1006,6 +1069,39 @@ mod tests {
         assert_eq!(hit(cal_paste().x + 10.0, cal_paste().y + 5.0, on), Some(Hit::CalendarPaste));
         assert_eq!(hit(cal_paste().x + 10.0, cal_paste().y + 5.0, Shown { calendar_connect: false, ..on }), None);
         assert!(cal_open().x + cal_open().w < cal_paste().x && cal_paste().x + cal_paste().w <= clip_card().x + clip_card().w - 16.0);
+    }
+
+    #[test]
+    fn the_search_row_answers_and_the_cards_sit_below_it() {
+        let field = launch_field(0);
+        assert_eq!(hit(field.x + 20.0, field.y + 5.0, BOTH), Some(Hit::LaunchField));
+        assert!(clock().y >= field.y + SEARCH_H, "the cards start under the row");
+        assert!(launch_field(3).w < launch_field(0).w, "pinned icons take room from the field");
+        assert!((launch_field(0).w - 2.0 * half()).abs() < 0.01, "with none the field spans the width");
+    }
+
+    #[test]
+    fn pinned_icons_are_hit_only_when_drawn() {
+        let three = Shown { pinned: 3, ..BOTH };
+        let slot = pinned_slot(2, 3);
+        assert_eq!(hit(slot.x + 5.0, slot.y + 5.0, three), Some(Hit::Pinned(2)));
+        assert_ne!(hit(slot.x + 5.0, slot.y + 5.0, Shown { pinned: 2, ..BOTH }), Some(Hit::Pinned(2)), "only two are drawn");
+        assert!(launch_field(3).x + launch_field(3).w <= pinned_slot(0, 3).x);
+        assert!(pinned_slot(2, 3).x + pinned_slot(2, 3).w <= half() + 0.01);
+    }
+
+    #[test]
+    fn result_rows_replace_the_cards() {
+        let rows = Shown { launch_rows: 3, ..BOTH };
+        let r = launch_row(1);
+        assert_eq!(hit(r.x + 30.0, r.y + 5.0, rows), Some(Hit::LaunchRow(1)));
+        assert_eq!(hit(r.x + r.w - 10.0, r.y + 5.0, rows), Some(Hit::LaunchPin(1)));
+        assert_eq!(hit(launch_row(3).x + 30.0, launch_row(3).y + 5.0, rows), None, "rows that are not drawn");
+        assert_eq!(hit(clock().x + 20.0, clock().y + clock().h - 8.0, rows), None, "the cards are hidden under the rows");
+        assert_eq!(hit(notes().x + 30.0, notes().y + 10.0, rows), None);
+        let field = launch_field(0);
+        assert_eq!(hit(field.x + 20.0, field.y + 5.0, rows), Some(Hit::LaunchField), "the field stays");
+        assert!(launch_row(LAUNCH_ROWS - 1).y + launch_row(0).h <= 302.0 + BAR + SEARCH_SHIFT - EDGE);
     }
 
     #[test]

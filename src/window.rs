@@ -328,6 +328,8 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             page: i.page,
             clip_rows: crate::clipboard::visible_rows(),
             note: past(&dashboard::notes()),
+            pinned: 0,
+            launch_rows: 0,
             agent_reload: i.page == dashboard::Page::Agents
                 && crate::settings::get().claude_limits
                 && crate::agents::snapshot().is_some_and(|s| s.visible().get(i.agent).is_some_and(|r| r.provider == crate::agents::Provider::ClaudeCode)),

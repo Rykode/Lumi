@@ -12,7 +12,7 @@ pub const CANVAS_H: f32 = 628.0;
 
 /// The size of the open island with nothing opened under the player.
 fn expanded() -> (f32, f32) {
-    (dashboard::open_width(), 302.0 + dashboard::BAR)
+    (dashboard::open_width(), 302.0 + dashboard::BAR + dashboard::SEARCH_SHIFT)
 }
 /// What shows of the island while it is hidden: a small wide bar at the top.
 const NUDGE: (f32, f32) = (72.0, 4.0);
@@ -887,6 +887,16 @@ mod tests {
         island.hovered = true;
         island.retarget();
         assert_eq!(island.w.target, expanded().0, "open, the wings are gone");
+    }
+
+    #[test]
+    fn other_pages_keep_their_height() {
+        let mut island = Island::new(Style::Notch);
+        island.hovered = true;
+        island.page = Page::Clipboard;
+        island.retarget();
+        let card = dashboard::clip_card();
+        assert_eq!(island.h.target, card.y + card.h + dashboard::EDGE, "the search row only lengthens the dashboard");
     }
 
     #[test]
