@@ -808,7 +808,7 @@ impl View {
 /// The springs behind the window: switches, the sliding highlight of each segmented control, and
 /// the press on every control. All are critically damped, so nothing overshoots.
 pub struct Motion {
-    toggles: [Spring; 31],
+    toggles: [Spring; TOGGLES.len()],
     pub style: Spring,
     pub unit: Spring,
     /// Which tab the highlight is on, from 0 at the top of the rail.
@@ -949,6 +949,14 @@ mod tests {
             .map(Layout::for_tab)
             .find(|l| l.rect_of(control).is_some())
             .unwrap_or_else(|| panic!("{control:?} is on no tab"))
+    }
+
+    #[test]
+    fn every_switch_has_a_spring_to_draw_from() {
+        let motion = Motion::new(&view());
+        for control in TOGGLES {
+            assert!((0.0..=1.0).contains(&motion.toggle(control)), "{control:?}");
+        }
     }
 
     #[test]
