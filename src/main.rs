@@ -40,6 +40,7 @@ mod notifications;
 mod settings;
 mod spectrum;
 mod shelf;
+mod sound;
 mod sqlite;
 mod spring;
 mod stack;
