@@ -6,6 +6,7 @@ mod notification_spike;
 mod agents;
 mod alerts;
 mod apps;
+mod launcher;
 mod download_flow;
 mod downloads;
 mod art_color;
