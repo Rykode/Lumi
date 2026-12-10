@@ -158,6 +158,7 @@ pub fn query() -> String {
 }
 
 /// Whether a file search is still out, so the results may be missing files for now.
+#[cfg(test)]
 pub fn pending() -> bool {
     FILE.with(|f| {
         let f = f.borrow();
@@ -186,10 +187,8 @@ fn file_hits(query: &str) -> Vec<(i32, Entry)> {
             return Vec::new();
         }
         let key = (f.index_gen, query.to_string());
-        if let Some((g, q, hits)) = f.found.lock().ok().as_deref().and_then(|a| a.as_ref()) {
-            if *g == key.0 && *q == key.1 {
-                return hits.clone();
-            }
+        if let Some((_, _, hits)) = f.found.lock().ok().as_deref().and_then(|a| a.as_ref()).filter(|(g, q, _)| *g == key.0 && *q == key.1) {
+            return hits.clone();
         }
         if f.asked.as_ref() != Some(&key) {
             let id = f.latest.fetch_add(1, Ordering::SeqCst) + 1;
