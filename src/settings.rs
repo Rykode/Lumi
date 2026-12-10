@@ -88,6 +88,8 @@ pub struct Settings {
     pub all_monitors: bool,
     /// Esc folds the open island.
     pub esc_closes: bool,
+    /// Opening the island with the hotkey puts the cursor in the search field.
+    pub hotkey_search: bool,
     /// Which of `HOTKEYS` opens and closes the island.
     pub hotkey_combo: u8,
     /// Look for a newer version when Lumi starts.
@@ -146,6 +148,7 @@ impl Default for Settings {
             monitor: 0,
             all_monitors: false,
             esc_closes: true,
+            hotkey_search: false,
             hotkey_combo: 0,
             check_updates: true,
             wavy_download: false,
@@ -216,6 +219,7 @@ impl Settings {
                 "monitor" => s.monitor = number(range::MONITOR, u16::from(s.monitor)) as u8,
                 "all_monitors" => s.all_monitors = on(value),
                 "esc_closes" => s.esc_closes = on(value),
+                "hotkey_search" => s.hotkey_search = on(value),
                 "check_updates" => s.check_updates = on(value),
                 "hotkey_combo" => s.hotkey_combo = number(range::HOTKEY, u16::from(s.hotkey_combo)) as u8,
                 "wavy_download" => s.wavy_download = on(value),
@@ -258,7 +262,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\nnotice_secs={}\nnotice_stack={}\n",
+            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_search={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\nnotice_secs={}\nnotice_stack={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -278,6 +282,7 @@ impl Settings {
             self.monitor,
             self.all_monitors,
             self.esc_closes,
+            self.hotkey_search,
             self.hotkey_combo,
             self.check_updates,
             self.wavy_download,
@@ -459,6 +464,14 @@ wavy_download=true");
     }
 
     #[test]
+    fn hotkey_search_is_off_by_default_and_survives_a_save() {
+        assert!(!Settings::default().hotkey_search);
+        assert!(!Settings::parse("look=2").hotkey_search, "a file from before the setting has it off");
+        let saved = Settings { hotkey_search: true, ..Settings::default() };
+        assert!(Settings::parse(&saved.to_text()).hotkey_search);
+    }
+
+    #[test]
     fn settings_round_trip_through_text() {
         let s = Settings {
             style: Style::Pill,
@@ -481,6 +494,7 @@ wavy_download=true");
             monitor: 2,
             all_monitors: true,
             esc_closes: false,
+            hotkey_search: true,
             hotkey_combo: 3,
             check_updates: false,
             wavy_download: false,

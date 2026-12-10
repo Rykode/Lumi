@@ -82,6 +82,7 @@ pub enum Control {
     /// Steps through the key combinations for the hotkey.
     HotkeyCombo,
     EscCloses,
+    HotkeySearch,
     AllMonitors,
     /// Steps through the screens the island can sit on.
     Monitor,
@@ -244,7 +245,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 83] = [
+    pub const ALL: [Control; 84] = [
         Control::TabLook,
         Control::TabDisplay,
         Control::TabBehavior,
@@ -312,6 +313,7 @@ impl Control {
         Control::Hotkey,
         Control::HotkeyCombo,
         Control::EscCloses,
+        Control::HotkeySearch,
         Control::AllMonitors,
         Control::Monitor,
         Control::ClearHistory,
@@ -424,7 +426,7 @@ const BEHAVIOR: &[Band] = &[&[
         ("Windows", &[("Start with Windows", Widget::Toggle(Control::Startup))]),
         (
             "Hotkeys",
-            &[("Open or fold anywhere", Widget::Toggle(Control::Hotkey)), ("Keys", Widget::Button(Control::HotkeyCombo, "Change")), ("Esc folds the island", Widget::Toggle(Control::EscCloses))],
+            &[("Open or fold anywhere", Widget::Toggle(Control::Hotkey)), ("Keys", Widget::Button(Control::HotkeyCombo, "Change")), ("Esc folds the island", Widget::Toggle(Control::EscCloses)), ("Hotkey starts search", Widget::Toggle(Control::HotkeySearch))],
         ),
     ],
     &[(
@@ -777,6 +779,7 @@ impl View {
             Control::PasteClick => s.paste_click,
             Control::Hotkey => s.hotkey,
             Control::EscCloses => s.esc_closes,
+            Control::HotkeySearch => s.hotkey_search,
             Control::CheckUpdates => s.check_updates,
             Control::AllMonitors => s.all_monitors,
             Control::AgentClaude => s.agent_claude,
@@ -802,7 +805,8 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 31] = [
+const TOGGLES: [Control; 32] = [
+    Control::HotkeySearch,
     Control::Hour24,
     Control::ShowDate,
     Control::AccentTime,

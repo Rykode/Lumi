@@ -396,6 +396,7 @@ fn activate(hwnd: HWND, control: Control) {
         Control::PasteClick => change(|s| s.paste_click = !s.paste_click),
         Control::Hotkey => change(|s| s.hotkey = !s.hotkey),
         Control::EscCloses => change(|s| s.esc_closes = !s.esc_closes),
+        Control::HotkeySearch => change(|s| s.hotkey_search = !s.hotkey_search),
         Control::CheckUpdates => change(|s| s.check_updates = !s.check_updates),
         Control::CheckNow => crate::update::start_check(),
         Control::InstallUpdate => crate::update::install_now(),

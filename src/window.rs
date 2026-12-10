@@ -1299,6 +1299,9 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         i.hovered = true;
                         i.hover_lock = false;
                     });
+                    if crate::settings::get().hotkey_search && with_island(|i| i.page == dashboard::Page::Dashboard) {
+                        begin_typing(hwnd, Field::Launch);
+                    }
                 } else {
                     with_island(|i| {
                         i.hovered = false;
@@ -1705,6 +1708,39 @@ mod tests {
             SendMessageW(hwnd, WM_RBUTTONUP, Some(WPARAM(0)), Some(LPARAM((x as isize & 0xffff) | ((y as isize & 0xffff) << 16))));
         }
         assert!(!store::is_pinned("c.lnk"), "a right click on a pinned icon unpins it");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// The hotkey opens the island, and with "Hotkey starts search" on it also puts the cursor in the search field.
+    #[test]
+    fn the_hotkey_starts_the_search_only_when_asked() {
+        let _guard = crate::appdata_lock();
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        let press = |hwnd: HWND| unsafe {
+            SendMessageW(hwnd, WM_HOTKEY, Some(WPARAM(HOTKEY_TOGGLE as usize)), Some(LPARAM(0)));
+        };
+        let fresh = || {
+            with_island(|i| {
+                *i = Island::new(Style::Notch);
+                i.retarget();
+            });
+            end_typing(hwnd);
+        };
+        crate::settings::set_for_session(|s| s.hotkey_search = false);
+        fresh();
+        press(hwnd);
+        assert!(with_island(|i| i.expanded()) && !typing(), "off: it only opens");
+        crate::settings::set_for_session(|s| s.hotkey_search = true);
+        fresh();
+        press(hwnd);
+        assert!(launching(), "on: the search field has the keyboard");
+        press(hwnd);
+        assert!(with_island(|i| !i.hovered), "a second press still folds the island");
+        end_typing(hwnd);
+        crate::settings::set_for_session(|s| s.hotkey_search = false);
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
