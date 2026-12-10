@@ -6,6 +6,9 @@ GitHub release says.
 ## [Unreleased]
 
 ### Added
+- Alerts, a sixth tab: a list of every notification that arrives (kept in memory only, up to 200) that you can search, click to open the app, scroll and clear
+- Quiet time (Settings, Behavior) and Snooze (Alerts tab): hold Lumi's notification pop-ups and sounds on a schedule or for a while, with a "While you were away" chip at the end that opens the Alerts tab
+- A notification sound (Settings, Pop-ups, Notifications, Sound): off at first, one of five Windows sounds or your own .wav
 - A search row at the top of the Dashboard: type to find an installed app (Store apps included) by name (fuzzy, so `vsc` finds Visual Studio Code), up and down to choose, Enter to open it, Esc to clear and leave. Apps you opened lately come first. The pin on a result pins the app as an icon beside the search field (up to six); click an icon to open the app, right click to unpin
 - The search row also finds files and folders anywhere on the fixed drives, by name. Lumi keeps a list of names, built by a low-priority walk in the background (not in `Windows`, `node_modules`, `.git`, `target` or the recycle bin), saved so results are there right after a start. Settings, Widgets, Launcher turns it off, rebuilds the list and clears recent launches
 - A round folder button on the left of the download chip shows the file being downloaded in Explorer; the chip stays as it is
