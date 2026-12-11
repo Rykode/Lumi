@@ -151,6 +151,7 @@ pub enum Control {
     /// How long a notification stays, and how many the stack shows.
     NoticeSecs,
     NoticeStack,
+    NoticePulse,
     QuietOn,
     QuietFrom,
     QuietUntil,
@@ -248,13 +249,14 @@ impl Control {
             Control::Speed => (r::SPEED, "%"),
             Control::NoticeSecs => (r::NOTICE_SECS, " s"),
             Control::NoticeStack => (r::NOTICE_STACK, ""),
+            Control::NoticePulse => (r::NOTICE_PULSE, "%"),
             Control::QuietFrom | Control::QuietUntil => (r::QUIET_HOUR, ":00"),
             _ => return None,
         };
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 92] = [
+    pub const ALL: [Control; 93] = [
         Control::TabLook,
         Control::TabDisplay,
         Control::TabBehavior,
@@ -299,6 +301,7 @@ impl Control {
         Control::Speed,
         Control::NoticeSecs,
         Control::NoticeStack,
+        Control::NoticePulse,
         Control::QuietOn,
         Control::QuietFrom,
         Control::QuietUntil,
@@ -356,7 +359,7 @@ impl Control {
     /// How much the control scales when pressed (nothing on hover).
     fn swell(self) -> (f32, f32) {
         match self {
-            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave | Control::Hue | Control::Speed | Control::NoticeSecs | Control::NoticeStack | Control::QuietFrom | Control::QuietUntil => (0.0, 0.0),
+            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave | Control::Hue | Control::Speed | Control::NoticeSecs | Control::NoticeStack | Control::NoticePulse | Control::QuietFrom | Control::QuietUntil => (0.0, 0.0),
             // A hair above rest: not a size change, a level the drawing reads as how much the pointer is on it.
             _ => (0.001, -0.03),
         }
@@ -477,7 +480,7 @@ const POPUPS: &[Band] = &[&[
         "Downloads",
         &[("Show downloads", Widget::Toggle(Control::PopDownload)), ("Watched folders", Widget::Button(Control::ChooseFolders, "Choose")), ("Wavy download bar", Widget::Toggle(Control::WavyBar))],
     ),
-    ("Notifications", &[("Stays for", Widget::Slider(Control::NoticeSecs)), ("Stack shows", Widget::Slider(Control::NoticeStack)), ("Sound", Widget::Button(Control::NoticeSound, "Choose")), ("Rules", Widget::Button(Control::NoticeRules, "Edit"))])],
+    ("Notifications", &[("Stays for", Widget::Slider(Control::NoticeSecs)), ("Stack shows", Widget::Slider(Control::NoticeStack)), ("Pulse", Widget::Slider(Control::NoticePulse)), ("Sound", Widget::Button(Control::NoticeSound, "Choose")), ("Rules", Widget::Button(Control::NoticeRules, "Edit"))])],
 ]];
 
 const WIDGETS: &[Band] = &[&[
@@ -766,6 +769,7 @@ impl View {
             Control::Speed => s.speed,
             Control::NoticeSecs => s.notice_secs,
             Control::NoticeStack => s.notice_stack,
+            Control::NoticePulse => s.notice_pulse,
             Control::QuietFrom => s.quiet_from,
             Control::QuietUntil => s.quiet_until,
             _ => 0,

@@ -156,6 +156,7 @@ fn main() -> Result<()> {
     let mut notices = stack::Stack::default();
     let mut hush = quiet::Hush::default();
     let mut code_copied: Option<Instant> = None;
+    let mut pulse_since: Option<Instant> = None;
     // The download the user scrolled to; otherwise the first going.
     let mut flow = download_flow::Flow::new(Instant::now());
     let mut alerts = alerts::Alerts::default();
@@ -366,6 +367,9 @@ fn main() -> Result<()> {
                             let stay = u64::from(cfg.notice_secs) * if effect.important { 3 } else { 1 };
                             notices.push(notice, now, std::time::Duration::from_secs(stay));
                             show_front_notice(hwnd, &mut live, &notices, now);
+                            if cfg.notice_pulse > 0 && vis.shown() {
+                                pulse_since = Some(now);
+                            }
                             if vis.shown() && effect.sound {
                                 sound::play(&sound::current());
                             }
@@ -532,6 +536,15 @@ fn main() -> Result<()> {
                 redraw = true;
             }
             with_island(|i| i.code_copied = code_copied.is_some());
+            // The glow of a notification that just came in fades by the clock.
+            let strength = f32::from(settings::get().notice_pulse) / 100.0;
+            let glow = pulse_since.map_or(0.0, |at| island::pulse_at(now.saturating_duration_since(at).as_secs_f32()) * strength);
+            if pulse_since.is_some_and(|at| now.saturating_duration_since(at) >= island::PULSE) {
+                pulse_since = None;
+            }
+            if with_island(|i| std::mem::replace(&mut i.pulse, glow) != glow) {
+                redraw = true;
+            }
             // The arrows of the live chip: a click moves to the next activity, resting on one keeps them all going.
             let nav = window::LIVE_NAV.take();
             match nav {
@@ -706,7 +719,7 @@ fn main() -> Result<()> {
             // Closed, the wave timer only serves the notch's bars, which the music setting can turn off.
             // A download chip keeps its bar moving, so it redraws on the same timer.
             let downloading = (live.active(Instant::now()) && matches!(live.kind(), Some(live::Kind::Download { .. }))) || with_island(|i| i.restore);
-            let moving_music = (playing && (stats_on || settings::get().music)) || downloading || working.is_some() || notices.moving(now);
+            let moving_music = (playing && (stats_on || settings::get().music)) || downloading || working.is_some() || notices.moving(now) || pulse_since.is_some();
             if moving_music != wave_on {
                 wave_on = moving_music;
                 set_wave_timer(hwnd, wave_on);

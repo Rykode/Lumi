@@ -74,6 +74,25 @@ pub struct Appearance {
     pub wave: f32,
 }
 
+/// How long the glow of an arriving notification lasts.
+pub const PULSE: std::time::Duration = std::time::Duration::from_millis(1700);
+
+/// The glow's strength `t` seconds after the arrival: it swells in a moment and fades away slowly.
+pub fn pulse_at(t: f32) -> f32 {
+    const RISE: f32 = 0.22;
+    let total = PULSE.as_secs_f32();
+    if t <= 0.0 || t >= total {
+        0.0
+    } else if t < RISE {
+        let u = t / RISE;
+        u * u * (3.0 - 2.0 * u)
+    } else {
+        let u = (t - RISE) / (total - RISE);
+        let left = 1.0 - u;
+        left * left * (3.0 - 2.0 * left)
+    }
+}
+
 /// The height the closed notch is drawn for.
 pub const CLOSED_HEIGHT: f32 = 44.0;
 
@@ -144,6 +163,8 @@ pub struct Island {
     /// That notification has a one-time code in it, which a button beside the chip copies; it shows a tick for a
     /// moment once copied.
     pub notice_code: bool,
+    /// How strongly the accent glow of an arriving notification shows now (0 none, 1 full).
+    pub pulse: f32,
     pub code_copied: bool,
     /// The older notifications under the chip, and how far their list has opened (0 shut, 1 open).
     pub notice_rows: Vec<crate::stack::Row>,
@@ -227,6 +248,7 @@ impl Island {
             live_click: false,
             live_notice: false,
             notice_code: false,
+            pulse: 0.0,
             code_copied: false,
             notice_rows: Vec::new(),
             notice_list: 0.0,
@@ -1227,5 +1249,15 @@ mod tests {
         assert_eq!(open.notice_row_at(0.0, 62.0 + 3.0), None);
         assert!(with_notices(1.0, 2, 0).notice_tail().is_none(), "nothing waits, no second island");
         assert!(with_notices(0.0, 0, 0).notice_pill().is_none(), "one notification is just the chip");
+    }
+
+    #[test]
+    fn the_arrival_glow_swells_quickly_and_fades_out_by_itself() {
+        let total = PULSE.as_secs_f32();
+        assert_eq!((pulse_at(-1.0), pulse_at(0.0), pulse_at(total), pulse_at(total + 5.0)), (0.0, 0.0, 0.0, 0.0));
+        assert!((pulse_at(0.22) - 1.0).abs() < 1e-4, "full at the top of the swell");
+        assert!(pulse_at(0.1) > 0.0 && pulse_at(0.1) < 1.0);
+        let fade: Vec<f32> = (0..8).map(|k| pulse_at(0.22 + (total - 0.22) * k as f32 / 8.0)).collect();
+        assert!(fade.windows(2).all(|w| w[0] > w[1]), "only fades after that: {fade:?}");
     }
 }

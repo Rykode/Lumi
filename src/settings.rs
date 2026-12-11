@@ -43,6 +43,8 @@ pub mod range {
     pub const NOTICE_SECS: (u16, u16) = (2, 20);
     /// How many notifications the stack shows.
     pub const NOTICE_STACK: (u16, u16) = (3, 5);
+    /// How strong the glow is when a notification arrives, in percent; 0 turns it off.
+    pub const NOTICE_PULSE: (u16, u16) = (0, 100);
     /// An hour of the day.
     pub const QUIET_HOUR: (u16, u16) = (0, 23);
 }
@@ -127,6 +129,7 @@ pub struct Settings {
     pub speed: u16,
     pub notice_secs: u16,
     pub notice_stack: u16,
+    pub notice_pulse: u16,
     /// Lumi holds its chips and sounds between these hours (0 to 23) while it is on.
     pub quiet_on: bool,
     pub quiet_from: u16,
@@ -186,6 +189,7 @@ impl Default for Settings {
             speed: 100,
             notice_secs: 5,
             notice_stack: 3,
+            notice_pulse: 60,
             quiet_on: false,
             quiet_from: 22,
             quiet_until: 7,
@@ -261,6 +265,7 @@ impl Settings {
                 "speed" => s.speed = number(range::SPEED, s.speed),
                 "notice_secs" => s.notice_secs = number(range::NOTICE_SECS, s.notice_secs),
                 "notice_stack" => s.notice_stack = number(range::NOTICE_STACK, s.notice_stack),
+                "notice_pulse" => s.notice_pulse = number(range::NOTICE_PULSE, s.notice_pulse),
                 "quiet_on" => s.quiet_on = on(value),
                 "quiet_from" => s.quiet_from = number(range::QUIET_HOUR, s.quiet_from),
                 "quiet_until" => s.quiet_until = number(range::QUIET_HOUR, s.quiet_until),
@@ -278,7 +283,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_search={}\nlauncher_files={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\nnotice_secs={}\nnotice_stack={}\nquiet_on={}\nquiet_from={}\nquiet_until={}\n",
+            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_search={}\nlauncher_files={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\nnotice_secs={}\nnotice_stack={}\nnotice_pulse={}\nquiet_on={}\nquiet_from={}\nquiet_until={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -328,6 +333,7 @@ impl Settings {
             self.speed,
             self.notice_secs,
             self.notice_stack,
+            self.notice_pulse,
             self.quiet_on,
             self.quiet_from,
             self.quiet_until
@@ -564,6 +570,7 @@ wavy_download=true");
             speed: 140,
             notice_secs: 12,
             notice_stack: 5,
+            notice_pulse: 25,
             quiet_on: true,
             quiet_from: 21,
             quiet_until: 8,

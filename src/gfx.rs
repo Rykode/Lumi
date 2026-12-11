@@ -473,6 +473,31 @@ impl Gfx {
         cache.as_ref().and_then(|(_, c)| *c).unwrap_or(self.look.accent)
     }
 
+    /// The glow of an arriving notification: a soft wash of the theme's accent that rises from the bottom of the
+    /// body and fills it, drawn under the text. It is painted into the body's own outline, so its edge is as clean
+    /// as the body's.
+    fn pulse_wash(&self, island: &Island, body: &ID2D1PathGeometry1, scale: f32) {
+        let (l, _, r, b) = island.rect();
+        let level = island.pulse.clamp(0.0, 1.0);
+        let accent = self.look.accent;
+        let stop = |position: f32, alpha: f32| D2D1_GRADIENT_STOP { position, color: D2D1_COLOR_F { r: accent.0, g: accent.1, b: accent.2, a: level * alpha } };
+        let stops = [stop(0.0, 0.5), stop(0.35, 0.3), stop(0.7, 0.1), stop(1.0, 0.0)];
+        unsafe {
+            let Ok(collection) = self.ctx.CreateGradientStopCollection(&stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_16BPC_FLOAT, D2D1_EXTEND_MODE_CLAMP, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED) else {
+                return;
+            };
+            let properties = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: Vector2 { x: (l + r) / 2.0 * scale, y: b * scale },
+                gradientOriginOffset: Vector2 { x: 0.0, y: 0.0 },
+                radiusX: (r - l) / 2.0 * scale,
+                radiusY: (b * 1.5).max(40.0) * scale,
+            };
+            if let Ok(brush) = self.ctx.CreateRadialGradientBrush(&properties, None, &collection) {
+                self.ctx.FillGeometry(body, &brush, None);
+            }
+        }
+    }
+
     /// What is playing, on the closed island: a thin line in the cover's colour along the middle of the
     /// bottom edge, fading to nothing at both ends so it merges with the black. The light on the line rides
     /// the wave crests; a beat lights it all.
@@ -757,6 +782,9 @@ impl Gfx {
             let wave = crate::island::Wave { height: 2.6 * island.look.wave * ripple * (0.35 + 0.65 * sound.loud.clamp(0.0, 1.0)), sound };
             let shape = self.shape(&island.outline_waved(scale, 0.0, Some(wave)))?;
             self.ctx.FillGeometry(&shape, &self.brush, None);
+            if island.pulse > 0.01 {
+                self.pulse_wash(island, &shape, scale);
+            }
             if ripple > 0.02 {
                 self.wave_line(island, media, ripple, wave, scale);
             }
@@ -1956,6 +1984,25 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(kind), sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
     }
 
+    /// A notification chip with the glow of its arrival at `pulse` (0 to 1).
+    pub fn render_pulse(scale: f32, pulse: f32) -> (u32, u32, Vec<u8>) {
+        let notice = crate::notifications::Notice { app: "Messages".into(), title: "Sana".into(), body: "Are you free for a quick call at 3 this afternoon?".into(), id: 1, aumid: String::new() };
+        let kind = crate::live::Kind::Notice(notice);
+        let mut island = island(Style::Notch, false);
+        island.live = Some(kind.size(island.closed_size()));
+        (island.live_notice, island.live_count, island.pulse) = (true, 1, pulse);
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(false, "12:44");
+        motion.set_live(true);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(&kind), sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
+    }
+
     /// A notification with a one-time code in it: the copy button beside the chip, `copied` once it has been used.
     pub fn render_code(scale: f32, copied: bool, hot: i8) -> (u32, u32, Vec<u8>) {
         let notice = crate::notifications::Notice { app: "Google".into(), title: "Verification code".into(), body: "482913 is your code".into(), id: 1, aumid: String::new() };
@@ -2146,6 +2193,8 @@ mod preview {
             }
             shots.push(("live_sensor", render_live(Style::Notch, 3.0, &Kind::Sensor { sensor: crate::privacy::Sensor::Microphone, app: "chrome".into() })));
             shots.push(("live_notice", render_live(Style::Notch, 3.0, &Kind::Notice(crate::notifications::Notice { app: "Messages".into(), title: "Sana".into(), body: "Are you free for a quick call at 3 this afternoon?".into(), id: 1, aumid: String::new() }))));
+            shots.push(("live_pulse_full", render_pulse(3.0, 1.0)));
+            shots.push(("live_pulse_half", render_pulse(3.0, 0.5)));
             shots.push(("live_code", render_code(3.0, false, 0)));
             shots.push(("live_code_hot", render_code(3.0, false, 6)));
             shots.push(("live_code_copied", render_code(3.0, true, 0)));
