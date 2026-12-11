@@ -5,6 +5,8 @@ GitHub release says.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-12
+
 ### Added
 - The mascot is bubbly now: its eyes move on springs that overshoot and ring, swell and hop every time the look changes, squash wide as they blink (and blink more often), breathe and glance around between looks, hop to a beat when dancing or celebrating, and jump when a notification arrives or something finishes. Settings, Mascot, Energy picks Calm (settles and rests between blinks), Bubbly (the default) or Wild. Calm asks for frames only while it moves; Bubbly and Wild keep the closed island drawing about 30 times a second while the mascot shows
 - A mascot: a pair of animated eyes beside the clock on the closed island, with 24 looks (happy, joy, wink, love, excited, proud, cool, sleepy, asleep, tired, focused, thinking, surprised, alarmed, worried, sad, sweating, hot, bored, dancing, celebrating, mischief, confused, neutral). They blink, ease from one look to the next, and react by themselves: alarmed when a notification arrives, celebrating when a task or timer finishes, worried on a low battery, sweating when the CPU is high, focused during a focus, dancing to music, sleepy and then asleep when you are idle, tired late at night, thinking while you search, and now and then a wink or a grin. Settings has a Mascot tab (size, corner style, eye style, accessory, colour, what it reacts to, and a button to try each look in the preview). Plugins can dress it (`mascot.accessory`, `mascot.hue`, `mascot.eyes`, `mascot.corners`, `mascot.size`), so `/plugin give my mascot purple eyes and glasses` works
@@ -144,7 +146,8 @@ The first release.
   island; it downloads the installer, checks it against its published SHA-256, closes Lumi, installs it
   and opens it again
 
-[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/Rykode/Lumi/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/Rykode/Lumi/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Rykode/Lumi/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Rykode/Lumi/compare/v1.2.0...v1.3.0
