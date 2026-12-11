@@ -1354,7 +1354,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             let (area, row) = with_island(|i| (i.notice_area_at(dx, dy), i.notice_row_at(dx, dy).and_then(|r| i.notice_rows.get(r).map(|r| r.notice.id))));
                             if area && row.is_none() {
                                 // The gaps between rows, and the little island with the count, do nothing.
-                            } else if with_island(|i| i.live_click && !i.expanded()) {
+                            } else if with_island(|i| i.live_click && (!i.expanded() || i.notice_toast_at(dx, dy))) {
                                 NOTICE_TARGET.set(row.unwrap_or_else(|| with_island(|i| i.notice_front)));
                                 CLICK_SLOT.set(LAST_SLOT.get());
                                 LIVE_CLICK.set(true);

@@ -851,6 +851,16 @@ impl Gfx {
                 });
                 live_a * room * (1.0 - (p - 0.05).max(0.0) * 3.0).clamp(0.0, 1.0)
             };
+            // Open, the island has no chip: the notification comes on a pill under it.
+            if let (Some(crate::live::Kind::Notice(n)), Some((tl, tr, tt, tb))) = (scene.live, island.notice_toast()) {
+                let a = live_a * ((p - 0.7) / 0.3).clamp(0.0, 1.0);
+                if a > 0.01 {
+                    let rise = (1.0 - a) * 8.0;
+                    let (left, right, top) = (mid + tl, mid + tr, tt - rise);
+                    self.fill_round((left * scale, top * scale), ((right - left) * scale, (tb - tt) * scale), 20.0 * scale, (0.0, 0.0, 0.0), a);
+                    self.notice_card(n, a, (left, right, top + (tb - tt) / 2.0), scale);
+                }
+            }
             // The older notifications, in a list under the chip: black cards that slide in as it opens and
             // slide away, fading, when one goes.
             if let (Some((w, _)), true) = (island.live, island.notice_list_open()) {

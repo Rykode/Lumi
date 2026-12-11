@@ -424,6 +424,22 @@ impl Island {
         (self.live_notice && !self.expanded() && self.notice_others > 0 && !self.notice_list_open()).then_some((h + 4.0, self.notice_others))
     }
 
+    /// While the island is open, the notification that came in shows on a pill under it: its left and right
+    /// from the notch's centre, and its top and bottom from the top of the canvas.
+    pub fn notice_toast(&self) -> Option<(f32, f32, f32, f32)> {
+        if !self.live_notice || !self.expanded() {
+            return None;
+        }
+        let (l, _, r, b) = self.rect();
+        let half = ((r - l) / 2.0 - 24.0).min(210.0);
+        Some((-half, half, b + 10.0, b + 10.0 + NOTICE_ROW_H))
+    }
+
+    /// Whether the point `(dx, dy)` is on that pill.
+    pub fn notice_toast_at(&self, dx: f32, dy: f32) -> bool {
+        self.notice_toast().is_some_and(|(l, r, t, b)| dx >= l && dx <= r && dy >= t && dy <= b)
+    }
+
     /// The little island under the open list, with how many more are waiting for room.
     pub fn notice_tail(&self) -> Option<(f32, usize)> {
         let (_, h) = self.live?;
@@ -502,6 +518,14 @@ impl Island {
             }
         }
         out
+    }
+
+    /// What the pill under the open island covers, in pixels.
+    pub fn notice_toast_region(&self, scale: f32) -> Option<Vec<(f32, f32)>> {
+        let (l, r, t, b) = self.notice_toast()?;
+        let mid = CANVAS_W / 2.0;
+        let (l, r, t, b) = ((mid + l - 2.0) * scale, (mid + r + 2.0) * scale, (t - 2.0) * scale, (b + 2.0) * scale);
+        Some(vec![(l, t), (r, t), (r, b), (l, b)])
     }
 
     /// What the notifications under the chip cover, in pixels, so the pointer can go from the chip down the list

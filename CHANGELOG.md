@@ -5,6 +5,9 @@ GitHub release says.
 
 ## [Unreleased]
 
+### Added
+- A notification that arrives while the island is open shows on a pill under it (click it to open the app, like the chip), instead of being missed
+
 ### Changed
 - Phone link: turning it on adds a firewall rule for Lumi (one admin prompt, local subnet only) instead of Windows asking "allow this app" every time
 - Dragging files over the island while the phone link is on splits the Files page into Park here and Send to phone; the file goes to the half it is dropped on

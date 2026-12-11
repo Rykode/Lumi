@@ -1006,6 +1006,7 @@ fn region_of(i: &Island, scale: f32) -> Vec<Vec<(f32, f32)>> {
     shapes.extend(i.hot_zone(scale));
     shapes.extend(i.live_arrow_region(scale, 2.0));
     shapes.extend(i.notice_list_region(scale));
+    shapes.extend(i.notice_toast_region(scale));
     if i.floating() > 0.0 {
         shapes.extend(dashboard::floating_region(island::CANVAS_W, scale, 2.0, i.update_ready));
     }
