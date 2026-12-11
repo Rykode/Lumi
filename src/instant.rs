@@ -296,6 +296,185 @@ pub fn convert_units(text: &str) -> Option<(String, String)> {
     Some((format!("{} {}", show_digits(out, 6), b.3), format!("{} {}", show_number(value), a.3)))
 }
 
+// ---- Time zones -------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum Dst {
+    None,
+    Us,
+    Eu,
+}
+
+/// Zone names with their standard offset from UTC in minutes. A name stands for the whole zone, so PST in the
+/// summer means Pacific time as it is then.
+const ZONES: &[(&[&str], i32, Dst)] = &[
+    (&["pst", "pdt", "pt"], -480, Dst::Us),
+    (&["mst", "mdt", "mt"], -420, Dst::Us),
+    (&["cst", "cdt", "ct"], -360, Dst::Us),
+    (&["est", "edt", "et"], -300, Dst::Us),
+    (&["akst", "akdt"], -540, Dst::Us),
+    (&["hst"], -600, Dst::None),
+    (&["utc", "gmt", "z"], 0, Dst::None),
+    (&["bst", "uk", "london"], 0, Dst::Eu),
+    (&["cet", "cest"], 60, Dst::Eu),
+    (&["eet", "eest"], 120, Dst::Eu),
+    (&["wat"], 60, Dst::None),
+    (&["sast", "cat"], 120, Dst::None),
+    (&["msk", "eat"], 180, Dst::None),
+    (&["gst", "uae", "dubai"], 240, Dst::None),
+    (&["pkt", "karachi"], 300, Dst::None),
+    (&["ist", "india"], 330, Dst::None),
+    (&["bdt"], 360, Dst::None),
+    (&["ict", "wib"], 420, Dst::None),
+    (&["sgt", "hkt", "awst", "china", "singapore"], 480, Dst::None),
+    (&["jst", "kst", "tokyo"], 540, Dst::None),
+    (&["aest"], 600, Dst::None),
+    (&["aedt"], 660, Dst::None),
+    (&["nzst"], 720, Dst::None),
+];
+
+/// Days since 1970-01-01 to (year, month, day).
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    ((yoe + era * 400) + i64::from(month <= 2), month, day)
+}
+
+fn days_from(year: i64, month: u32, day: u32) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if month > 2 { month - 3 } else { month + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The day of the week, 0 for Sunday.
+fn weekday(days: i64) -> i64 {
+    (days + 4).rem_euclid(7)
+}
+
+/// The `n`th Sunday of a month (1 first), or the last when `n` is 0.
+fn sunday(year: i64, month: u32, n: u32) -> i64 {
+    if n == 0 {
+        let next = if month == 12 { days_from(year + 1, 1, 1) } else { days_from(year, month + 1, 1) };
+        return next - 1 - weekday(next - 1);
+    }
+    let first = days_from(year, month, 1);
+    first + (7 - weekday(first)) % 7 + 7 * i64::from(n - 1)
+}
+
+/// Whether summer time is on in the zone's region on `day` (to the day).
+fn summer(dst: Dst, day: i64) -> bool {
+    let (year, _, _) = civil(day);
+    match dst {
+        Dst::None => false,
+        Dst::Us => day >= sunday(year, 3, 2) && day < sunday(year, 11, 1),
+        Dst::Eu => day >= sunday(year, 3, 0) && day < sunday(year, 10, 0),
+    }
+}
+
+fn zone_offset(name: &str, day: i64) -> Option<i32> {
+    let (_, std, dst) = ZONES.iter().find(|z| z.0.contains(&name))?;
+    Some(std + if summer(*dst, day) { 60 } else { 0 })
+}
+
+/// "11am", "11:30", "9 pm" as minutes into the day and whether it was written with am or pm, taking the
+/// words after it when the am or pm stands apart.
+fn parse_clock<'a>(words: &'a [&'a str]) -> Option<(i32, bool, usize)> {
+    let first = *words.first()?;
+    let split = first.find(|c: char| !(c.is_ascii_digit() || c == ':')).unwrap_or(first.len());
+    let (digits, mut suffix) = first.split_at(split);
+    let mut used = 1;
+    if suffix.is_empty() && matches!(words.get(1), Some(&"am" | &"pm")) {
+        suffix = words[1];
+        used = 2;
+    }
+    let (h, m) = match digits.split_once(':') {
+        Some((h, m)) => (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?),
+        None => (digits.parse::<i32>().ok()?, 0),
+    };
+    let twelve = match suffix {
+        "" => false,
+        "am" | "pm" => true,
+        _ => return None,
+    };
+    // A bare number is not a time of day: it needs the am or pm, or the colon.
+    if !twelve && !digits.contains(':') {
+        return None;
+    }
+    if m > 59 || if twelve { !(1..=12).contains(&h) } else { h > 23 } {
+        return None;
+    }
+    let h = if twelve { h % 12 + if suffix == "pm" { 12 } else { 0 } } else { h };
+    Some((h * 60 + m, twelve, used))
+}
+
+fn show_clock(minutes: i32, twelve: bool) -> String {
+    let (h, m) = (minutes / 60, minutes % 60);
+    if twelve {
+        format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
+    } else {
+        format!("{h:02}:{m:02}")
+    }
+}
+
+/// "11 am pst in pkt" as the time there, with the day it falls on; "11 am pst" alone gives your own time.
+pub fn convert_time(text: &str) -> Option<(String, String)> {
+    let (secs, local) = (SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64, local_offset());
+    convert_time_on(text, secs.div_euclid(86_400), local)
+}
+
+/// Your offset from UTC now, in minutes.
+fn local_offset() -> i32 {
+    use windows::Win32::System::Time::GetTimeZoneInformation;
+    let mut info = Default::default();
+    let id = unsafe { GetTimeZoneInformation(&mut info) };
+    // 2 is "daylight time in effect".
+    -(info.Bias + if id == 2 { info.DaylightBias } else { info.StandardBias })
+}
+
+fn convert_time_on(text: &str, day: i64, local: i32) -> Option<(String, String)> {
+    let lower = text.trim().to_lowercase();
+    let mut words: Vec<&str> = lower.split_whitespace().collect();
+    while matches!(words.first(), Some(&("what" | "time" | "is" | "convert" | "whats" | "what's"))) {
+        words.remove(0);
+    }
+    let (clock, twelve, used) = parse_clock(&words)?;
+    let rest = &words[used..];
+    let (from, rest) = rest.split_first()?;
+    let from_off = zone_offset(from, day)?;
+    let (to_off, to_name) = match rest {
+        [] => (local, "your time".to_string()),
+        [join, to] if matches!(*join, "to" | "in" | "into" | "as" | "->" | "=") => {
+            if matches!(*to, "local" | "here" | "me" | "mine") {
+                (local, "your time".to_string())
+            } else {
+                (zone_offset(to, day)?, to.to_uppercase())
+            }
+        }
+        _ => return None,
+    };
+    let there = clock - from_off + to_off;
+    let shift = there.div_euclid(1440);
+    let when = match shift {
+        0 => "same day",
+        1 => "next day",
+        -1 => "previous day",
+        _ => return None,
+    };
+    let answer = format!("{} {}", show_clock(there.rem_euclid(1440), twelve), if to_name == "your time" { String::new() } else { to_name.clone() }).trim().to_string();
+    let was = format!("{} {}", show_clock(clock, twelve), from.to_uppercase());
+    Some((answer, format!("{was} \u{b7} {when}")))
+}
+
 // ---- Money ------------------------------------------------------------------------------------
 
 /// What one US dollar buys, by currency code, and when it was fetched.
@@ -684,7 +863,7 @@ pub fn answers(text: &str, at: Instant) -> Vec<Entry> {
     if let Some(v) = calculate(text) {
         let shown = show_number(v);
         out.push(row("calc", shown.clone(), &shown, &format!("{text} \u{b7} Enter copies")));
-    } else if let Some((answer, was)) = convert_units(text).or_else(|| convert_money(text)) {
+    } else if let Some((answer, was)) = convert_units(text).or_else(|| convert_money(text)).or_else(|| convert_time(text)) {
         out.push(row("calc", answer.clone(), &answer, &format!("{was} \u{b7} Enter copies")));
     }
     match parse_timer(text) {
@@ -711,6 +890,32 @@ pub fn answers(text: &str, at: Instant) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_in_one_zone_is_told_in_another_or_in_yours() {
+        let (winter, summer) = (days_from(2026, 12, 11), days_from(2026, 7, 1));
+        let on = |text: &str, day: i64| convert_time_on(text, day, 300);
+        assert_eq!(on("11 am pst in pkt", winter), Some(("12:00 AM PKT".to_string(), "11:00 AM PST \u{b7} next day".to_string())));
+        // Pacific time is an hour closer in the summer, whatever the letters say.
+        assert_eq!(on("11am pst to pkt", summer).map(|r| r.0), Some("11:00 PM PKT".to_string()));
+        assert_eq!(on("11 am pst", winter).map(|r| r.0), Some("12:00 AM".to_string()));
+        assert_eq!(on("what time is 3pm est in local", winter).map(|r| r.0), Some("1:00 AM".to_string()));
+        assert_eq!(on("14:30 est to utc", winter).map(|r| r.0), Some("19:30 UTC".to_string()));
+        assert_eq!(on("9am cet to ist", winter).map(|r| r.0), Some("1:30 PM IST".to_string()));
+        assert_eq!(on("1 am pkt in pst", winter).map(|r| r.1), Some("1:00 AM PKT \u{b7} previous day".to_string()));
+        for no in ["11 pst", "11 am", "5 km to mi", "25:00 pst in pkt", "11 am pst in nowhere", "13 pm pst to pkt", "11am pst pkt"] {
+            assert_eq!(on(no, winter), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn summer_time_starts_and_ends_on_the_right_sundays() {
+        assert_eq!(civil(sunday(2026, 3, 2)), (2026, 3, 8));
+        assert_eq!(civil(sunday(2026, 11, 1)), (2026, 11, 1));
+        assert_eq!(civil(sunday(2026, 3, 0)), (2026, 3, 29));
+        assert_eq!(civil(sunday(2026, 10, 0)), (2026, 10, 25));
+        assert!(summer(Dst::Us, days_from(2026, 3, 8)) && !summer(Dst::Us, days_from(2026, 3, 7)) && !summer(Dst::Us, days_from(2026, 11, 1)));
+    }
 
     fn calc(t: &str) -> Option<String> {
         calculate(t).map(show_number)

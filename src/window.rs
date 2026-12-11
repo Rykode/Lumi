@@ -2643,7 +2643,7 @@ mod tests {
                 for f in Floating::shown(false) {
                     let (cx, cy, r) = f.spot();
                     assert!(inside(cx, cy), "{f:?} centre at {scale}x");
-                    if cx.abs() < 260.0 {
+                    if cx.abs() < 300.0 {
                         continue;
                     }
                     // A button swollen by the pointer, or bouncing past it, is still inside.
@@ -2651,9 +2651,9 @@ mod tests {
                     assert!(!inside(cx + cx.signum() * (r * BUBBLE_ROOM + 8.0), cy), "{f:?} has room to spare at {scale}x");
                 }
                 // The strips from the body to the buttons, and between the page buttons.
-                assert!(inside(268.0, 34.0), "the strip to the gear");
-                assert!(!inside(-296.0, 34.0), "nothing floats left of the notch any more");
-                assert!(!inside(296.0, 34.0 + 17.0 * BUBBLE_ROOM + 8.0), "under the gear");
+                assert!(inside(dashboard::half() + 20.0, 34.0), "the strip to the gear");
+                assert!(!inside(-(dashboard::half() + 48.0), 34.0), "nothing floats left of the notch any more");
+                assert!(!inside(dashboard::half() + 39.0, 34.0 + 17.0 * BUBBLE_ROOM + 8.0), "under the gear");
 
                 // With an update waiting, the button under the gear is part of the window too.
                 let mut shapes = vec![island.outline(scale, 2.0)];

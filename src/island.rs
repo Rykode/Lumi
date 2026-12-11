@@ -7,7 +7,7 @@ use crate::spectrum::Spectrum;
 use crate::spring::Spring;
 
 /// Fixed size of the window the island is drawn inside.
-pub const CANVAS_W: f32 = 680.0;
+pub const CANVAS_W: f32 = 760.0;
 pub const CANVAS_H: f32 = 628.0;
 
 /// The size of the open island with nothing opened under the player.

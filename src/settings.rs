@@ -14,7 +14,7 @@ use crate::island::Style;
 pub use window::{open, open_city};
 
 /// Which look a settings file was written for (2 is the minimal look).
-const LOOK_VERSION: u16 = 2;
+const LOOK_VERSION: u16 = 3;
 
 /// The key combinations that can open and close the island.
 pub const HOTKEYS: [&str; 4] = ["Ctrl+Alt+Space", "Ctrl+Shift+Space", "Ctrl+Alt+L", "Ctrl+Alt+I"];
@@ -23,7 +23,7 @@ pub const HOTKEYS: [&str; 4] = ["Ctrl+Alt+Space", "Ctrl+Shift+Space", "Ctrl+Alt+
 pub mod range {
     pub const NOTCH_W: (u16, u16) = (140, 360);
     pub const NOTCH_H: (u16, u16) = (24, 80);
-    pub const OPEN_W: (u16, u16) = (480, 570);
+    pub const OPEN_W: (u16, u16) = (480, 650);
     pub const MONITOR: (u16, u16) = (0, 8);
     pub const HOTKEY: (u16, u16) = (0, 3);
     pub const PILL_W: (u16, u16) = (110, 360);
@@ -177,7 +177,7 @@ impl Default for Settings {
             autohide: false,
             notch_w: 180,
             notch_h: 45,
-            open_w: 520,
+            open_w: 600,
             pill_w: 220,
             pill_h: 52,
             pill_margin: 8,
@@ -278,9 +278,13 @@ impl Settings {
                 _ => {}
             }
         }
-        if look < LOOK_VERSION {
+        if look < 2 {
             s.bounce = 0;
             s.wavy_download = false;
+        }
+        // The old default width gives way to the new one; a width picked by hand stays.
+        if look < 3 && s.open_w == 520 {
+            s.open_w = 600;
         }
         s
     }
@@ -485,7 +489,7 @@ theme=3");
 bounce=40
 wavy_download=true");
         assert_eq!((new.bounce, new.wavy_download), (40, true), "a file of the new look keeps what it says");
-        assert!(Settings { bounce: 40, ..Settings::default() }.to_text().starts_with("look=2
+        assert!(Settings { bounce: 40, ..Settings::default() }.to_text().starts_with("look=3
 "));
     }
 

@@ -24,8 +24,8 @@ pub const MAX_PINNED: usize = 6;
 pub const LAUNCH_ROWS: usize = 6;
 
 /// The width of the open body, which the user can change, and what is laid out inside it.
-pub const DEFAULT_OPEN_W: f32 = 520.0;
-pub const OPEN_W_RANGE: (f32, f32) = (480.0, 570.0);
+pub const DEFAULT_OPEN_W: f32 = 600.0;
+pub const OPEN_W_RANGE: (f32, f32) = (480.0, 650.0);
 // Per thread: everything that lays the island out runs on the interface thread, and tests stay apart.
 thread_local! {
     static OPEN_W: std::cell::Cell<f32> = const { std::cell::Cell::new(DEFAULT_OPEN_W) };
@@ -1104,14 +1104,14 @@ mod tests {
     fn cards_fit_inside_the_open_body_without_overlapping() {
         let cards = [clock(), weather(), system()];
         for c in cards.into_iter().chain([media(), notes()]) {
-            assert!(c.x >= -260.0 + EDGE - 0.01 && c.x + c.w <= 260.0 - EDGE + 0.01);
+            assert!(c.x >= -300.0 + EDGE - 0.01 && c.x + c.w <= 300.0 - EDGE + 0.01);
             assert!(c.y >= 12.0 && c.y + c.h <= 302.0 + BAR + SEARCH_SHIFT - EDGE + 0.01);
         }
         assert!((notes().y - (media().y + media().h) - 8.0).abs() < 0.01);
         assert!((GLANCE_Y - (notes().y + notes().h) - 8.0).abs() < 0.01);
         for glance in [Glance::Clock, Glance::Weather, Glance::System, Glance::Music] {
             let card = glance.card();
-            assert!(card.x >= -260.0 + EDGE - 0.01 && card.x + card.w <= 260.0 - EDGE + 0.01);
+            assert!(card.x >= -300.0 + EDGE - 0.01 && card.x + card.w <= 300.0 - EDGE + 0.01);
         }
         for pair in cards.windows(2) {
             let gap = pair[1].x - (pair[0].x + pair[0].w);
@@ -1306,14 +1306,14 @@ mod tests {
                 assert_ne!(hit(cx, cy, Shown { update: false, ..BOTH }), Some(Hit::Floating(f)), "no update, no button");
             }
         }
-        // The page buttons sit in the top strip above the cards; settings floats outside the 520-wide body.
+        // The page buttons sit in the top strip above the cards; settings floats outside the 600-wide body.
         for f in Floating::ALL {
             let (cx, cy, r) = f.spot();
             match f {
-                Floating::Settings | Floating::Update => assert!(cx.abs() - r > 260.0),
+                Floating::Settings | Floating::Update => assert!(cx.abs() - r > 300.0),
                 Floating::Page(page) => {
                     let t = tab(page);
-                    assert!(t.y + t.h < clock().y && t.x >= -248.01 && t.x + t.w <= 248.01, "{cx} {cy} {r}");
+                    assert!(t.y + t.h < clock().y && t.x >= -288.01 && t.x + t.w <= 288.01, "{cx} {cy} {r}");
                 }
             }
         }
@@ -1428,13 +1428,13 @@ mod tests {
     #[test]
     fn the_floating_region_stays_inside_the_canvas() {
         for scale in [1.0, 1.5] {
-            for shape in floating_region(680.0, scale, 2.0, true) {
-                assert!(shape.iter().all(|p| p.0 >= 0.0 && p.0 <= 680.0 * scale && p.1 >= 0.0 && p.1 <= 505.0 * scale));
+            for shape in floating_region(760.0, scale, 2.0, true) {
+                assert!(shape.iter().all(|p| p.0 >= 0.0 && p.0 <= 760.0 * scale && p.1 >= 0.0 && p.1 <= 505.0 * scale));
             }
         }
         // Only the settings button is outside the body: its circle, and a strip across the gap to the body.
-        assert_eq!(floating_region(680.0, 1.0, 0.0, false).len(), 2);
-        assert_eq!(floating_region(680.0, 1.0, 0.0, true).len(), 4, "the update button has its own strip");
+        assert_eq!(floating_region(760.0, 1.0, 0.0, false).len(), 2);
+        assert_eq!(floating_region(760.0, 1.0, 0.0, true).len(), 4, "the update button has its own strip");
     }
 
     #[test]
