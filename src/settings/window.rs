@@ -407,6 +407,7 @@ fn activate(hwnd: HWND, control: Control) {
             crate::sound::choose(hwnd);
         }
         Control::ChatFolder => crate::chats::choose_folder(hwnd),
+        Control::PluginsFolder => crate::plugins::open_folder(),
         Control::LauncherFiles => change(|s| s.launcher_files = !s.launcher_files),
         Control::RebuildIndex => crate::launcher::state::rebuild_files(),
         Control::ClearRecents => {

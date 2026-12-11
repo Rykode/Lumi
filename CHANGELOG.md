@@ -6,6 +6,7 @@ GitHub release says.
 ## [Unreleased]
 
 ### Added
+- Plugins: `.lumi` files in `%APPDATA%\Lumi\plugins` add commands to the search row and, with `every`, watchers that tell you on the island when their output changes
 - Phone link: a Phone button on the Files page shows a QR code for a page Lumi serves on the local network, to send files and text between the PC and a phone in either direction. Off until turned on, private networks only, protected by a token that keeps the pairing across restarts (New code unpairs)
 - Chats: a button on each clipboard text asks Claude about it (explain, summarize, rewrite, fix spelling, translate, shorten); Ctrl+Alt+Q opens a fresh chat ready to type in; a Copy code button copies the code block of the newest answer
 - Clipboard: Enter on a search that matches nothing keeps the text as a pinned snippet; copies from a password manager are wiped from the clipboard after 30 seconds (Settings, Widgets, Clipboard, "Wipe passwords after")

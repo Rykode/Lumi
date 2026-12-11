@@ -42,6 +42,7 @@ mod quiet;
 mod rules;
 mod phone;
 mod picker;
+mod plugins;
 mod notifications;
 mod settings;
 mod spectrum;
@@ -161,6 +162,7 @@ fn main() -> Result<()> {
     tray::add(hwnd);
     window::arm_fullscreen_timer(hwnd);
     chats::set_window(hwnd);
+    plugins::set_window(hwnd);
     let mut vis = visibility::Visibility::default();
     let mut shown_now = true;
     let mut live = live::Live::default();
@@ -387,6 +389,11 @@ fn main() -> Result<()> {
             // An answer came in, or a second went by: the chats take in replies and let go of old ones, and the
             // page redraws its countdown.
             if window::CHAT_TICK.replace(false) {
+                plugins::tick(Instant::now());
+                for chip in plugins::collect() {
+                    live.show(chip, Instant::now());
+                    redraw = true;
+                }
                 for item in phone::take_received() {
                     match item {
                         phone::Received::File(path) => {

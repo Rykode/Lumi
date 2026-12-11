@@ -85,6 +85,7 @@ pub enum Control {
     HotkeySearch,
     LauncherFiles,
     ChatFolder,
+    PluginsFolder,
     RebuildIndex,
     ClearRecents,
     AllMonitors,
@@ -259,7 +260,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 95] = [
+    pub const ALL: [Control; 96] = [
         Control::TabLook,
         Control::TabDisplay,
         Control::TabBehavior,
@@ -337,6 +338,7 @@ impl Control {
         Control::HotkeySearch,
         Control::LauncherFiles,
         Control::ChatFolder,
+        Control::PluginsFolder,
         Control::RebuildIndex,
         Control::ClearRecents,
         Control::AllMonitors,
@@ -504,7 +506,7 @@ const WIDGETS: &[Band] = &[&[
         "Launcher",
         &[("Search files", Widget::Toggle(Control::LauncherFiles)), ("File index", Widget::Button(Control::RebuildIndex, "Rebuild")), ("Recent launches", Widget::Button(Control::ClearRecents, "Clear"))],
     ),
-    ("Chats", &[("Chat folder", Widget::Button(Control::ChatFolder, "Choose"))])],
+    ("Chats", &[("Chat folder", Widget::Button(Control::ChatFolder, "Choose")), ("Plugins", Widget::Button(Control::PluginsFolder, "Open folder"))])],
 ]];
 
 const AGENTS: &[Band] = &[&[&[

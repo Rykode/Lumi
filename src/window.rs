@@ -1448,6 +1448,10 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 DOWNLOAD_TICK.set(true);
                 LRESULT(0)
             }
+            crate::plugins::WM_PLUGIN => {
+                CHAT_TICK.set(true);
+                LRESULT(0)
+            }
             crate::phone::WM_PHONE => {
                 CHAT_TICK.set(true);
                 LRESULT(0)

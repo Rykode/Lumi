@@ -632,6 +632,7 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
                 say("Timer cancelled", "", false);
             }
         }
+        "plugin" => crate::plugins::run_named(payload),
         "command" => {
             let Some(command) = Command::from_key(payload) else { return true };
             if command.asks_first() {
@@ -691,6 +692,7 @@ pub fn answers(text: &str, at: Instant) -> Vec<Entry> {
         }
         None => {}
     }
+    out.extend(crate::plugins::rows(text));
     for (command, about) in commands_for(text) {
         out.push(row("command", about.to_string(), command.key(), if command.asks_first() { "Press Enter twice" } else { "Enter runs it" }));
     }
