@@ -59,7 +59,7 @@ mod visibility;
 mod weather;
 mod window;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Tests that point APPDATA at a scratch folder take this first, since the variable is shared by all of them.
 #[cfg(test)]
@@ -170,6 +170,12 @@ fn main() -> Result<()> {
     let mut notices = stack::Stack::default();
     let mut hush = quiet::Hush::default();
     let mut code_copied: Option<Instant> = None;
+    // The last frame failed to draw, and when the graphics were last made again.
+    let mut retry_draw = false;
+    let mut device_lost = false;
+    #[cfg(debug_assertions)]
+    let mut faked_loss = false;
+    let mut last_rebuild = Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now);
     // The monitor a full-screen app fills, which hides the island there.
     let mut fs_found: Option<windows::Win32::Graphics::Gdi::HMONITOR> = None;
     // The notification whose code was copied; the tick goes when another takes the chip.
@@ -196,7 +202,7 @@ fn main() -> Result<()> {
 
     unsafe {
         update_region(hwnd, scale);
-        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale))?;
+        with_island(|i| gfx.draw(&Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 }, scale)).ok();
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         'run: loop {
@@ -222,7 +228,7 @@ fn main() -> Result<()> {
                 window::sync_hotkeys(hwnd, want.0, want.1);
             }
 
-            let mut redraw = first;
+            let mut redraw = first || std::mem::take(&mut retry_draw);
             let mut settings_changed = false;
             // The window shape only changes when the island moves or the window is laid out again.
             let mut reshape = first;
@@ -864,27 +870,77 @@ fn main() -> Result<()> {
                     {
                         apply_region(hwnd_k, &shapes);
                     }
+                    let mut failed = screens.list[k].lost;
+                    if failed && last_rebuild.elapsed() >= Duration::from_secs(1) {
+                        last_rebuild = Instant::now();
+                        failed = !screens.recover(k, top_margin());
+                    }
                     let screen = &screens.list[k];
+                    if !failed {
                     window::with_extra(k, |i, _| {
                         let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &screen.motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: over_at == screen.hwnd.0 as isize, typing: if window::typing_owner() == screen.hwnd.0 as isize { typing.as_ref() } else { None }, time: wave_time };
-                        let _ = screen.gfx.draw(&scene, scale_k);
+                        failed = screen.gfx.draw(&scene, scale_k).is_err();
                     });
-                    screens.list[k].dirty = false;
+                    }
+                    // The device of this screen's window is made again, and it draws again at the next turn.
+                    screens.list[k].lost = failed;
+                    screens.list[k].dirty = failed;
+                    if failed {
+                        retry_draw = true;
+                        window::arm_live_timer(hwnd, 400);
+                    }
                 }
             }
             if animating || moving || redraw {
                 if animating || reshape {
                     update_region(hwnd, scale);
                 }
-                with_island(|i| {
+                // With no usable device the graphics are made again (once a second) before anything is drawn.
+                if device_lost && last_rebuild.elapsed() >= Duration::from_secs(1) {
+                    last_rebuild = Instant::now();
+                    if let Some(s) = rebuild_gfx(hwnd, &mut gfx) {
+                        device_lost = false;
+                        scale = s;
+                        window::set_scale(s);
+                    }
+                }
+                let drawn = if device_lost { Err(Error::from(windows::Win32::Foundation::E_FAIL)) } else { with_island(|i| {
                     let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: over, typing: typing.as_ref(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 };
                     gfx.draw(&scene, scale)
-                })?;
+                }) };
+                // A debug build can be made to lose its device once, to try the way back (LUMI_FAKE_DEVICE_LOSS=<seconds>).
+                #[cfg(debug_assertions)]
+                let drawn = match std::env::var("LUMI_FAKE_DEVICE_LOSS").ok().and_then(|s| s.parse::<u64>().ok()) {
+                    Some(after) if !faked_loss && started.elapsed().as_secs() >= after => {
+                        faked_loss = true;
+                        Err(Error::from(windows::Win32::Foundation::E_FAIL))
+                    }
+                    _ => drawn,
+                };
+                // A drawing error (the graphics device was reset or removed: a driver update, a hung GPU, a
+                // remote session) is not the end: the device is made again and the frame drawn once more.
+                if drawn.is_err() {
+                    device_lost = true;
+                    retry_draw = true;
+                    // Wakes the loop again soon, or nothing would draw until something else happened.
+                    window::arm_live_timer(hwnd, 400);
+                }
             }
         }
     }
     tray::remove(hwnd);
     Ok(())
+}
+
+/// Makes the main island's graphics again: the old swap chain has to be gone before the window can have a new one.
+fn rebuild_gfx(hwnd: HWND, gfx: &mut Gfx) -> Option<f32> {
+    let placeholder = Gfx::new(None, 8, 8, 1.0).ok()?;
+    drop(std::mem::replace(gfx, placeholder));
+    let (w, h, scale) = window::layout(hwnd, top_margin()).ok()?;
+    let mut fresh = Gfx::new(Some(hwnd), w, h, scale).ok()?;
+    fresh.set_look(Look { corner: settings::get().appearance().corner, ..theme::look(settings::get().theme, settings::get().hue) });
+    *gfx = fresh;
+    Some(scale)
 }
 
 fn dispatch(msg: &MSG) {

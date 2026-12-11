@@ -124,7 +124,6 @@ To make a release:
 - Downloads can be shown in their folder from the chip but not paused or cancelled: Lumi only watches the partial files, and the browser or download manager that owns one has it open
 - Doesn't draw over exclusive-fullscreen apps
 - Doesn't re-assert topmost when another topmost window covers it
-- No recovery after a GPU reset
 - Copied pictures are kept as 24 or 32 bit bitmaps only (at most 6 at a time, up to 64 MB each); other picture formats are not read
 - The hotkey can be one of four key combinations only, not any key you press; if another app already holds it, it does nothing
 - The installer and the program are not code-signed, so Windows SmartScreen asks for confirmation on first run

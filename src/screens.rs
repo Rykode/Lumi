@@ -18,6 +18,8 @@ pub struct Screen {
     pub scale: f32,
     /// The window has to be drawn again (it was just made or moved).
     pub dirty: bool,
+    /// Its graphics device failed and has not been made again yet.
+    pub lost: bool,
 }
 
 #[derive(Default)]
@@ -65,7 +67,7 @@ impl Screens {
             crate::dragdrop::accept(hwnd);
             let mut motion = Motion::new();
             motion.on_time(clock_text);
-            self.list.push(Screen { hwnd, monitor, gfx, motion, scale: 1.0, dirty: true });
+            self.list.push(Screen { hwnd, monitor, gfx, motion, scale: 1.0, dirty: true, lost: false });
         }
     }
 
@@ -79,6 +81,25 @@ impl Screens {
                 s.dirty = true;
             }
         }
+    }
+
+    /// Makes the graphics of island `k` again, after a drawing error (the device was reset or removed).
+    pub fn recover(&mut self, k: usize, top_margin: f32) -> bool {
+        let Some(s) = self.list.get_mut(k) else { return false };
+        // The old swap chain has to be gone before the window can have a new one.
+        let Ok(placeholder) = Gfx::new(None, 8, 8, 1.0) else { return false };
+        drop(std::mem::replace(&mut s.gfx, placeholder));
+        let Ok((w, h, scale)) = window::layout_on(s.hwnd, s.monitor, top_margin) else { return false };
+        let Ok(mut gfx) = Gfx::new(Some(s.hwnd), w, h, scale) else { return false };
+        if let Some(look) = self.look {
+            gfx.set_look(look);
+        }
+        s.gfx = gfx;
+        s.scale = scale;
+        s.lost = false;
+        s.dirty = true;
+        window::with_extra(k, |_, own| *own = scale);
+        true
     }
 
     /// Shows each island but the ones hidden from the tray, and the one on the screen a full-screen app fills.
