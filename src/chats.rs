@@ -678,11 +678,16 @@ fn plugin_request(text: &str) -> String {
         Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
             let request = text[7..].trim();
             // `/plugin` alone asks for ideas.
-            let request = if request.is_empty() { "Suggest five plugins that would be useful to me, one line each, using only what Lumi offers, then ask which to build." } else { request };
+            let request = if request.is_empty() { "Suggest five plugins that would be useful to me, one line each, using only what Lumi offers. Do not suggest anything that Lumi already has (see Already in Lumi): think of new uses, like alerts, a custom dashboard of the values that matter to me, quick-action pages, or commands. Then ask which to build." } else { request };
             format!("{}\n---\nThe user's request: {}\n", crate::kit::context(), request)
         }
         _ => text.to_string(),
     }
+}
+
+#[cfg(test)]
+pub fn plugin_request_for_tests(text: &str) -> String {
+    plugin_request(text)
 }
 
 /// The plugin in the newest answer of the chat on show, if the answer has one.

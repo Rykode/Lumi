@@ -108,6 +108,21 @@ pub fn icon(name: &str) -> crate::gfx::icons_data::Icon {
     }
 }
 
+/// What Lumi already does by itself. The assistant is told not to suggest these, or to rebuild them, unless the user
+/// asks for one by name.
+pub const BUILT_IN: &[&str] = &[
+    "a clock, the date and the weather (the Home cards)",
+    "processor, memory, disk and network use (the System card)",
+    "a music player with the playing track and controls",
+    "the calendar and the next event (the card on Home and the Calendar page)",
+    "notifications (the Alerts card and page, snooze, rules)",
+    "clipboard history with search and pinned snippets",
+    "a shelf for parked files, and sending files and text to a phone",
+    "a task list with due times, reminders, timers and a focus mode",
+    "AI usage for coding tools (the Agents tab) and quick chats (the Chats tab)",
+    "a notes field, app and file search, calculator, unit, currency and time zone answers, window snapping",
+];
+
 pub const MAX_PAGES: usize = 3;
 /// Pages over all plugins that the tab reaches: as many as its header has room for.
 pub const MAX_TOTAL_PAGES: usize = 5;
@@ -986,7 +1001,12 @@ pub fn reference() -> String {
     s.push_str("- `title = Heading` a heading over what follows. `chart = Label | {cpu}` a line of the last minute of a number value (only the number values below).\n");
     s.push_str("- `when = {cpu} > 90 | notify CPU is high` runs an action when the condition turns true (not while it stays true, at most once a minute); at most 5. Operators: > < >= <= == != (> < >= <= only on number values). `command = Deep work | focus 50` adds a command to the search row that runs an action; at most 5. A plugin may have only `when` or `command` lines.\n");
     s.push_str("- `theme.hue = 0-360` sets the accent colour, `theme.corner = 50-300` the roundness in percent, `theme.bounce = 0-100`. A plugin may have only a theme.\n\n");
-    s.push_str("## How to make a good plugin\n\n");
+    s.push_str("## Already in Lumi\n\n");
+    s.push_str("Lumi already has all of these. Do NOT suggest them as new plugins and do not rebuild them; suggest only things that add something Lumi lacks. Build one of them only when the user asks for it by name (a different arrangement of the same values is fine then).\n\n");
+    for b in BUILT_IN {
+        s.push_str(&format!("- {b}\n"));
+    }
+    s.push_str("\n## How to make a good plugin\n\n");
     s.push_str("- Pick what answers the request, not everything: a few well-chosen things beat a wall of them. Use `title` to group, `bar` for a percentage, `chart` for a trend, `value` for a count or a short word, `list` for several lines, `button` for a thing to do.\n");
     s.push_str("- Choose an icon that fits the page, a short name, and labels of one or two words.\n");
     s.push_str("- If the user asks to change, add to or remove something from a plugin that is already installed (they are listed at the end of this message), answer with the WHOLE updated file under the SAME `name =`, so installing replaces it.\n");
@@ -1144,6 +1164,16 @@ mod tests {
     use super::*;
 
     const GOOD: &str = "name = System glance\npage = System | gear\nvalue = CPU | {cpu}%\nvalue = Memory | {ram}%\nbar = Disk | {disk}\ntext = Up for {uptime}\nlist = Next up | tasks\nbutton = Add a task | task.add Water the plants\ntheme.hue = 200\n";
+
+    #[test]
+    fn the_assistant_is_told_what_lumi_already_has() {
+        let r = reference();
+        assert!(r.contains("## Already in Lumi") && r.contains("Do NOT suggest them"));
+        for needle in ["clock", "weather", "calendar", "notifications", "clipboard history", "task list"] {
+            assert!(BUILT_IN.iter().any(|b| b.contains(needle)) && r.contains(needle), "{needle}");
+        }
+        assert!(crate::chats::plugin_request_for_tests("/plugin").contains("Do not suggest anything that Lumi already has"));
+    }
 
     #[test]
     fn charts_titles_rules_and_commands_read_and_are_checked() {
