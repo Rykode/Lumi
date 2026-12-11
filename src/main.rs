@@ -13,6 +13,7 @@ mod art_color;
 mod audio;
 mod calendar;
 mod calendar_feed;
+mod chats;
 mod claude_usage;
 mod clip_image;
 mod clipboard;

@@ -1,0 +1,587 @@
+//! Quick Claude chats: small conversations with Haiku, each one a real Claude Code session on this PC.
+//! A message runs `claude -p --resume <id>` on a thread of its own with every tool, setting and MCP server
+//! switched off (they cost tokens by the hundred thousand), and the reply comes back through a queue.
+//! Chats are kept in `%APPDATA%\Lumi\chats`; one left alone for two hours without a pin is deleted, session
+//! file included.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, WPARAM},
+    UI::WindowsAndMessaging::{PostMessageW, WM_APP},
+};
+
+pub const WM_CHAT: u32 = WM_APP + 11;
+pub const MODEL: &str = "claude-haiku-5-5";
+/// How long an unpinned chat may sit untouched before it is deleted.
+pub const IDLE: Duration = Duration::from_secs(2 * 3600);
+/// How many chats there can be at once.
+pub const MAX: usize = 5;
+/// Messages kept per chat on disk and in memory.
+const KEEP: usize = 200;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Msg {
+    pub user: bool,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chat {
+    pub id: String,
+    pub title: String,
+    pub pinned: bool,
+    /// Seconds since the Unix epoch of the last message.
+    pub active: u64,
+    /// Every token this chat has used, input and output.
+    pub tokens: u64,
+    pub cost: f64,
+    pub msgs: Vec<Msg>,
+    pub waiting: bool,
+    /// What went wrong with the last message, until the next one.
+    pub error: Option<String>,
+}
+
+impl Chat {
+    fn fresh() -> Chat {
+        Chat { id: new_id(), title: "New chat".to_string(), pinned: false, active: now_secs(), tokens: 0, cost: 0.0, msgs: Vec::new(), waiting: false, error: None }
+    }
+
+    /// Seconds before it deletes itself; none while it is pinned or waiting for a reply.
+    pub fn countdown(&self, now: u64) -> Option<u64> {
+        (!self.pinned && !self.waiting).then(|| (self.active + IDLE.as_secs()).saturating_sub(now))
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    chats: Vec<Chat>,
+    selected: usize,
+    /// How many lines the message list is scrolled up from the newest.
+    scroll: usize,
+    loaded: bool,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+struct Reply {
+    id: String,
+    result: Result<Answer, String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Answer {
+    pub text: String,
+    pub tokens: u64,
+    pub cost: f64,
+}
+
+static REPLIES: Mutex<VecDeque<Reply>> = Mutex::new(VecDeque::new());
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+pub fn set_window(hwnd: HWND) {
+    WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+}
+
+pub fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn new_id() -> String {
+    let g = windows::core::GUID::new().unwrap_or_default();
+    format!("{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}", g.data1, g.data2, g.data3, g.data4[0], g.data4[1], g.data4[2], g.data4[3], g.data4[4], g.data4[5], g.data4[6], g.data4[7])
+}
+
+fn root() -> Option<PathBuf> {
+    Some(Path::new(&std::env::var_os("APPDATA")?).join("Lumi").join("chats"))
+}
+
+/// The folder the chats run in: the one chosen in Settings, else a scratch folder of Lumi's, so the sessions
+/// do not mix with the histories of the user's own projects.
+pub fn folder() -> PathBuf {
+    let chosen = root().and_then(|r| r.parent().map(|p| p.join("chat_folder.txt"))).and_then(|f| std::fs::read_to_string(f).ok());
+    match chosen.map(|t| t.trim_start_matches('\u{feff}').trim().to_string()).filter(|t| !t.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => root().map_or_else(|| PathBuf::from("."), |r| r.join("scratch")),
+    }
+}
+
+pub fn set_folder(path: &Path) {
+    if cfg!(test) {
+        return;
+    }
+    if let Some(file) = root().and_then(|r| r.parent().map(|p| p.join("chat_folder.txt"))) {
+        let _ = std::fs::write(file, path.display().to_string());
+    }
+}
+
+// ---- Saving -----------------------------------------------------------------------------------
+
+fn escape(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', "\\t").replace('\r', "")
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+/// The index file: one chat a line, `id TAB pinned TAB active TAB tokens TAB cost TAB title`.
+fn index_text(chats: &[Chat]) -> String {
+    chats.iter().map(|c| format!("{}\t{}\t{}\t{}\t{}\t{}\n", c.id, u8::from(c.pinned), c.active, c.tokens, c.cost, escape(&c.title))).collect()
+}
+
+fn parse_index(text: &str) -> Vec<Chat> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.splitn(6, '\t');
+            let id = f.next().filter(|id| is_id(id))?.to_string();
+            let pinned = f.next()? == "1";
+            let (active, tokens, cost) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?);
+            Some(Chat { id, title: unescape(f.next()?), pinned, active, tokens, cost, msgs: Vec::new(), waiting: false, error: None })
+        })
+        .take(MAX)
+        .collect()
+}
+
+/// A session id is only letters, digits and dashes: it names files, so nothing else is let through.
+fn is_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn transcript_text(msgs: &[Msg]) -> String {
+    let skip = msgs.len().saturating_sub(KEEP);
+    msgs[skip..].iter().map(|m| format!("{}\t{}\n", if m.user { 'U' } else { 'A' }, escape(&m.text))).collect()
+}
+
+fn parse_transcript(text: &str) -> Vec<Msg> {
+    text.lines()
+        .filter_map(|line| {
+            let (who, body) = line.split_once('\t')?;
+            Some(Msg { user: who == "U", text: unescape(body) })
+        })
+        .collect()
+}
+
+fn save(state: &State) {
+    if cfg!(test) {
+        return;
+    }
+    let Some(dir) = root() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("index.txt"), index_text(&state.chats));
+    for chat in &state.chats {
+        let _ = std::fs::write(dir.join(format!("{}.txt", chat.id)), transcript_text(&chat.msgs));
+    }
+}
+
+fn load_into(state: &mut State) {
+    if state.loaded {
+        return;
+    }
+    state.loaded = true;
+    if cfg!(test) {
+        return;
+    }
+    let Some(dir) = root() else { return };
+    state.chats = std::fs::read_to_string(dir.join("index.txt")).map(|t| parse_index(&t)).unwrap_or_default();
+    for chat in &mut state.chats {
+        chat.msgs = std::fs::read_to_string(dir.join(format!("{}.txt", chat.id))).map(|t| parse_transcript(&t)).unwrap_or_default();
+    }
+    state.selected = 0;
+}
+
+/// Removes the chat's saved transcript and the Claude Code session file it made.
+fn forget(id: &str) {
+    if cfg!(test) || !is_id(id) {
+        return;
+    }
+    if let Some(dir) = root() {
+        let _ = std::fs::remove_file(dir.join(format!("{id}.txt")));
+    }
+    let Some(projects) = std::env::var_os("USERPROFILE").map(|h| Path::new(&h).join(".claude").join("projects")) else {
+        return;
+    };
+    // The folder is named after the working directory, so look in every one for this session's file.
+    if let Ok(entries) = std::fs::read_dir(projects) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_file(entry.path().join(format!("{id}.jsonl")));
+        }
+    }
+}
+
+// ---- The state, for the page ------------------------------------------------------------------
+
+/// Runs `f` on the chats, loading them from disk the first time.
+pub fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        load_into(&mut s);
+        f(&mut s)
+    })
+}
+
+impl State {
+    pub fn chats(&self) -> &[Chat] {
+        &self.chats
+    }
+
+    pub fn selected(&self) -> Option<&Chat> {
+        self.chats.get(self.selected)
+    }
+
+    pub fn selected_index(&self) -> usize {
+        self.selected
+    }
+
+    pub fn scroll(&self) -> usize {
+        self.scroll
+    }
+}
+
+pub fn count() -> usize {
+    with(|s| s.chats.len())
+}
+
+pub fn select(i: usize) {
+    with(|s| {
+        if i < s.chats.len() {
+            s.selected = i;
+            s.scroll = 0;
+        }
+    });
+}
+
+/// Starts an empty chat and shows it. False when there are already `MAX`.
+pub fn new_chat() -> bool {
+    with(|s| {
+        if s.chats.len() >= MAX {
+            return false;
+        }
+        s.chats.push(Chat::fresh());
+        s.selected = s.chats.len() - 1;
+        s.scroll = 0;
+        save(s);
+        true
+    })
+}
+
+pub fn toggle_pin() {
+    with(|s| {
+        let at = s.selected;
+        if let Some(chat) = s.chats.get_mut(at) {
+            chat.pinned = !chat.pinned;
+            chat.active = now_secs();
+        }
+        save(s);
+    });
+}
+
+pub fn delete_selected() {
+    with(|s| {
+        if s.selected < s.chats.len() {
+            let gone = s.chats.remove(s.selected);
+            forget(&gone.id);
+        }
+        s.selected = s.selected.min(s.chats.len().saturating_sub(1));
+        s.scroll = 0;
+        save(s);
+    });
+}
+
+/// Moves the message list up (positive) or down by `lines`. Whether it moved.
+pub fn scroll_by(lines: i32) -> bool {
+    with(|s| {
+        let at = s.scroll;
+        s.scroll = (s.scroll as i32 + lines).max(0) as usize;
+        s.scroll != at
+    })
+}
+
+pub fn clamp_scroll(max: usize) {
+    with(|s| s.scroll = s.scroll.min(max));
+}
+
+/// Deletes the unpinned chats left alone for `IDLE`. Whether any went.
+pub fn expire(now: u64) -> bool {
+    with(|s| {
+        let before = s.chats.len();
+        let selected_id = s.chats.get(s.selected).map(|c| c.id.clone());
+        let (keep, gone): (Vec<Chat>, Vec<Chat>) = std::mem::take(&mut s.chats).into_iter().partition(|c| c.countdown(now) != Some(0));
+        s.chats = keep;
+        for chat in &gone {
+            forget(&chat.id);
+        }
+        s.selected = selected_id.and_then(|id| s.chats.iter().position(|c| c.id == id)).unwrap_or(0).min(s.chats.len().saturating_sub(1));
+        if s.chats.len() != before {
+            save(s);
+        }
+        s.chats.len() != before
+    })
+}
+
+/// "1:42:10" for a number of seconds.
+pub fn clock_text(secs: u64) -> String {
+    format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
+/// "12.4k" or "830" for a token count.
+pub fn tokens_text(tokens: u64) -> String {
+    match tokens {
+        0..=999 => tokens.to_string(),
+        1000..=999_999 => format!("{:.1}k", tokens as f64 / 1000.0),
+        _ => format!("{:.2}M", tokens as f64 / 1_000_000.0),
+    }
+}
+
+// ---- Talking to Claude ------------------------------------------------------------------------
+
+/// The arguments of one message: the first starts the session under its id, later ones resume it.
+pub fn args(id: &str, first: bool) -> Vec<String> {
+    let mut a: Vec<String> = ["-p", "--model", MODEL, "--output-format", "json", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"].iter().map(|s| (*s).to_string()).collect();
+    a.push(if first { "--session-id" } else { "--resume" }.to_string());
+    a.push(id.to_string());
+    a
+}
+
+/// Reads what `claude -p --output-format json` printed.
+pub fn parse_reply(stdout: &str) -> Result<Answer, String> {
+    let json = crate::json::parse(stdout.trim()).ok_or_else(|| "Claude answered with something unreadable".to_string())?;
+    let text = json.get("result").and_then(|r| r.str()).unwrap_or_default().trim().to_string();
+    if json.get("is_error").is_some_and(|e| *e == crate::json::Json::Bool(true)) {
+        return Err(if text.is_empty() { "Claude reported an error".to_string() } else { text });
+    }
+    let used = |key: &str| json.path(&format!("usage.{key}")).and_then(|n| n.num()).unwrap_or(0.0);
+    let tokens = (used("input_tokens") + used("output_tokens") + used("cache_creation_input_tokens") + used("cache_read_input_tokens")) as u64;
+    let cost = json.get("total_cost_usd").and_then(|n| n.num()).unwrap_or(0.0);
+    Ok(Answer { text, tokens, cost })
+}
+
+fn ask(id: &str, first: bool, text: &str) -> Result<Answer, String> {
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let dir = folder();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut child = Command::new("claude")
+        .args(args(id, first))
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // No console window flashing up.
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map_err(|_| "Claude Code was not found: is `claude` on the PATH?".to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // The text goes in through stdin, so a message starting with a dash is not read as an option.
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| format!("Claude did not run: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    match parse_reply(&stdout) {
+        Ok(answer) => Ok(answer),
+        Err(why) if out.status.success() => Err(why),
+        Err(_) => Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("Claude stopped with an error").trim().to_string()),
+    }
+}
+
+/// Sends a message in the selected chat and returns at once; the answer comes by `WM_CHAT`.
+pub fn send(text: &str) -> bool {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return false;
+    }
+    with(|s| {
+        let at = s.selected;
+        let Some(chat) = s.chats.get_mut(at) else { return false };
+        if chat.waiting {
+            return false;
+        }
+        let first = chat.msgs.is_empty();
+        if first {
+            chat.title = text.chars().take(22).collect::<String>().trim().to_string();
+        }
+        chat.msgs.push(Msg { user: true, text: text.clone() });
+        chat.waiting = true;
+        chat.error = None;
+        chat.active = now_secs();
+        s.scroll = 0;
+        let id = chat.id.clone();
+        save(s);
+        let hwnd = WINDOW.load(Ordering::Relaxed);
+        std::thread::spawn(move || {
+            let result = ask(&id, first, &text);
+            if let Ok(mut q) = REPLIES.lock() {
+                q.push_back(Reply { id, result });
+            }
+            if hwnd != 0 {
+                unsafe {
+                    let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_CHAT, WPARAM(0), LPARAM(0));
+                }
+            }
+        });
+        true
+    })
+}
+
+/// Takes in the replies that have come. Whether anything changed.
+pub fn apply_replies() -> bool {
+    let mut any = false;
+    while let Some(reply) = REPLIES.lock().ok().and_then(|mut q| q.pop_front()) {
+        any = true;
+        with(|s| {
+            // The chat may have been deleted while it was waiting.
+            let Some(chat) = s.chats.iter_mut().find(|c| c.id == reply.id) else {
+                forget(&reply.id);
+                return;
+            };
+            chat.waiting = false;
+            chat.active = now_secs();
+            match reply.result {
+                Ok(answer) => {
+                    chat.tokens += answer.tokens;
+                    chat.cost = answer.cost;
+                    chat.msgs.push(Msg { user: false, text: if answer.text.is_empty() { "(no answer)".to_string() } else { answer.text } });
+                }
+                Err(why) => chat.error = Some(why),
+            }
+            save(s);
+        });
+    }
+    any
+}
+
+#[cfg(test)]
+pub fn reset_for_tests() {
+    STATE.with(|s| *s.borrow_mut() = State { loaded: true, ..State::default() });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_keeps_its_id_and_the_text_survives_the_files() {
+        let chats = vec![
+            Chat { id: new_id(), title: "What is\ta tab?".into(), pinned: true, active: 1_700_000_000, tokens: 1234, cost: 0.0041, msgs: Vec::new(), waiting: false, error: None },
+            Chat { id: new_id(), title: "plain".into(), pinned: false, active: 5, tokens: 0, cost: 0.0, msgs: Vec::new(), waiting: false, error: None },
+        ];
+        assert!(chats[0].id != chats[1].id && is_id(&chats[0].id), "{}", chats[0].id);
+        assert_eq!(parse_index(&index_text(&chats)), chats);
+        let msgs = vec![Msg { user: true, text: "a\nb\\c\td".into() }, Msg { user: false, text: "x".into() }];
+        assert_eq!(parse_transcript(&transcript_text(&msgs)), msgs);
+        assert!(parse_index("../../evil\t1\t1\t1\t1\tt\nnonsense\n").is_empty(), "a name that is not an id is dropped");
+    }
+
+    #[test]
+    fn only_an_unpinned_idle_chat_counts_down_and_it_ends_after_two_hours() {
+        let mut c = Chat { id: "a".into(), title: String::new(), pinned: false, active: 1000, tokens: 0, cost: 0.0, msgs: Vec::new(), waiting: false, error: None };
+        assert_eq!(c.countdown(1000), Some(7200));
+        assert_eq!(c.countdown(1000 + 7000), Some(200));
+        assert_eq!(c.countdown(1000 + 8000), Some(0));
+        c.pinned = true;
+        assert_eq!(c.countdown(1000 + 99_999), None);
+        c.pinned = false;
+        c.waiting = true;
+        assert_eq!(c.countdown(1000 + 99_999), None, "never while it waits for an answer");
+    }
+
+    #[test]
+    fn expiring_removes_only_what_is_due_and_keeps_the_selection() {
+        reset_for_tests();
+        for _ in 0..3 {
+            assert!(new_chat());
+        }
+        with(|s| {
+            s.chats[0].active = 0;
+            s.chats[1].active = 0;
+            s.chats[1].pinned = true;
+            s.chats[2].active = 10_000;
+            s.selected = 2;
+        });
+        assert!(expire(10_000 + 60));
+        with(|s| {
+            assert_eq!(s.chats.len(), 2, "the old unpinned one went");
+            assert_eq!(s.selected().map(|c| c.active), Some(10_000), "the same chat is still selected");
+        });
+        assert!(!expire(10_000 + 60));
+    }
+
+    #[test]
+    fn there_is_room_for_five_and_deleting_moves_the_selection() {
+        reset_for_tests();
+        for _ in 0..MAX {
+            assert!(new_chat());
+        }
+        assert!(!new_chat());
+        select(1);
+        delete_selected();
+        assert_eq!(count(), MAX - 1);
+        select(MAX - 2);
+        delete_selected();
+        with(|s| assert_eq!(s.selected_index(), MAX - 3));
+    }
+
+    #[test]
+    fn the_first_message_starts_the_session_and_later_ones_resume_it_with_everything_off() {
+        let first = args("abc", true);
+        assert!(first.windows(2).any(|w| w == ["--session-id", "abc"]));
+        let later = args("abc", false);
+        assert!(later.windows(2).any(|w| w == ["--resume", "abc"]));
+        for a in [&first, &later] {
+            assert!(a.windows(2).any(|w| w == ["--model", MODEL]));
+            assert!(a.windows(2).any(|w| w == ["--tools", ""]) && a.windows(2).any(|w| w == ["--setting-sources", ""]));
+            assert!(a.contains(&"--strict-mcp-config".to_string()) && a.contains(&"--disable-slash-commands".to_string()));
+        }
+    }
+
+    #[test]
+    fn a_reply_gives_text_tokens_and_cost_and_an_error_gives_its_message() {
+        let ok = r#"{"type":"result","is_error":false,"result":" pong ","total_cost_usd":0.0004,"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":100,"cache_read_input_tokens":20}}"#;
+        assert_eq!(parse_reply(ok), Ok(Answer { text: "pong".into(), tokens: 135, cost: 0.0004 }));
+        let bad = r#"{"is_error":true,"result":"Invalid API key"}"#;
+        assert_eq!(parse_reply(bad), Err("Invalid API key".into()));
+        assert!(parse_reply("not json").is_err());
+    }
+
+    #[test]
+    fn counts_read_short() {
+        assert_eq!((tokens_text(830), tokens_text(12_400), tokens_text(2_500_000)), ("830".into(), "12.4k".into(), "2.50M".into()));
+        assert_eq!(clock_text(6130), "1:42:10");
+    }
+
+    /// Asks Haiku for real (about a thousandth of a cent): `cargo test live_chat -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_chat() {
+        let id = new_id();
+        let first = ask(&id, true, "Reply with only the word pong.").expect("first");
+        assert!(first.text.to_lowercase().contains("pong"), "{first:?}");
+        let second = ask(&id, false, "What single word did I ask you to reply with?").expect("second");
+        assert!(second.text.to_lowercase().contains("pong"), "it remembers: {second:?}");
+        assert!(second.cost >= first.cost && second.tokens > 0);
+        forget(&id);
+    }
+}
