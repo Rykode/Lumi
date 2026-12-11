@@ -16,7 +16,8 @@ impl Gfx {
         let (look, fonts) = (&self.look, &self.fonts);
         let p = |v: f32| v * scale;
         let at = |x: f32, y: f32| (p(x), p(y));
-        let (spots, height) = picker::rows(scene.items);
+        let (spots, _) = picker::rows(scene.items);
+        let (height, scroll) = (scene.visible, scene.scroll);
 
         unsafe {
             self.ctx.BeginDraw();
@@ -31,7 +32,15 @@ impl Gfx {
 
         self.text_at(&utf16(scene.title), &fonts.side_text, ds::TEXT_3, a, at(PAD + 12.0, PAD + 20.0), Align::Left);
 
+        // The rows slide under the title and stop at the bottom edge.
+        let clip_top = PAD + picker::TITLE_H;
+        let clip = D2D_RECT_F { left: 0.0, top: p(clip_top), right: p(W), bottom: p(height - PAD) };
+        unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
         for (i, (item, &(top, h))) in scene.items.iter().zip(&spots).enumerate() {
+            let top = top - scroll;
+            if top + h < clip_top || top > height {
+                continue;
+            }
             if item.rule {
                 self.fill_round(at(PAD + 12.0, top + h / 2.0), (p(W - 2.0 * PAD - 24.0), scale.max(1.0)), 0.0, ds::HAIRLINE, a);
                 continue;
@@ -56,6 +65,14 @@ impl Gfx {
             };
             let text = self.fit_text(&item.label, &fonts.date, W - 2.0 * PAD - 44.0 - 12.0, scale);
             self.text_at(&text, &fonts.date, ink, a, at(PAD + 44.0, cy + 4.5), Align::Left);
+        }
+        unsafe { self.ctx.PopAxisAlignedClip() };
+        // A thin bar at the right edge when there is more than fits.
+        let total = picker::rows(scene.items).1;
+        if total > height + 0.5 {
+            let track = height - clip_top - PAD;
+            let (share, along) = (height / total, scroll / (total - height));
+            self.fill_round(at(W - PAD - 3.0, clip_top + (track - track * share) * along), (p(2.0), p(track * share)), p(1.0), ds::TEXT_3, a);
         }
         self.clear_pose();
         unsafe { self.ctx.EndDraw(None, None) }

@@ -76,11 +76,22 @@ pub fn row_at(items: &[Item], x: f32, y: f32) -> Option<usize> {
     items.iter().zip(spots).position(|(item, (top, h))| item.enabled && (top..top + h).contains(&y))
 }
 
+/// The row at `(x, y)` in a window `visible` DIPs tall whose rows are scrolled up by `scroll`.
+pub fn pick(items: &[Item], visible: f32, scroll: f32, x: f32, y: f32) -> Option<usize> {
+    if y < PAD + TITLE_H || y > visible - PAD {
+        return None;
+    }
+    row_at(items, x, y + scroll)
+}
+
 /// Everything one frame of the list shows.
 pub struct Scene<'a> {
     pub title: &'a str,
     pub items: &'a [Item],
     pub hover: Option<usize>,
+    /// How tall the window is (the list may be taller than the screen) and how far the rows are scrolled up.
+    pub visible: f32,
+    pub scroll: f32,
     /// 0 as it starts to open, 1 once open.
     pub open: f32,
 }
@@ -94,6 +105,34 @@ struct State {
     started: Instant,
     done: Option<Option<usize>>,
     keys: [bool; 4],
+    /// The height of the window in DIPs, and how far the rows have been scrolled up.
+    visible: f32,
+    scroll: f32,
+}
+
+impl State {
+    fn max_scroll(&self) -> f32 {
+        (rows(&self.items).1 - self.visible).max(0.0)
+    }
+
+    /// The row under a point in the window (x, y in DIPs), if it can be picked: the rows slide under the title and
+    /// stop at the bottom edge.
+    fn pick_at(&self, x: f32, y: f32) -> Option<usize> {
+        pick(&self.items, self.visible, self.scroll, x, y)
+    }
+
+    /// Scrolls just enough to have row `at` in view.
+    fn show(&mut self, at: usize) {
+        let (spots, _) = rows(&self.items);
+        if let Some(&(top, h)) = spots.get(at) {
+            if top < self.scroll + PAD + TITLE_H {
+                self.scroll = top - PAD - TITLE_H;
+            } else if top + h > self.scroll + self.visible - PAD {
+                self.scroll = top + h - self.visible + PAD;
+            }
+            self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+        }
+    }
 }
 
 thread_local! {
@@ -113,7 +152,7 @@ fn draw() {
     with_state(|s| {
         let t = (s.started.elapsed().as_secs_f32() * 1000.0 / OPEN_MS).min(1.0);
         let open = 1.0 - (1.0 - t).powi(3);
-        let scene = Scene { title: &s.title, items: &s.items, hover: s.hover, open };
+        let scene = Scene { title: &s.title, items: &s.items, hover: s.hover, visible: s.visible, scroll: s.scroll, open };
         let _ = s.gfx.draw_picker(&scene, s.scale);
         t < 1.0
     });
@@ -135,7 +174,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             WM_MOUSEMOVE => {
                 let (x, y) = inside(lparam);
                 let changed = with_state(|s| {
-                    let hover = row_at(&s.items, x, y);
+                    let hover = s.pick_at(x, y);
                     std::mem::replace(&mut s.hover, hover) != hover
                 });
                 if changed == Some(true) {
@@ -145,8 +184,8 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
                 let (x, y) = inside(lparam);
-                let choice = with_state(|s| row_at(&s.items, x, y)).flatten();
-                let on_list = with_state(|s| (0.0..=W).contains(&x) && (0.0..=rows(&s.items).1).contains(&y)).unwrap_or(false);
+                let choice = with_state(|s| s.pick_at(x, y)).flatten();
+                let on_list = with_state(|s| (0.0..=W).contains(&x) && (0.0..=s.visible).contains(&y)).unwrap_or(false);
                 // A click on the list's own blank parts does nothing; one outside it puts it away.
                 if choice.is_some() || !on_list {
                     finish(choice);
@@ -158,11 +197,25 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let _ = GetCursorPos(&mut p);
                 let _ = ScreenToClient(hwnd, &mut p);
                 let (x, y) = inside(LPARAM(((p.y as isize) << 16) | (p.x as isize & 0xffff)));
-                let hand = with_state(|s| row_at(&s.items, x, y).is_some()).unwrap_or(false);
+                let hand = with_state(|s| s.pick_at(x, y).is_some()).unwrap_or(false);
                 if let Ok(cursor) = LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }) {
                     SetCursor(Some(cursor));
                 }
                 LRESULT(1)
+            }
+            WM_MOUSEWHEEL => {
+                // A list taller than the screen scrolls; the rows under the pointer change with it.
+                let notches = f32::from((wparam.0 >> 16) as i16) / 120.0;
+                let mut p = POINT::default();
+                let _ = GetCursorPos(&mut p);
+                let _ = ScreenToClient(hwnd, &mut p);
+                let (x, y) = inside(LPARAM(((p.y as isize) << 16) | (p.x as isize & 0xffff)));
+                with_state(|s| {
+                    s.scroll = (s.scroll - notches * ROW_H * 1.5).clamp(0.0, s.max_scroll());
+                    s.hover = s.pick_at(x, y);
+                });
+                draw();
+                LRESULT(0)
             }
             WM_CAPTURECHANGED => {
                 finish(None);
@@ -191,6 +244,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                                 at = (at + step).rem_euclid(n);
                                 if s.items[at as usize].enabled {
                                     s.hover = Some(at as usize);
+                                    s.show(at as usize);
                                     break;
                                 }
                             }
@@ -229,7 +283,9 @@ pub fn choose(title: &str, items: Vec<Item>) -> Option<usize> {
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut _y).ok()?;
         let scale = dpi as f32 / 96.0;
 
-        let height = rows(&items).1;
+        // A list taller than the screen shows as much as fits and scrolls.
+        let room = ((info.rcWork.bottom - info.rcWork.top) as f32 / scale - 16.0).max(3.0 * ROW_H + PAD + TITLE_H);
+        let height = rows(&items).1.min(room);
         let px = |v: f32| (v * scale).round() as i32;
         let (w, h) = (px(W + 2.0 * SHADOW), px(height + 2.0 * SHADOW));
         let work = info.rcWork;
@@ -248,7 +304,7 @@ pub fn choose(title: &str, items: Vec<Item>) -> Option<usize> {
         };
         gfx.set_look(crate::theme::look(crate::settings::get().theme, crate::settings::get().hue));
         STATE.with(|s| {
-            *s.borrow_mut() = Some(State { gfx, title: title.to_string(), items, hover: None, scale, started: Instant::now(), done: None, keys: [true; 4] });
+            *s.borrow_mut() = Some(State { gfx, title: title.to_string(), items, hover: None, scale, started: Instant::now(), done: None, keys: [true; 4], visible: height, scroll: 0.0 });
         });
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetCapture(hwnd);
@@ -339,6 +395,19 @@ mod tests {
         let picked = choose("test", items);
         clicker.join().unwrap();
         assert_eq!(picked, Some(3), "the pick survives letting go of the mouse");
+    }
+
+    #[test]
+    fn a_tall_list_scrolls_and_picks_what_is_under_the_pointer() {
+        let items: Vec<Item> = (0..20).map(|i| Item::new(format!("row {i}"), Mark::None, true)).collect();
+        let total = rows(&items).1;
+        let visible = 200.0;
+        let at = |scroll: f32, y: f32| pick(&items, visible, scroll, 100.0, y);
+        assert_eq!(at(0.0, PAD + TITLE_H + 5.0), Some(0));
+        assert_eq!(at(0.0, 5.0), None, "the title is not a row");
+        assert_eq!(at(0.0, visible - 2.0), None, "nor the margin under the last visible row");
+        assert_eq!(at(ROW_H * 3.0, PAD + TITLE_H + 5.0), Some(3), "scrolled three rows");
+        assert!(total > visible + ROW_H * 5.0);
     }
 
     #[test]

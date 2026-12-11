@@ -1877,6 +1877,17 @@ mod preview {
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
 
+    /// A list taller than the window, scrolled by `scroll` DIPs.
+    pub fn render_picker_scrolled(scale: f32, scroll: f32) -> (u32, u32, Vec<u8>) {
+        use crate::picker::{Item, Mark, Scene as PickerScene, SHADOW, W};
+        let items: Vec<Item> = (1..=24).map(|i| Item::new(format!("App number {i}"), if i % 5 == 0 { Mark::Check } else { Mark::None }, true)).collect();
+        let height = 280.0;
+        let (w, h) = (((W + 2.0 * SHADOW) * scale) as u32, ((height + 2.0 * SHADOW) * scale) as u32);
+        let gfx = Gfx::new(None, w, h, scale).expect("gfx");
+        gfx.render_picker(&PickerScene { title: "Hide behind these apps", items: &items, hover: Some(3), visible: height, scroll, open: 1.0 }, scale).expect("render");
+        (w, h, gfx.snapshot(w, h).expect("snapshot"))
+    }
+
     /// The list of choices (the apps to hide behind), with one row under the pointer.
     pub fn render_picker(scale: f32, hover: Option<usize>) -> (u32, u32, Vec<u8>) {
         use crate::picker::{Item, Mark, Scene as PickerScene, SHADOW, W, rows};
@@ -1891,7 +1902,7 @@ mod preview {
         let height = rows(&items).1;
         let (w, h) = (((W + 2.0 * SHADOW) * scale) as u32, ((height + 2.0 * SHADOW) * scale) as u32);
         let gfx = Gfx::new(None, w, h, scale).expect("gfx");
-        gfx.render_picker(&PickerScene { title: "Hide behind these apps", items: &items, hover, open: 1.0 }, scale).expect("render");
+        gfx.render_picker(&PickerScene { title: "Hide behind these apps", items: &items, hover, visible: height, scroll: 0.0, open: 1.0 }, scale).expect("render");
         (w, h, gfx.snapshot(w, h).expect("snapshot"))
     }
 
@@ -2196,6 +2207,7 @@ mod preview {
         }
         shots.push(("settings", render_settings(2.0, None)));
         shots.push(("picker", render_picker(2.0, Some(2))));
+        shots.push(("picker_scrolled", render_picker_scrolled(2.0, 300.0)));
         {
             use crate::installer::{Btn, Job, Model, Screen};
             use crate::setup::Situation;
