@@ -237,6 +237,15 @@ pub fn preview_launch(on: bool) {
     TYPING.with(|t| *t.borrow_mut() = on.then(|| crate::settings::TextEdit::new("")));
 }
 
+/// A list that opens at the pointer takes the mouse capture, which the island takes for the pointer having left and
+/// folds. Once the list is done the island stays open, as it was.
+fn keep_open_after_list() {
+    with_island(|i| {
+        i.hovered = true;
+        i.hover_lock = false;
+    });
+}
+
 /// Whether the pointer is over the window's own shape (the island), not only inside its canvas.
 fn pointer_on(hwnd: HWND) -> bool {
     unsafe {
@@ -1096,6 +1105,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                                 end_typing_with(hwnd, false);
                                 let picked = crate::chats::choose_prompt();
                                 SWALLOW_UP.set(GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0);
+                                keep_open_after_list();
                                 if let Some(request) = picked
                                     && crate::chats::ask_about(request, &text)
                                 {
@@ -1223,6 +1233,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             // The list reads the keyboard itself, so a search being typed lets go of it first.
                             end_typing_with(hwnd, false);
                             let picked = crate::quiet::choose_snooze(crate::quiet::snoozed());
+                            keep_open_after_list();
                             // Only a press that closed it has a release still to come; a key did not.
                             SWALLOW_UP.set(GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0);
                             if let Some(choice) = picked {
@@ -1390,6 +1401,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     if let Some(entry) = crate::history::at(i).filter(|e| !e.notice.app.trim().is_empty()) {
                         end_typing_with(hwnd, false);
                         crate::rules::choose_for_app(&entry.notice.app);
+                        keep_open_after_list();
                         // The list closes on a press of either button; its release must not click what is under it.
                         SWALLOW_UP.set(GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0);
                         SWALLOW_RIGHT_UP.set(GetAsyncKeyState(i32::from(VK_RBUTTON.0)) < 0);
