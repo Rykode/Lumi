@@ -46,11 +46,11 @@ impl Gfx {
             let ink = if running && i == 2 { accent } else { ds::TEXT_2 };
             self.text_at(&utf16(line), &fonts.label, ink, a, o.at(text_x, c.y + 92.0 + i as f32 * 21.0), Align::Left);
         }
-        for (card, label, target) in [(layout::phone_toggle(), if running { "Turn off" } else { "Turn on" }, 3usize), (layout::phone_new_code(), "New code", 4)] {
-            if target == 4 && !running {
+        for (card, label, tool) in [(layout::phone_toggle(), if running { "Turn off" } else { "Turn on" }, RowTool::Reveal), (layout::phone_new_code(), "New code", RowTool::Delete)] {
+            if tool == RowTool::Delete && !running {
                 continue;
             }
-            let t = layout::Target::RowTool(RowTool::Copy, target);
+            let t = layout::Target::RowTool(tool, 5);
             let hot = Self::hover_of(scene, t);
             self.fill_round(o.at(card.x, card.y), (card.w * scale, card.h * scale), ds::R_CONTROL * scale, Self::mix3(ds::SURFACE_UP, ds::SURFACE_SEL, hot), a);
             self.text_at(&utf16(label), &fonts.side_text, Self::mix3(ds::TEXT_2, ds::TEXT, hot), a, o.at(card.x + card.w / 2.0, card.y + card.h / 2.0 + 4.5), Align::Center);
@@ -84,7 +84,7 @@ impl Gfx {
         };
         let clear = layout::clip_clear();
         let phone = layout::phone_button();
-        let hot = Self::hover_of(scene, layout::Target::RowTool(RowTool::Copy, 2));
+        let hot = Self::hover_of(scene, layout::Target::RowTool(RowTool::Copy, 5));
         let live = crate::phone::running();
         self.fill_round(o.at(phone.x, phone.y), (phone.w * scale, phone.h * scale), ds::R_CONTROL * scale, Self::mix3(if panel { ds::SURFACE_SEL } else { ds::SURFACE_UP }, ds::SURFACE_SEL, hot), a);
         self.text_at(&utf16("Phone"), &fonts.side_text, if live { accent } else { Self::mix3(ds::TEXT_2, ds::TEXT, hot.max(if panel { 1.0 } else { 0.0 })) }, a, o.at(phone.x + phone.w / 2.0, phone.y + phone.h / 2.0 + 4.5), Align::Center);

@@ -268,7 +268,8 @@ fn from_celsius(c: f64, code: f64) -> f64 {
 fn split_conversion(text: &str) -> Option<(f64, String, String)> {
     let text = text.trim().to_lowercase();
     let words: Vec<&str> = text.split_whitespace().collect();
-    let joiner = words.iter().position(|w| matches!(*w, "to" | "in" | "as" | "into" | "="))?;
+    // "in" right after the number is the unit (5 in to cm), not the word between the two.
+    let joiner = words.iter().enumerate().position(|(at, w)| at >= 1 && matches!(*w, "to" | "in" | "as" | "into" | "=") && !(*w == "in" && words[..at].iter().all(|x| x.parse::<f64>().is_ok())))?;
     let (left, right) = (&words[..joiner], &words[joiner + 1..]);
     if left.is_empty() || right.is_empty() {
         return None;
@@ -497,12 +498,13 @@ pub enum Command {
     EmptyBin,
 }
 
-pub const COMMANDS: &[(Command, &str, &str)] = &[
-    (Command::Lock, "lock", "Lock the PC"),
-    (Command::Sleep, "sleep", "Put the PC to sleep"),
-    (Command::ToggleMute, "mute", "Mute or unmute the sound"),
-    (Command::ToggleDark, "dark mode", "Switch between dark and light mode"),
-    (Command::EmptyBin, "empty recycle bin", "Empty the recycle bin"),
+/// A command, its name, what it does, and the words that find it.
+pub const COMMANDS: &[(Command, &str, &str, &[&str])] = &[
+    (Command::Lock, "lock", "Lock the PC", &["lock"]),
+    (Command::Sleep, "sleep", "Put the PC to sleep", &["sleep", "suspend"]),
+    (Command::ToggleMute, "mute", "Mute or unmute the sound", &["mute", "unmute", "silence"]),
+    (Command::ToggleDark, "dark mode", "Switch between dark and light mode", &["dark", "light", "theme", "night"]),
+    (Command::EmptyBin, "empty recycle bin", "Empty the recycle bin", &["empty", "recycle", "bin", "trash"]),
 ];
 
 impl Command {
@@ -526,17 +528,23 @@ impl Command {
     }
 }
 
-/// The commands a text asks for: the words typed are the start of the command's name or of one of its words.
+/// The commands a text asks for: what is typed starts the command's name or one of the words that find it. The
+/// words of the description do not count, or a word like "the" would match them all.
 fn commands_for(text: &str) -> Vec<(Command, &'static str)> {
     let t = text.trim().to_lowercase();
     if t.len() < 3 {
         return Vec::new();
     }
-    COMMANDS
-        .iter()
-        .filter(|(_, name, about)| name.starts_with(&t) || about.to_lowercase().split_whitespace().any(|w| w.starts_with(&t)) || (t == "dark" || t == "light") && name.contains("dark"))
-        .map(|(c, _, about)| (*c, *about))
-        .collect()
+    COMMANDS.iter().filter(|(_, name, _, words)| {
+            // Every word typed starts a word of the name or one of the words that find the command.
+            name.starts_with(&t) || t.split_whitespace().all(|typed| words.iter().copied().any(|w| w == typed || (typed.len() >= 4 && w.starts_with(typed))))
+        }).map(|(c, _, about, _)| (*c, *about)).collect()
+}
+
+/// The rows for commands. They go under the apps and files, so a command is never what Enter picks when an app
+/// has the name that was typed.
+pub fn command_rows(text: &str) -> Vec<Entry> {
+    commands_for(text).into_iter().map(|(command, about)| row("command", about.to_string(), command.key(), if command.asks_first() { "Press Enter twice" } else { "Enter runs it" })).collect()
 }
 
 fn toggle_dark() {
@@ -693,9 +701,6 @@ pub fn answers(text: &str, at: Instant) -> Vec<Entry> {
         None => {}
     }
     out.extend(crate::plugins::rows(text));
-    for (command, about) in commands_for(text) {
-        out.push(row("command", about.to_string(), command.key(), if command.asks_first() { "Press Enter twice" } else { "Enter runs it" }));
-    }
     out
 }
 
@@ -746,6 +751,8 @@ mod tests {
         assert_eq!(convert_units("1 gib to mib").map(|c| c.0), Some("1024 MiB".into()));
         assert_eq!(convert_units("90 min to h").map(|c| c.0), Some("1.5 h".into()));
         assert_eq!(convert_units("60 mph to km/h").map(|c| c.0), Some("96.5606 km/h".into()));
+        assert_eq!(convert_units("5 in to cm").map(|c| c.0), Some("12.7 cm".into()), "in as the unit");
+        assert_eq!(convert_units("12.7 cm in in").map(|c| c.0), Some("5 in".into()), "and as the word between");
         assert_eq!(convert_units("5 kg to km"), None, "a mass is not a length");
         assert_eq!(convert_units("hello to world"), None);
     }
@@ -804,7 +811,13 @@ mod tests {
         assert_eq!(commands_for("loc").first().map(|c| c.0), Some(Command::Lock));
         assert_eq!(commands_for("dark").first().map(|c| c.0), Some(Command::ToggleDark));
         assert_eq!(commands_for("recycle").first().map(|c| c.0), Some(Command::EmptyBin));
+        assert_eq!(commands_for("recycle bin").first().map(|c| c.0), Some(Command::EmptyBin), "several words");
+        assert_eq!(commands_for("empty bin").first().map(|c| c.0), Some(Command::EmptyBin));
+        assert!(commands_for("lock screen").is_empty() || commands_for("lock screen").iter().all(|c| c.0 != Command::EmptyBin));
         assert!(commands_for("lo").is_empty(), "two letters are not enough");
+        for common in ["the", "and", "put", "mode", "switch", "between", "pc", "sound"] {
+            assert!(commands_for(common).is_empty(), "{common} is not a command");
+        }
         assert!(Command::EmptyBin.asks_first() && !Command::Lock.asks_first());
         assert_eq!(Command::from_key("dark"), Some(Command::ToggleDark));
     }

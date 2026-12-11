@@ -474,9 +474,10 @@ impl Target {
             Hit::ChatGrip => Target::AgentCard,
             Hit::ClipAsk(i) => Target::RowTool(RowTool::Reveal, i),
             Hit::ChatCopy => Target::RowTool(RowTool::Copy, 1),
-            Hit::PhoneOpen => Target::RowTool(RowTool::Copy, 2),
-            Hit::PhoneToggle => Target::RowTool(RowTool::Copy, 3),
-            Hit::PhoneNewCode => Target::RowTool(RowTool::Copy, 4),
+            // The last slot of tools no list of rows reaches on this page, so no row lights with them.
+            Hit::PhoneOpen => Target::RowTool(RowTool::Copy, 5),
+            Hit::PhoneToggle => Target::RowTool(RowTool::Reveal, 5),
+            Hit::PhoneNewCode => Target::RowTool(RowTool::Delete, 5),
         }
     }
 }
@@ -764,8 +765,9 @@ pub struct Shown {
     pub launch_rows: usize,
     /// How many Alerts rows are drawn.
     pub alert_rows: usize,
-    /// Whether the Files page shows the phone panel instead of its list.
+    /// Whether the Files page shows the phone panel instead of its list, and whether the link is on.
     pub phone_panel: bool,
+    pub phone_on: bool,
     /// How many chats there are, for the chips of the Chats page.
     pub chats: usize,
     /// Whether the newest answer on the Chats page has code in it.
@@ -820,7 +822,8 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             if phone_toggle().contains(dx, dy) {
                 return Some(Hit::PhoneToggle);
             }
-            return phone_new_code().contains(dx, dy).then_some(Hit::PhoneNewCode);
+            // New code is only drawn while the link is on.
+            return (shown.phone_on && phone_new_code().contains(dx, dy)).then_some(Hit::PhoneNewCode);
         }
         if shown.shelf_rows > 0 && clip_clear().contains(dx, dy) {
             return Some(Hit::ShelfClear);
@@ -1089,6 +1092,7 @@ mod tests {
         alert_rows: 0,
         chats: 0,
         phone_panel: false,
+        phone_on: false,
         chat_code: false,
         agent_reload: true,
         shelf_rows: 0,

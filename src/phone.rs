@@ -5,7 +5,7 @@
 //! clipboard history.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -246,6 +246,8 @@ pub fn clear_after_restart() {
 pub fn start(window: HWND) {
     WINDOW.store(window.0 as isize, Ordering::Relaxed);
     if RUNNING.swap(true, Ordering::SeqCst) {
+        // Switched off and on again before the server has stopped: it simply goes on.
+        STOP.store(false, Ordering::SeqCst);
         return;
     }
     STOP.store(false, Ordering::SeqCst);
@@ -267,7 +269,8 @@ pub fn start(window: HWND) {
                     }
                     std::thread::spawn(move || {
                         let _ = stream.set_nonblocking(false);
-                        let _ = serve(stream, peer.ip());
+                        // A request that panics must not keep its place taken.
+                        let _ = std::panic::catch_unwind(|| serve(stream, peer.ip()));
                         BUSY.fetch_sub(1, Ordering::SeqCst);
                     });
                 }
@@ -305,12 +308,14 @@ fn percent_decode(text: &str) -> String {
     while i < b.len() {
         match b[i] {
             b'%' if i + 2 < b.len() => {
-                match u8::from_str_radix(&text[i + 1..i + 3], 16) {
-                    Ok(v) => {
-                        out.push(v);
+                // Read as bytes: the two after the percent sign may be the start of a multi-byte character.
+                let hex = |c: u8| (c as char).to_digit(16);
+                match (hex(b[i + 1]), hex(b[i + 2])) {
+                    (Some(hi), Some(lo)) => {
+                        out.push((hi * 16 + lo) as u8);
                         i += 3;
                     }
-                    Err(_) => {
+                    _ => {
                         out.push(b'%');
                         i += 1;
                     }
@@ -401,25 +406,39 @@ fn offer_id(path: &Path) -> String {
     format!("{:x}", h.finish())
 }
 
+/// The request head as text with CRLF line ends. None when it is too long, too slow or cut off.
+fn read_head(reader: &mut impl Read) -> Option<String> {
+    let started = std::time::Instant::now();
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut one = [0u8; 1];
+    loop {
+        if bytes.len() >= MAX_HEAD || started.elapsed() > Duration::from_secs(15) {
+            return None;
+        }
+        if reader.read(&mut one).ok()? == 0 {
+            return None;
+        }
+        if one[0] != b'\r' {
+            bytes.push(one[0]);
+        }
+        if bytes.ends_with(b"\n\n") {
+            break;
+        }
+    }
+    Some(String::from_utf8_lossy(&bytes).replace('\n', "\r\n"))
+}
+
 fn serve(mut stream: TcpStream, peer: IpAddr) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(8)))?;
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     if !is_private(peer) {
         return respond(&mut stream, "403 Forbidden", "text/plain", b"This address is not on the local network.", "");
     }
     let mut reader = BufReader::new(stream.try_clone()?);
-    // The head, line by line, up to its blank line.
-    let mut raw = String::new();
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 || raw.len() + line.len() > MAX_HEAD {
-            return Ok(());
-        }
-        raw.push_str(&line.replace('\n', "\r\n").replace("\r\r\n", "\r\n"));
-        if line == "\r\n" || line == "\n" {
-            break;
-        }
-    }
+    // The head, a byte at a time up to its blank line, within a size and a time that cannot be stretched.
+    let Some(raw) = read_head(&mut reader) else {
+        return Ok(());
+    };
     let Some(head) = parse_head(raw.trim_end_matches("\r\n")) else {
         return respond(&mut stream, "400 Bad Request", "text/plain", b"Bad request", "");
     };
@@ -469,8 +488,7 @@ fn serve(mut stream: TcpStream, peer: IpAddr) -> std::io::Result<()> {
             if free_space(&folder).is_some_and(|free| free < head.length.saturating_add(KEEP_FREE)) {
                 return respond(&mut stream, "507 Insufficient Storage", "text/plain", b"Not enough free space on the PC", "");
             }
-            let target = unique_path(&folder, &name);
-            let mut out = std::fs::File::create(&target)?;
+            let (mut out, target) = create_unique(&folder, &name)?;
             let copied = std::io::copy(&mut reader.by_ref().take(head.length), &mut out);
             drop(out);
             if copied.as_ref().map_or(true, |n| *n != head.length) {
@@ -485,6 +503,28 @@ fn serve(mut stream: TcpStream, peer: IpAddr) -> std::io::Result<()> {
     }
 }
 
+/// Creates the file for an upload, with a number added to the name if it is taken: two uploads of one name each
+/// get a file of their own, because the creation fails when the file is already there.
+fn create_unique(folder: &Path, name: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
+    for attempt in 0..10_000 {
+        let path = if attempt == 0 { folder.join(name) } else { unique_name(folder, name, attempt + 1) };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((file, path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("no free name"))
+}
+
+fn unique_name(folder: &Path, name: &str, n: u32) -> PathBuf {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => folder.join(format!("{stem} ({n}).{ext}")),
+        _ => folder.join(format!("{name} ({n})")),
+    }
+}
+
+#[cfg(test)]
 fn unique_path(folder: &Path, name: &str) -> PathBuf {
     let first = folder.join(name);
     if !first.exists() {
@@ -669,6 +709,34 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "x").unwrap();
         assert_eq!(unique_path(&dir, "a.txt"), dir.join("a (2).txt"));
         assert_eq!(unique_path(&dir, "b.txt"), dir.join("b.txt"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_request_cannot_make_the_server_panic_or_hold_it_for_ever() {
+        assert_eq!(percent_decode("%aé"), "%aé", "a percent sign before a multi-byte character is left alone");
+        assert_eq!(percent_decode("%e4%b8%ad"), "\u{4e2d}");
+        assert_eq!(percent_decode("100%"), "100%");
+        let port = serve_on_loopback();
+        assert!(ask(port, "GET /api/state?x=%aé HTTP/1.1\r\n\r\n".as_bytes()).starts_with("HTTP/1.1 401"));
+        // A head with no end is dropped at the size limit, not read for ever.
+        let long = format!("GET /{} HTTP/1.1", "a".repeat(MAX_HEAD * 2));
+        assert_eq!(ask(port, long.as_bytes()), "");
+        assert!(read_head(&mut "GET / HTTP/1.1\r\nHost: x\r\n\r\n".as_bytes()).is_some());
+        assert!(read_head(&mut "GET / HTTP/1.1\r\n".as_bytes()).is_none(), "cut off");
+    }
+
+    #[test]
+    fn two_uploads_of_one_name_get_two_files() {
+        let dir = std::env::temp_dir().join(format!("lumi-phone-create-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_a, first) = create_unique(&dir, "image.jpg").unwrap();
+        let (_b, second) = create_unique(&dir, "image.jpg").unwrap();
+        let (_c, third) = create_unique(&dir, "noext").unwrap();
+        let (_d, fourth) = create_unique(&dir, "noext").unwrap();
+        assert_eq!((first.file_name().unwrap(), second.file_name().unwrap()), ("image.jpg".as_ref(), "image (2).jpg".as_ref()));
+        assert_eq!((third.file_name().unwrap(), fourth.file_name().unwrap()), ("noext".as_ref(), "noext (2)".as_ref()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

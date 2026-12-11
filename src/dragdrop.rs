@@ -58,7 +58,9 @@ fn text_in(data: &IDataObject) -> Option<String> {
         let global = medium.u.hGlobal;
         let p = windows::Win32::System::Memory::GlobalLock(global) as *const u16;
         let text = (!p.is_null()).then(|| {
-            let len = (0..).take_while(|&i| *p.add(i) != 0).count();
+            // Never past what the drag source gave, whether or not it ended the text.
+            let room = windows::Win32::System::Memory::GlobalSize(global) / 2;
+            let len = (0..room).take_while(|&i| *p.add(i) != 0).count();
             String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
         });
         let _ = windows::Win32::System::Memory::GlobalUnlock(global);

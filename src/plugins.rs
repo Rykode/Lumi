@@ -165,12 +165,13 @@ fn run_for_line(plugin: &Plugin) -> String {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         use std::io::Read;
-        let mut text = String::new();
+        // Bytes, then made into text: the console's own code page is not always UTF-8.
+        let mut bytes = Vec::new();
         if let Some(out) = stdout {
-            let _ = out.take(4096).read_to_string(&mut text);
+            let _ = out.take(4096).read_to_end(&mut bytes);
         }
         let _ = child.wait();
-        let _ = tx.send(text);
+        let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
     });
     match rx.recv_timeout(PATIENCE) {
         Ok(text) => text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(80).collect(),
@@ -264,7 +265,7 @@ pub fn run_named(name: &str) {
     let Some(plugin) = found else { return };
     if plugin.window {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd").args(["/C", "start", "", "cmd", "/K"]).raw_arg(&plugin.run).creation_flags(0x0800_0000).spawn();
+        let _ = std::process::Command::new("cmd").args(["/C", "start", "", "cmd", "/K"]).raw_arg(format!("\"{}\"", plugin.run)).creation_flags(0x0800_0000).spawn();
         return;
     }
     STORE.with(|s| {
@@ -317,6 +318,12 @@ mod tests {
         finish("Cmd", "");
         assert!(collect().is_empty(), "but not when it printed nothing");
         set_for_tests(Vec::new());
+    }
+
+    #[test]
+    fn output_that_is_not_utf8_is_still_read() {
+        let plugin = Plugin { name: "t".into(), run: "cmd /C echo caf\u{e9}".into(), every: None, window: false };
+        assert!(run_for_line(&plugin).starts_with("caf"), "{}", run_for_line(&plugin));
     }
 
     #[test]

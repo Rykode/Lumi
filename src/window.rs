@@ -419,6 +419,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             launch_rows: crate::launcher::state::results().len(),
             alert_rows: if i.page == dashboard::Page::Alerts { crate::history::visible_rows() } else { 0 },
             phone_panel: i.page == dashboard::Page::Files && PHONE_PANEL.get(),
+            phone_on: crate::phone::running(),
             chats: if i.page == dashboard::Page::Chats { crate::chats::count() } else { 0 },
             chat_code: i.page == dashboard::Page::Chats && crate::chats::code_on_show().is_some(),
             agent_reload: i.page == dashboard::Page::Agents
@@ -798,7 +799,7 @@ pub fn apply_region(hwnd: HWND, shapes: &[Vec<(f32, f32)>]) {
 
 const HOTKEY_TOGGLE: i32 = 1;
 const HOTKEY_ESC: i32 = 2;
-/// Ctrl+Alt+Q opens a fresh chat with the message field ready, whenever the open-or-fold hotkey is on.
+/// Ctrl+Alt+Shift+Q (not Ctrl+Alt+Q, which is AltGr+Q: it types @ on some keyboards) opens a fresh chat with the message field ready, whenever the open-or-fold hotkey is on.
 const HOTKEY_ASK: i32 = 3;
 
 /// A chosen key combination (Ctrl+Alt+Space at first) opens or folds the island from anywhere; Esc folds it, but is only claimed while the
@@ -809,7 +810,7 @@ pub fn sync_hotkeys(hwnd: HWND, toggle: Option<u8>, esc: bool) {
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ESC);
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ASK);
         if toggle.is_some() {
-            let _ = RegisterHotKey(Some(hwnd), HOTKEY_ASK, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, u32::from(b'Q'));
+            let _ = RegisterHotKey(Some(hwnd), HOTKEY_ASK, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'Q'));
         }
         if let Some(combo) = toggle {
             let (mods, key) = match combo {
@@ -1018,6 +1019,13 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             }
                             CLIP_TICK.set(true);
                         }
+                        // The Ask zone of a picture's row has no button: it is the row, which copies it.
+                        Some(Hit::ClipAsk(i)) if crate::clipboard::resolve(i).is_some_and(|e| crate::clipboard::text_of(e).is_none()) => {
+                            if let Some(entry) = crate::clipboard::resolve(i) {
+                                crate::clipboard::copy_back(hwnd, entry);
+                            }
+                            CLIP_TICK.set(true);
+                        }
                         Some(Hit::ClipAsk(i)) => {
                             if let Some(entry) = crate::clipboard::resolve(i)
                                 && let Some(text) = crate::clipboard::text_of(entry)
@@ -1160,8 +1168,10 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             }
                         }
                         Some(Hit::LaunchRow(i)) => {
-                            crate::launcher::state::launch_result(i);
-                            end_typing_with(hwnd, false);
+                            if crate::launcher::state::launch_result(i) {
+                                end_typing_with(hwnd, false);
+                            }
+                            TYPING_TICK.set(true);
                         }
                         Some(Hit::LaunchPin(i)) => {
                             if crate::launcher::state::pin_or_open(i) {
@@ -1350,8 +1360,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         TYPING_TICK.set(true);
                     }
                     VK_RETURN if FIELD.get() == Field::Launch => {
-                        if !crate::launcher::state::results().is_empty() {
-                            crate::launcher::state::launch_selected();
+                        if !crate::launcher::state::results().is_empty() && crate::launcher::state::launch_selected() {
                             end_typing_with(hwnd, false);
                         }
                     }

@@ -238,24 +238,21 @@ pub fn results() -> Vec<Entry> {
     found.sort_by_key(|f| std::cmp::Reverse(f.0));
     // Answers, timers and commands go above the apps and files, and are worked out again every time: a countdown
     // changes with the clock.
-    let mut ahead = crate::instant::answers(&query, std::time::Instant::now());
-    ahead.truncate(LAUNCH_ROWS);
-    let room = LAUNCH_ROWS - ahead.len();
-    let found: Vec<Entry> = found.into_iter().take(room).map(|(_, e)| e).collect();
+    let found: Vec<Entry> = found.into_iter().take(LAUNCH_ROWS).map(|(_, e)| e).collect();
     let version = FILE.with(|f| f.borrow().version.load(Ordering::SeqCst));
-    let (answer_rows, files_and_apps) = (ahead, found);
-    CACHE.with(|c| *c.borrow_mut() = Some((generation, query.clone(), with_files, version, files_and_apps.clone())));
-    let mut all = answer_rows;
-    all.extend(files_and_apps);
-    all
+    CACHE.with(|c| *c.borrow_mut() = Some((generation, query.clone(), with_files, version, found.clone())));
+    with_instants(&query, found)
 }
 
-/// The rows for the text typed, above what the search found (which was cut to leave room for them when it was made).
+/// The rows for the text typed: answers, timers and plugins above what the search found, commands under it (each
+/// keeps a place).
 fn with_instants(query: &str, found: Vec<Entry>) -> Vec<Entry> {
     let mut all = crate::instant::answers(query, std::time::Instant::now());
     all.truncate(LAUNCH_ROWS);
-    let room = LAUNCH_ROWS - all.len();
+    let commands: Vec<Entry> = crate::instant::command_rows(query).into_iter().take(LAUNCH_ROWS.saturating_sub(all.len())).collect();
+    let room = LAUNCH_ROWS - all.len() - commands.len();
     all.extend(found.into_iter().take(room));
+    all.extend(commands);
     all
 }
 
@@ -283,24 +280,27 @@ pub fn move_selection(delta: i32) {
     SELECTED.set((SELECTED.get() as i32 + delta).rem_euclid(count) as usize);
 }
 
-pub fn launch_result(i: usize) {
+/// Opens result `i`. False when it only asked to be confirmed (a command that asks first keeps the text, so the
+/// second Enter finds the same row and the field stays).
+pub fn launch_result(i: usize) -> bool {
     if let Some(entry) = results().get(i) {
         if entry.kind == Kind::Instant {
-            // A command that asks first keeps the text, so the second Enter finds the same row.
             if crate::instant::dispatch(&entry.target, std::time::Instant::now(), HWND(WAKE.load(Ordering::SeqCst) as *mut _)) {
                 refresh();
                 set_query("");
+                return true;
             }
-            return;
+            return false;
         }
         launch::open(&entry.target);
         refresh();
         set_query("");
     }
+    true
 }
 
-pub fn launch_selected() {
-    launch_result(selected());
+pub fn launch_selected() -> bool {
+    launch_result(selected())
 }
 
 /// Pins result `i`, or unpins it if it is pinned. Only apps are pinned.
@@ -318,18 +318,12 @@ pub fn toggle_pin(i: usize) {
 /// Whether it opened something.
 pub fn pin_or_open(i: usize) -> bool {
     match results().get(i).map(|e| e.kind) {
-        Some(Kind::File) => {
-            launch_result(i);
-            true
-        }
+        Some(Kind::File) => launch_result(i),
         Some(Kind::App) => {
             toggle_pin(i);
             false
         }
-        Some(Kind::Instant) => {
-            launch_result(i);
-            true
-        }
+        Some(Kind::Instant) => launch_result(i),
         None => false,
     }
 }
