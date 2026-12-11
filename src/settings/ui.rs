@@ -153,6 +153,7 @@ pub enum Control {
     NoticeSecs,
     NoticeStack,
     NoticePulse,
+    ClearPrivate,
     QuietOn,
     QuietFrom,
     QuietUntil,
@@ -251,13 +252,14 @@ impl Control {
             Control::NoticeSecs => (r::NOTICE_SECS, " s"),
             Control::NoticeStack => (r::NOTICE_STACK, ""),
             Control::NoticePulse => (r::NOTICE_PULSE, "%"),
+            Control::ClearPrivate => (r::CLEAR_PRIVATE, " s"),
             Control::QuietFrom | Control::QuietUntil => (r::QUIET_HOUR, ":00"),
             _ => return None,
         };
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 94] = [
+    pub const ALL: [Control; 95] = [
         Control::TabLook,
         Control::TabDisplay,
         Control::TabBehavior,
@@ -303,6 +305,7 @@ impl Control {
         Control::NoticeSecs,
         Control::NoticeStack,
         Control::NoticePulse,
+        Control::ClearPrivate,
         Control::QuietOn,
         Control::QuietFrom,
         Control::QuietUntil,
@@ -361,7 +364,7 @@ impl Control {
     /// How much the control scales when pressed (nothing on hover).
     fn swell(self) -> (f32, f32) {
         match self {
-            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave | Control::Hue | Control::Speed | Control::NoticeSecs | Control::NoticeStack | Control::NoticePulse | Control::QuietFrom | Control::QuietUntil => (0.0, 0.0),
+            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave | Control::Hue | Control::Speed | Control::NoticeSecs | Control::NoticeStack | Control::NoticePulse | Control::ClearPrivate | Control::QuietFrom | Control::QuietUntil => (0.0, 0.0),
             // A hair above rest: not a size change, a level the drawing reads as how much the pointer is on it.
             _ => (0.001, -0.03),
         }
@@ -491,7 +494,7 @@ const WIDGETS: &[Band] = &[&[
             "Weather",
             &[("Temperature", Widget::Segmented(Control::Celsius, "\u{b0}C", Control::Fahrenheit, "\u{b0}F")), ("City", Widget::Button(Control::City, "Change"))],
         ),
-        ("Clipboard", &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Paste when clicked", Widget::Toggle(Control::PasteClick)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear"))]),
+        ("Clipboard", &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Paste when clicked", Widget::Toggle(Control::PasteClick)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear")), ("Wipe passwords after", Widget::Slider(Control::ClearPrivate))]),
     ],
     &[(
         "Google Calendar",
@@ -773,6 +776,7 @@ impl View {
             Control::NoticeSecs => s.notice_secs,
             Control::NoticeStack => s.notice_stack,
             Control::NoticePulse => s.notice_pulse,
+            Control::ClearPrivate => s.clear_private,
             Control::QuietFrom => s.quiet_from,
             Control::QuietUntil => s.quiet_until,
             _ => 0,

@@ -351,6 +351,7 @@ fn drag_slider(control: Control, lparam: LPARAM) {
         Control::NoticeSecs => s.notice_secs = value,
         Control::NoticeStack => s.notice_stack = value,
         Control::NoticePulse => s.notice_pulse = value,
+        Control::ClearPrivate => s.clear_private = value,
         Control::QuietFrom => s.quiet_from = value,
         Control::QuietUntil => s.quiet_until = value,
         // Moving the hue picks the custom colour.

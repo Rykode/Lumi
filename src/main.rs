@@ -379,6 +379,7 @@ fn main() -> Result<()> {
             // An answer came in, or a second went by: the chats take in replies and let go of old ones, and the
             // page redraws its countdown.
             if window::CHAT_TICK.replace(false) {
+                clipboard::clear_private_copy(hwnd, settings::get().clear_private, Instant::now());
                 instant::finish_timers(Instant::now());
                 let changed = chats::apply_replies() | chats::expire(chats::now_secs());
                 redraw |= changed || with_island(|i| i.expanded() && i.page == dashboard::Page::Chats);

@@ -157,7 +157,7 @@ impl Gfx {
             let (head, tail) = if clipboard::query().trim().is_empty() {
                 ("Nothing copied yet".to_string(), "Text and pictures you copy show up here".to_string())
             } else {
-                ("No matches".to_string(), format!("Nothing copied has \u{201c}{}\u{201d} in it", clipboard::query().trim()))
+                ("No matches".to_string(), format!("Nothing copied has \u{201c}{}\u{201d} in it. Enter keeps it as a snippet", clipboard::query().trim()))
             };
             let tail = self.fit_text(&tail, &fonts.label, c.w - 48.0, scale);
             self.text_at(&utf16(&head), &fonts.date, white, a, o.at(middle, c.y + 118.0), Align::Center);

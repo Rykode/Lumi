@@ -254,6 +254,22 @@ pub fn resolve(row: usize) -> Option<usize> {
     with_history(|h| h.filtered(&query).get(first + row).copied())
 }
 
+/// Keeps typed text as a pinned snippet, at the top of the list. False for blank text or a text that is one already.
+pub fn add_snippet(text: &str) -> bool {
+    let text: String = text.trim().chars().take(MAX_CHARS).collect();
+    if text.is_empty() {
+        return false;
+    }
+    with_history(|h| {
+        if h.clips.iter().any(|c| c.pinned && c.text == text) {
+            return false;
+        }
+        h.insert_top(Clip { text, at: Instant::now(), pinned: true, image: None });
+        save_pins(&h.pinned_texts());
+        true
+    })
+}
+
 pub fn toggle_pin(i: usize) {
     with_history(|h| {
         h.toggle_pin(i);
@@ -406,6 +422,8 @@ fn read_content(hwnd: HWND, pictures: bool) -> Option<Content> {
     }
     let content = unsafe {
         if private_copy() {
+            // What a password manager put there is left out of the history and cleared after a while.
+            PRIVATE.set(Some((GetClipboardSequenceNumber(), Instant::now())));
             None
         } else if IsClipboardFormatAvailable(TEXT).is_ok() {
             GetClipboardData(TEXT).ok().and_then(|handle| {
@@ -444,6 +462,31 @@ fn read_content(hwnd: HWND, pictures: bool) -> Option<Content> {
         let _ = CloseClipboard();
     }
     content
+}
+
+thread_local! {
+    /// The change count of the clipboard when a password manager last filled it, and when.
+    static PRIVATE: Cell<Option<(u32, Instant)>> = const { Cell::new(None) };
+}
+
+/// Empties the clipboard once a copy a password manager made has been there for `secs` seconds, unless something
+/// else was copied since. 0 seconds means never.
+pub fn clear_private_copy(hwnd: HWND, secs: u16, now: Instant) {
+    let Some((seq, at)) = PRIVATE.get() else { return };
+    if secs == 0 {
+        PRIVATE.set(None);
+        return;
+    }
+    if now.saturating_duration_since(at).as_secs() < u64::from(secs) {
+        return;
+    }
+    PRIVATE.set(None);
+    unsafe {
+        if GetClipboardSequenceNumber() == seq && open(hwnd) {
+            let _ = EmptyClipboard();
+            let _ = CloseClipboard();
+        }
+    }
 }
 
 /// Whether `text` is a copy worth announcing: not blank, and not what was there before.
@@ -826,5 +869,25 @@ mod tests {
         assert_eq!(ago(3599), "59m");
         assert_eq!(ago(3600), "1h");
         assert_eq!(ago(86400 * 3), "3d");
+    }
+
+    #[test]
+    fn typed_text_is_kept_as_a_pinned_snippet_that_survives_a_restart() {
+        let _guard = crate::appdata_lock();
+        let root = std::env::temp_dir().join(format!("lumi-snippets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        unsafe { std::env::set_var("APPDATA", &root) };
+        with_history(|h| *h = History::default());
+        assert!(!add_snippet("   "), "blank text is not a snippet");
+        assert!(add_snippet("  best regards,\nSaad "));
+        assert!(!add_snippet("best regards,\nSaad"), "the same snippet is not added twice");
+        with_history(|h| {
+            assert_eq!(h.pinned_texts(), ["best regards,\nSaad"]);
+            *h = History::default();
+            h.load_pins(&decode_pins(&std::fs::read_to_string(pins_path().unwrap()).unwrap()));
+            assert_eq!(h.pinned_texts(), ["best regards,\nSaad"], "read back after a restart");
+            *h = History::default();
+        });
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

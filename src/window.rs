@@ -1319,6 +1319,12 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         }
                         end_typing(hwnd);
                     }
+                    VK_RETURN if FIELD.get() == Field::Search && crate::clipboard::visible_count() == 0 && crate::clipboard::add_snippet(&crate::clipboard::query()) => {
+                        // Text that matched nothing was kept as a pinned snippet.
+                        crate::clipboard::set_query("");
+                        CLIP_TICK.set(true);
+                        end_typing(hwnd);
+                    }
                     VK_RETURN if FIELD.get() == Field::Chat => {
                         let text = typing_snapshot().map(|e| e.text()).unwrap_or_default();
                         if crate::chats::send(&text) {
