@@ -925,7 +925,7 @@ pub fn installed() -> Vec<Installed> {
             Some(Installed { chat_made: text.lines().any(|l| l.trim().to_lowercase().replace(' ', "") == "made_by=chat"), file, name })
         })
         .collect();
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|p| p.name.to_lowercase());
     out
 }
 
