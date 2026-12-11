@@ -4,9 +4,14 @@ use crate::dashboard::{Card, notes};
 impl Gfx {
     /// A 1 px outline just inside a card's edge, under the current transform.
     pub(super) fn card_outline(&self, c: &Card, o: Origin, rgb: (f32, f32, f32), alpha: f32) {
+        self.outline_with(c, o, rgb, alpha, self.r_card());
+    }
+
+    /// The same outline with a corner radius of `radius` DIPs, to sit on a smaller shape.
+    pub(super) fn outline_with(&self, c: &Card, o: Origin, rgb: (f32, f32, f32), alpha: f32, radius: f32) {
         let scale = o.scale;
         self.color(rgb, alpha);
-        let radius = self.r_card() * scale;
+        let radius = radius * scale;
         let rim = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F { left: o.at(c.x, 0.0).0 + 0.5, top: o.at(0.0, c.y).1 + 0.5, right: o.at(c.x + c.w, 0.0).0 - 0.5, bottom: o.at(0.0, c.y + c.h).1 - 0.5 },
             radiusX: radius,

@@ -45,7 +45,7 @@ impl Gfx {
                 let on = (k == 1) == right;
                 self.fill_round(o.at(panel.x, panel.y), (panel.w * scale, panel.h * scale), ds::R_ROW * scale, if on { ds::SURFACE_SEL } else { ds::SURFACE_UP }, a);
                 if on {
-                    self.card_outline(&panel, o, accent, a);
+                    self.outline_with(&panel, o, accent, a, ds::R_ROW);
                 }
                 let middle = panel.x + panel.w / 2.0;
                 let ink = if on { ds::TEXT } else { ds::TEXT_2 };
