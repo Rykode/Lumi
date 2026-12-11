@@ -20,8 +20,8 @@ impl Gfx {
             return;
         };
         self.text_at(&utf16("Plugins"), &fonts.greeting, ds::TEXT, a, o.at(c.x + 16.0, c.y + 26.5), Align::Left);
-        if pages.len() > 1 {
-            for (i, p) in pages.iter().take(kit::MAX_PAGES).enumerate() {
+        {
+            for (i, p) in pages.iter().take(kit::MAX_TOTAL_PAGES).enumerate() {
                 let card = layout::plugin_switch(i);
                 let hot = Self::hover_of(scene, layout::Target::RowTool(RowTool::Reveal, i.min(3)));
                 let lit = if i == on { 1.0 } else { 0.0 };
@@ -29,8 +29,6 @@ impl Gfx {
                 let title = self.fit_text(&p.title, &fonts.side_text, card.w - 16.0, scale);
                 self.text_at(&title, &fonts.side_text, Self::mix3(ds::TEXT_2, ds::TEXT, hot.max(lit)), a, o.at(card.x + card.w / 2.0, card.y + card.h / 2.0 + 4.5), Align::Center);
             }
-        } else {
-            self.text_at(&utf16(&page.title), &fonts.label, ds::TEXT_3, a, o.at(c.x + 100.0, c.y + 26.5), Align::Left);
         }
 
         let v = kit::viewport();
@@ -56,7 +54,7 @@ impl Gfx {
                 }
                 Item::Bar(label, value) => {
                     self.fill_round(o.at(x, y), (w * scale, h * scale), ds::R_ROW * scale, ds::SURFACE_UP, a);
-                    let amount = kit::fill(value).trim().trim_end_matches('%').parse::<f32>().unwrap_or(0.0).clamp(0.0, 100.0);
+                    let amount = kit::fill(value).trim().trim_end_matches('%').parse::<f32>().ok().filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 100.0);
                     self.text_at(&self.fit_text(&kit::fill(label), &fonts.side_text, w - 60.0, scale), &fonts.side_text, ds::TEXT_3, a, o.at(x + 12.0, y + 18.0), Align::Left);
                     self.text_at(&utf16(&format!("{amount:.0}%")), &fonts.side_num, ds::TEXT, a, o.at(x + w - 12.0, y + 18.0), Align::Right);
                     let track = (w - 24.0) * scale;

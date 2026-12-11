@@ -135,10 +135,10 @@ pub fn refresh() {
     }
     let Some(dir) = folder() else { return };
     let stamp = stamp_of(&dir);
-    STORE.with(|s| {
+    let changed = STORE.with(|s| {
         let mut s = s.borrow_mut();
         if s.stamp == stamp {
-            return;
+            return false;
         }
         let mut old: Vec<Entryx> = std::mem::take(&mut s.list);
         let mut names: Vec<String> = Vec::new();
@@ -165,8 +165,11 @@ pub fn refresh() {
             })
             .collect();
         s.stamp = stamp;
+        true
     });
-    crate::kit::reload();
+    if changed {
+        crate::kit::reload();
+    }
 }
 
 #[cfg(test)]

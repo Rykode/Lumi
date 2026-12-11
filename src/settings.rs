@@ -427,7 +427,7 @@ pub fn get() -> Settings {
 }
 
 /// The settings as saved, without what an installed theme plugin lays over them.
-fn raw() -> Settings {
+pub fn raw() -> Settings {
     CURRENT.get().unwrap_or_else(|| {
         let loaded = load();
         CURRENT.set(Some(loaded));

@@ -138,8 +138,9 @@ unsafe fn create() -> Result<()> {
         )?;
         let view = View {
             tab: Tab::Look,
-            settings: super::get(),
-            saved: super::get(),
+            // The window edits what is saved: a theme plugin's look is never copied into it.
+            settings: super::raw(),
+            saved: super::raw(),
             startup: startup::enabled(),
             city: crate::weather::city(),
             hover: None,

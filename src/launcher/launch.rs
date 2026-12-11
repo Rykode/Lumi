@@ -9,6 +9,16 @@ pub fn shell_target(target: &str) -> String {
     if is_id { format!("shell:AppsFolder\\{target}") } else { target.to_string() }
 }
 
+/// Opens a web address with the shell, and leaves no trace in the recent launches.
+pub fn open_url(url: &str) {
+    if !cfg!(test) {
+        let what = HSTRING::from(url);
+        unsafe {
+            ShellExecuteW(None, w!("open"), &what, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        }
+    }
+}
+
 /// Opens an app or file with the shell and remembers it as a recent launch. A target that no longer
 /// exists just does nothing.
 pub fn open(target: &str) {

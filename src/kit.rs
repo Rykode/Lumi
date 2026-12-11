@@ -94,6 +94,8 @@ pub fn icon(name: &str) -> crate::gfx::icons_data::Icon {
 }
 
 pub const MAX_PAGES: usize = 3;
+/// Pages over all plugins that the tab reaches: as many as its header has room for.
+pub const MAX_TOTAL_PAGES: usize = 5;
 pub const MAX_ITEMS: usize = 16;
 pub const MAX_BUTTONS: usize = 6;
 const MAX_TEXT: usize = 120;
@@ -187,7 +189,12 @@ pub fn parse_spec(text: &str, strict: bool) -> Result<Spec, Vec<String>> {
             }
         };
         match key.as_str() {
-            "name" => spec.name = value.to_string(),
+            "name" => {
+                if value.chars().count() > 40 {
+                    errors.push(format!("line {at}: the name is at most 40 characters"));
+                }
+                spec.name = value.to_string();
+            }
             "made_by" => spec.from_chat = value.eq_ignore_ascii_case("chat"),
             "run" | "every" | "window" => {
                 spec.runs |= key == "run";
@@ -234,6 +241,7 @@ pub fn parse_spec(text: &str, strict: bool) -> Result<Spec, Vec<String>> {
                         Item::Bar((*label).to_string(), (*v).to_string())
                     }
                     ("list", [title, name]) => {
+                        check_text(title, &mut errors);
                         if !LISTS.iter().any(|(l, _)| l == name) {
                             errors.push(format!("line {at}: no list called {name}"));
                         }
@@ -310,6 +318,8 @@ pub fn check_action(action: &str) -> Result<(), String> {
     }
     match name {
         "open" if !(arg.starts_with("https://") || arg.starts_with("http://")) => Err("open takes an http or https address".to_string()),
+        // What the app knows (a notification, a track) is never put into an address.
+        "open" if arg.contains('{') => Err("open takes a fixed address, with no {value} in it".to_string()),
         "volume" if arg.parse::<u32>().map_or(true, |v| v > 100) => Err("volume takes 0 to 100".to_string()),
         "focus" if arg.parse::<u32>().map_or(true, |v| !(1..=240).contains(&v)) => Err("focus takes minutes, 1 to 240".to_string()),
         "media" if !["playpause", "next", "previous"].contains(&arg) => Err("media takes playpause, next or previous".to_string()),
@@ -453,6 +463,14 @@ pub fn reload() {
     SPECS.with(|s| *s.borrow_mut() = specs);
     PROBLEMS.with(|p| *p.borrow_mut() = problems);
     crate::dashboard::set_plugin_tab(any_pages);
+    if !any_pages {
+        // The page may be open while its last plugin goes.
+        crate::window::with_island(|i| {
+            if i.page == crate::dashboard::Page::Plugin {
+                i.page = crate::dashboard::Page::Dashboard;
+            }
+        });
+    }
     crate::window::SETTINGS_TICK.set(true);
     if let Some(first) = PROBLEMS.with(|p| p.borrow().first().cloned()) {
         crate::instant::say_later("A plugin has a problem", &first);
@@ -462,7 +480,7 @@ pub fn reload() {
 
 /// Every page of every plugin, in file order.
 pub fn pages() -> Vec<PageSpec> {
-    SPECS.with(|s| s.borrow().iter().flat_map(|spec| spec.pages.iter().cloned()).collect())
+    SPECS.with(|s| s.borrow().iter().flat_map(|spec| spec.pages.iter().cloned()).take(MAX_TOTAL_PAGES).collect())
 }
 
 #[cfg(test)]
@@ -614,7 +632,7 @@ pub fn run_action(action: &str, hwnd: windows::Win32::Foundation::HWND) {
         }
         "open" => {
             if arg.starts_with("https://") || arg.starts_with("http://") {
-                dispatch(&row("url", arg), now, hwnd);
+                crate::launcher::launch::open_url(arg);
             }
         }
         "chat" => {
@@ -748,17 +766,40 @@ pub fn summary(spec: &Spec) -> String {
 /// Checks and writes a plugin the chat made into the plugins folder, as `<name>.lumi`, with a line saying the chat made
 /// it. A file the user wrote by hand with the same name is never replaced. Gives the summary, or what is wrong.
 pub fn install(text: &str) -> Result<String, Vec<String>> {
+    let text = text.trim_start_matches('\u{feff}');
     let spec = parse_spec(text, true)?;
     let dir = crate::plugins::folder().ok_or_else(|| vec!["There is no folder for plugins".to_string()])?;
-    let path = dir.join(format!("{}.lumi", slug(&spec.name)));
-    if let Ok(old) = std::fs::read_to_string(&path)
-        && !old.lines().any(|l| l.trim().to_lowercase().replace(' ', "") == "made_by=chat")
-    {
-        return Err(vec![format!("{} is a plugin you wrote yourself, so it is not replaced; choose another name", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())]);
+    let _ = std::fs::create_dir_all(&dir);
+    let base = slug(&spec.name);
+    // The file this one goes to: its own earlier version, or the first name nothing else has. A file that is not
+    // the chat's (one the user wrote, or one that cannot be read) is never replaced.
+    let mut path = None;
+    for n in 1..=99 {
+        let candidate = dir.join(if n == 1 { format!("{base}.lumi") } else { format!("{base}-{n}.lumi") });
+        match std::fs::read_to_string(&candidate) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                path = Some(candidate);
+                break;
+            }
+            Ok(old) if old.lines().any(|l| l.trim().to_lowercase().replace(' ', "") == "made_by=chat") => {
+                let same = old.lines().find_map(|l| l.split_once('=').filter(|(k, _)| k.trim().eq_ignore_ascii_case("name")).map(|(_, v)| v.trim().to_lowercase()));
+                if same.as_deref() == Some(spec.name.trim().to_lowercase().as_str()) {
+                    path = Some(candidate);
+                    break;
+                }
+            }
+            _ => {}
+        }
     }
+    let Some(path) = path else { return Err(vec!["There are too many plugins with that name".to_string()]) };
     let body: Vec<&str> = text.lines().filter(|l| !l.trim().to_lowercase().replace(' ', "").starts_with("made_by=")).collect();
+    let content = format!("# Made in the Lumi chat. Delete this file to remove it.\nmade_by = chat\n{}\n", body.join("\n"));
     write_reference();
-    crate::atomic::write(&path, &format!("# Made in the Lumi chat. Delete this file to remove it.\nmade_by = chat\n{}\n", body.join("\n")));
+    crate::atomic::write(&path, &content);
+    // The write is checked, not assumed.
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(content.as_str()) {
+        return Err(vec!["Lumi could not write the plugin file".to_string()]);
+    }
     crate::plugins::refresh();
     reload();
     Ok(summary(&spec))
@@ -792,12 +833,24 @@ mod tests {
         // Installed again, it is updated; a name that a hand-written file has is refused.
         assert!(install(GOOD).is_ok());
         std::fs::write(plugins.join("mine.lumi"), "name = Mine\nrun = cmd /C echo hi\n").unwrap();
-        let err = install("name = Mine\npage = P | grid\ntext = hi\n").unwrap_err().join(" ");
-        assert!(err.contains("wrote yourself"), "{err}");
+        assert!(install("name = Mine\npage = P | grid\ntext = hi\n").is_ok());
+        assert!(plugins.join("mine-2.lumi").exists(), "it went to a name of its own");
+        assert_eq!(std::fs::read_to_string(plugins.join("mine.lumi")).unwrap(), "name = Mine\nrun = cmd /C echo hi\n", "the hand-written one is untouched");
+        // Names that look alike (or have no letters) do not replace each other.
+        install("name = CPU!\npage = P | grid\ntext = a\n").unwrap();
+        install("name = cpu?\npage = P | grid\ntext = b\n").unwrap();
+        install("name = \u{5929}\u{6c17}\npage = P | grid\ntext = c\n").unwrap();
+        install("name = \u{6642}\u{8a08}\npage = P | grid\ntext = d\n").unwrap();
+        let count = std::fs::read_dir(&plugins).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "lumi")).count();
+        assert!(count >= 6, "{count}");
+        assert!(install("name = Evil\nrun = del /s /q C:\\\n").is_err());
+        assert!(install("name = Mine\npage = P | grid\ntext = {nope}\n").is_err());
+        assert!(parse_spec("name = a\npage = P | grid\nbutton = Go | open https://x.example/?q={alerts.latest}\n", true).is_err(), "no value inside an address");
         // A program to run is refused however the file reached the folder.
+        let before = pages().len();
         std::fs::write(plugins.join("sneaky.lumi"), "made_by = chat\nname = Sneaky\nrun = cmd /C echo hi\npage = P | grid\ntext = hi\n").unwrap();
         reload();
-        assert_eq!(pages().len(), 1, "the sneaky one is not loaded");
+        assert_eq!(pages().len(), before, "the sneaky one is not loaded");
         assert!(problems().iter().any(|p| p.contains("sneaky.lumi") && p.contains("runs a program")));
         assert!(install("name = Evil\nrun = del /s /q C:\\\n").is_err());
         let _ = std::fs::remove_dir_all(&dir);

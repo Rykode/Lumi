@@ -1004,7 +1004,7 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         });
     }
     if shown.page == Page::Plugin {
-        for i in 0..shown.plugin_pages.min(crate::kit::MAX_PAGES) {
+        for i in 0..shown.plugin_pages.min(crate::kit::MAX_TOTAL_PAGES) {
             if plugin_switch(i).contains(dx, dy) {
                 return Some(Hit::PluginPage(i));
             }
