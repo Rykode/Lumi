@@ -9,7 +9,7 @@ GitHub release says.
 - Notification rules: a text file (Settings, Pop-ups, Notifications, Rules opens it; right click a row in the Alerts tab for the quick ones) with lines like `hide app=Discord`, `silent word=newsletter` or `important app=Teams word=urgent`. Hide keeps a notification off the island, silent plays no Lumi sound for it, important keeps it three times as long with an accent-coloured bell. The Alerts list still keeps all of them
 - Repeats from one app with one title come in as a single notification with a count ("Sana ×3") that shows the latest message; closing it clears them all from Windows' list
 - A copy button on notifications that carry a one-time code: it copies just the digits, keeps them out of the clipboard history and shows a tick
-- A soft accent glow on the island when a notification arrives (Settings, Pop-ups, Notifications, Pulse, 60% at first, 0 turns it off)
+- A wide soft glow along the whole bottom of the island (accent into violet and pink) when a notification arrives (Settings, Pop-ups, Notifications, Pulse, 60% at first, 0 turns it off)
 - .mp3 files as the notification sound, besides .wav
 
 ### Fixed

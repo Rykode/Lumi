@@ -473,27 +473,34 @@ impl Gfx {
         cache.as_ref().and_then(|(_, c)| *c).unwrap_or(self.look.accent)
     }
 
-    /// The glow of an arriving notification: a soft wash of the theme's accent that rises from the bottom of the
-    /// body and fills it, drawn under the text. It is painted into the body's own outline, so its edge is as clean
-    /// as the body's.
+    /// The glow of an arriving notification: a wide, soft band along the whole bottom of the body, blue into
+    /// violet with a touch of pink, that drifts sideways as it fades. It is a row of overlapping soft blobs
+    /// painted into the body's own outline, so there is no mask and the edge stays as clean as the body's.
     fn pulse_wash(&self, island: &Island, body: &ID2D1PathGeometry1, scale: f32) {
         let (l, _, r, b) = island.rect();
         let level = island.pulse.clamp(0.0, 1.0);
-        let accent = self.look.accent;
-        let stop = |position: f32, alpha: f32| D2D1_GRADIENT_STOP { position, color: D2D1_COLOR_F { r: accent.0, g: accent.1, b: accent.2, a: level * alpha } };
-        let stops = [stop(0.0, 0.5), stop(0.35, 0.3), stop(0.7, 0.1), stop(1.0, 0.0)];
-        unsafe {
-            let Ok(collection) = self.ctx.CreateGradientStopCollection(&stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_16BPC_FLOAT, D2D1_EXTEND_MODE_CLAMP, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED) else {
-                return;
-            };
-            let properties = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
-                center: Vector2 { x: (l + r) / 2.0 * scale, y: b * scale },
-                gradientOriginOffset: Vector2 { x: 0.0, y: 0.0 },
-                radiusX: (r - l) / 2.0 * scale,
-                radiusY: (b * 1.5).max(40.0) * scale,
-            };
-            if let Ok(brush) = self.ctx.CreateRadialGradientBrush(&properties, None, &collection) {
-                self.ctx.FillGeometry(body, &brush, None);
+        let (accent, t) = (self.look.accent, island.pulse_t);
+        // The theme's accent leads; violet and a little pink follow along the band.
+        let mix = |to: (f32, f32, f32), by: f32| (accent.0 + (to.0 - accent.0) * by, accent.1 + (to.1 - accent.1) * by, accent.2 + (to.2 - accent.2) * by);
+        let blobs = [(0.0, mix((0.62, 0.45, 1.0), 0.5)), (0.22, accent), (0.5, mix((0.62, 0.45, 1.0), 0.7)), (0.76, mix((1.0, 0.5, 0.72), 0.35)), (1.0, accent)];
+        let width = r - l;
+        for (i, (at, colour)) in blobs.into_iter().enumerate() {
+            let drift = 0.05 * (t * 2.2 + i as f32 * 1.7).sin();
+            let stop = |position: f32, alpha: f32| D2D1_GRADIENT_STOP { position, color: D2D1_COLOR_F { r: colour.0, g: colour.1, b: colour.2, a: level * alpha } };
+            let stops = [stop(0.0, 0.6), stop(0.4, 0.3), stop(0.75, 0.08), stop(1.0, 0.0)];
+            unsafe {
+                let Ok(collection) = self.ctx.CreateGradientStopCollection(&stops, D2D1_COLOR_SPACE_SRGB, D2D1_COLOR_SPACE_SRGB, D2D1_BUFFER_PRECISION_16BPC_FLOAT, D2D1_EXTEND_MODE_CLAMP, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED) else {
+                    return;
+                };
+                let properties = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: Vector2 { x: (l + width * (at + drift)) * scale, y: b * scale },
+                    gradientOriginOffset: Vector2 { x: 0.0, y: 0.0 },
+                    radiusX: width * 0.34 * scale,
+                    radiusY: (b * 0.8).max(30.0) * scale,
+                };
+                if let Ok(brush) = self.ctx.CreateRadialGradientBrush(&properties, None, &collection) {
+                    self.ctx.FillGeometry(body, &brush, None);
+                }
             }
         }
     }
@@ -1990,7 +1997,7 @@ mod preview {
         let kind = crate::live::Kind::Notice(notice);
         let mut island = island(Style::Notch, false);
         island.live = Some(kind.size(island.closed_size()));
-        (island.live_notice, island.live_count, island.pulse) = (true, 1, pulse);
+        (island.live_notice, island.live_count, island.pulse, island.pulse_t) = (true, 1, pulse, 0.6);
         island.retarget();
         island.w.snap();
         island.h.snap();

@@ -165,6 +165,8 @@ pub struct Island {
     pub notice_code: bool,
     /// How strongly the accent glow of an arriving notification shows now (0 none, 1 full).
     pub pulse: f32,
+    /// Seconds since it began, which moves the band sideways.
+    pub pulse_t: f32,
     pub code_copied: bool,
     /// The older notifications under the chip, and how far their list has opened (0 shut, 1 open).
     pub notice_rows: Vec<crate::stack::Row>,
@@ -249,6 +251,7 @@ impl Island {
             live_notice: false,
             notice_code: false,
             pulse: 0.0,
+            pulse_t: 0.0,
             code_copied: false,
             notice_rows: Vec::new(),
             notice_list: 0.0,

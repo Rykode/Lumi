@@ -544,6 +544,8 @@ fn main() -> Result<()> {
             if pulse_since.is_some_and(|at| now.saturating_duration_since(at) >= island::PULSE) {
                 pulse_since = None;
             }
+            let pulse_t = pulse_since.map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f32());
+            with_island(|i| i.pulse_t = pulse_t);
             if with_island(|i| std::mem::replace(&mut i.pulse, glow) != glow) {
                 redraw = true;
             }
