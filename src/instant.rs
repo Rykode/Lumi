@@ -1,0 +1,822 @@
+//! Answers the search row gives without opening anything: a sum, a conversion of units or money, a timer, a
+//! command such as locking the PC. Each shows as a row above the apps and files; Enter on it copies the answer,
+//! starts the timer or runs the command.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::launcher::catalog::{Entry, Kind};
+
+/// The row's payload is kept in `Entry::target` as `tag SEP payload SEP detail`.
+const SEP: char = '\u{1}';
+
+fn row(tag: &str, title: String, payload: &str, detail: &str) -> Entry {
+    Entry { name: title, target: format!("{tag}{SEP}{payload}{SEP}{detail}"), kind: Kind::Instant }
+}
+
+/// Splits what `row` joined: the tag, the payload and the words that go on the right of the row.
+pub fn parts(target: &str) -> Option<(&str, &str, &str)> {
+    let mut p = target.splitn(3, SEP);
+    Some((p.next()?, p.next()?, p.next()?))
+}
+
+// ---- Sums -------------------------------------------------------------------------------------
+
+struct Parser<'a> {
+    chars: Vec<char>,
+    at: usize,
+    _text: &'a str,
+}
+
+impl Parser<'_> {
+    fn peek(&mut self) -> Option<char> {
+        while self.chars.get(self.at).is_some_and(|c| c.is_whitespace()) {
+            self.at += 1;
+        }
+        self.chars.get(self.at).copied()
+    }
+
+    fn eat(&mut self, c: char) -> bool {
+        if self.peek() == Some(c) {
+            self.at += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expr(&mut self) -> Option<f64> {
+        let mut v = self.term()?;
+        loop {
+            if self.eat('+') {
+                v += self.term()?;
+            } else if self.eat('-') {
+                v -= self.term()?;
+            } else {
+                return Some(v);
+            }
+        }
+    }
+
+    fn term(&mut self) -> Option<f64> {
+        let mut v = self.power()?;
+        loop {
+            match self.peek() {
+                Some('*' | '\u{d7}') => {
+                    self.at += 1;
+                    v *= self.power()?;
+                }
+                Some('/' | '\u{f7}') => {
+                    self.at += 1;
+                    v /= self.power()?;
+                }
+                _ => return Some(v),
+            }
+        }
+    }
+
+    fn power(&mut self) -> Option<f64> {
+        let base = self.unary()?;
+        if self.eat('^') { Some(base.powf(self.power()?)) } else { Some(base) }
+    }
+
+    fn unary(&mut self) -> Option<f64> {
+        if self.eat('-') {
+            return Some(-self.unary()?);
+        }
+        if self.eat('+') {
+            return self.unary();
+        }
+        let v = self.primary()?;
+        // 50% is a half.
+        if self.eat('%') { Some(v / 100.0) } else { Some(v) }
+    }
+
+    fn primary(&mut self) -> Option<f64> {
+        if self.eat('(') {
+            let v = self.expr()?;
+            return self.eat(')').then_some(v);
+        }
+        let c = self.peek()?;
+        if c.is_ascii_digit() || c == '.' {
+            let start = self.at;
+            while self.chars.get(self.at).is_some_and(|c| c.is_ascii_digit() || *c == '.' || *c == ',') {
+                self.at += 1;
+            }
+            let text: String = self.chars[start..self.at].iter().filter(|c| **c != ',').collect();
+            return text.parse().ok();
+        }
+        if c.is_ascii_alphabetic() {
+            let start = self.at;
+            while self.chars.get(self.at).is_some_and(|c| c.is_ascii_alphabetic()) {
+                self.at += 1;
+            }
+            let name: String = self.chars[start..self.at].iter().collect::<String>().to_lowercase();
+            match name.as_str() {
+                "pi" => return Some(std::f64::consts::PI),
+                "e" => return Some(std::f64::consts::E),
+                _ => {}
+            }
+            if !self.eat('(') {
+                return None;
+            }
+            let v = self.expr()?;
+            if !self.eat(')') {
+                return None;
+            }
+            return match name.as_str() {
+                "sqrt" => Some(v.sqrt()),
+                "abs" => Some(v.abs()),
+                "sin" => Some(v.to_radians().sin()),
+                "cos" => Some(v.to_radians().cos()),
+                "tan" => Some(v.to_radians().tan()),
+                "ln" => Some(v.ln()),
+                "log" => Some(v.log10()),
+                "round" => Some(v.round()),
+                "floor" => Some(v.floor()),
+                "ceil" => Some(v.ceil()),
+                _ => None,
+            };
+        }
+        None
+    }
+}
+
+/// The value of a sum such as `12*(3+4)` or `2^10`, when what is typed is one.
+pub fn calculate(text: &str) -> Option<f64> {
+    let text = text.trim().trim_end_matches('=').trim();
+    let has_digit = text.chars().any(|c| c.is_ascii_digit());
+    // Something that does an operation, not a bare number, a date or a version.
+    let works = text.chars().any(|c| "+-*/^%()\u{d7}\u{f7}".contains(c)) || text.contains("pi") || text.contains('(');
+    let date = text.len() >= 8 && text.matches('-').count() == 2 && text.chars().all(|c| c.is_ascii_digit() || c == '-');
+    if !has_digit || !works || date {
+        return None;
+    }
+    let mut p = Parser { chars: text.chars().collect(), at: 0, _text: text };
+    let v = p.expr()?;
+    (p.peek().is_none() && v.is_finite()).then_some(v)
+}
+
+/// A number the way it is written out: no stray zeros, at most ten digits.
+pub fn show_number(v: f64) -> String {
+    show_digits(v, 10)
+}
+
+/// A number with at most `sig` significant digits.
+pub fn show_digits(v: f64, sig: i32) -> String {
+    if v == v.trunc() && v.abs() < 1e15 {
+        return format!("{}", v as i64);
+    }
+    if v.abs() >= 1e15 || v.abs() < 1e-9 {
+        return format!("{v:e}");
+    }
+    let digits = (sig - (v.abs().log10().floor() as i32 + 1)).clamp(0, 12) as usize;
+    let text = format!("{v:.digits$}");
+    if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_string() } else { text }
+}
+
+// ---- Units ------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum Group {
+    Length,
+    Mass,
+    Volume,
+    Data,
+    Time,
+    Speed,
+    Area,
+    Temperature,
+}
+
+/// Names a unit goes by, the group, how many of the group's base unit it is, and how it is shown.
+const UNITS: &[(&[&str], Group, f64, &str)] = &[
+    (&["mm", "millimeter", "millimeters", "millimetre", "millimetres"], Group::Length, 0.001, "mm"),
+    (&["cm", "centimeter", "centimeters", "centimetre", "centimetres"], Group::Length, 0.01, "cm"),
+    (&["m", "meter", "meters", "metre", "metres"], Group::Length, 1.0, "m"),
+    (&["km", "kilometer", "kilometers", "kilometre", "kilometres"], Group::Length, 1000.0, "km"),
+    (&["in", "inch", "inches"], Group::Length, 0.0254, "in"),
+    (&["ft", "foot", "feet"], Group::Length, 0.3048, "ft"),
+    (&["yd", "yard", "yards"], Group::Length, 0.9144, "yd"),
+    (&["mi", "mile", "miles"], Group::Length, 1609.344, "mi"),
+    (&["mg", "milligram", "milligrams"], Group::Mass, 1e-6, "mg"),
+    (&["g", "gram", "grams"], Group::Mass, 0.001, "g"),
+    (&["kg", "kilo", "kilos", "kilogram", "kilograms"], Group::Mass, 1.0, "kg"),
+    (&["t", "tonne", "tonnes"], Group::Mass, 1000.0, "t"),
+    (&["oz", "ounce", "ounces"], Group::Mass, 0.028349523125, "oz"),
+    (&["lb", "lbs", "pound", "pounds"], Group::Mass, 0.45359237, "lb"),
+    (&["ml", "milliliter", "milliliters", "millilitre", "millilitres"], Group::Volume, 0.001, "ml"),
+    (&["l", "liter", "liters", "litre", "litres"], Group::Volume, 1.0, "l"),
+    (&["tsp", "teaspoon", "teaspoons"], Group::Volume, 0.00492892159375, "tsp"),
+    (&["tbsp", "tablespoon", "tablespoons"], Group::Volume, 0.01478676478125, "tbsp"),
+    (&["cup", "cups"], Group::Volume, 0.2365882365, "cups"),
+    (&["pt", "pint", "pints"], Group::Volume, 0.473176473, "pt"),
+    (&["qt", "quart", "quarts"], Group::Volume, 0.946352946, "qt"),
+    (&["gal", "gallon", "gallons"], Group::Volume, 3.785411784, "gal"),
+    (&["byte", "bytes"], Group::Data, 1.0, "bytes"),
+    (&["kb", "kilobyte", "kilobytes"], Group::Data, 1e3, "KB"),
+    (&["mb", "megabyte", "megabytes"], Group::Data, 1e6, "MB"),
+    (&["gb", "gigabyte", "gigabytes"], Group::Data, 1e9, "GB"),
+    (&["tb", "terabyte", "terabytes"], Group::Data, 1e12, "TB"),
+    (&["kib"], Group::Data, 1024.0, "KiB"),
+    (&["mib"], Group::Data, 1_048_576.0, "MiB"),
+    (&["gib"], Group::Data, 1_073_741_824.0, "GiB"),
+    (&["tib"], Group::Data, 1_099_511_627_776.0, "TiB"),
+    (&["ms", "millisecond", "milliseconds"], Group::Time, 0.001, "ms"),
+    (&["s", "sec", "secs", "second", "seconds"], Group::Time, 1.0, "s"),
+    (&["min", "mins", "minute", "minutes"], Group::Time, 60.0, "min"),
+    (&["h", "hr", "hrs", "hour", "hours"], Group::Time, 3600.0, "h"),
+    (&["day", "days"], Group::Time, 86_400.0, "days"),
+    (&["week", "weeks", "wk"], Group::Time, 604_800.0, "weeks"),
+    (&["m/s", "mps"], Group::Speed, 1.0, "m/s"),
+    (&["km/h", "kph", "kmh", "kmph"], Group::Speed, 1.0 / 3.6, "km/h"),
+    (&["mph", "mi/h"], Group::Speed, 0.44704, "mph"),
+    (&["knot", "knots", "kn"], Group::Speed, 0.514444, "knots"),
+    (&["sqm", "m2"], Group::Area, 1.0, "m\u{b2}"),
+    (&["sqkm", "km2"], Group::Area, 1e6, "km\u{b2}"),
+    (&["sqft", "ft2"], Group::Area, 0.09290304, "ft\u{b2}"),
+    (&["acre", "acres"], Group::Area, 4046.8564224, "acres"),
+    (&["ha", "hectare", "hectares"], Group::Area, 10_000.0, "ha"),
+    (&["c", "\u{b0}c", "celsius"], Group::Temperature, 0.0, "\u{b0}C"),
+    (&["f", "\u{b0}f", "fahrenheit"], Group::Temperature, 1.0, "\u{b0}F"),
+    (&["k", "kelvin"], Group::Temperature, 2.0, "K"),
+];
+
+fn unit(name: &str) -> Option<&'static (&'static [&'static str], Group, f64, &'static str)> {
+    let name = name.trim().to_lowercase();
+    UNITS.iter().find(|u| u.0.contains(&name.as_str()))
+}
+
+fn to_celsius(v: f64, code: f64) -> f64 {
+    match code as u8 {
+        0 => v,
+        1 => (v - 32.0) * 5.0 / 9.0,
+        _ => v - 273.15,
+    }
+}
+
+fn from_celsius(c: f64, code: f64) -> f64 {
+    match code as u8 {
+        0 => c,
+        1 => c * 9.0 / 5.0 + 32.0,
+        _ => c + 273.15,
+    }
+}
+
+/// Splits `5 km to mi` into the number, the unit it is in and the unit asked for.
+fn split_conversion(text: &str) -> Option<(f64, String, String)> {
+    let text = text.trim().to_lowercase();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let joiner = words.iter().position(|w| matches!(*w, "to" | "in" | "as" | "into" | "="))?;
+    let (left, right) = (&words[..joiner], &words[joiner + 1..]);
+    if left.is_empty() || right.is_empty() {
+        return None;
+    }
+    // The number comes first, with or without a space before the unit ("5 km", "5km").
+    let left = left.join(" ");
+    let end = left.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+'))).filter(|&e| e > 0)?;
+    let value = left[..end].replace(',', "").parse::<f64>().ok()?;
+    let from = left[end..].trim().to_string();
+    if from.is_empty() {
+        return None;
+    }
+    Some((value, from, right.join(" ")))
+}
+
+/// "5 km to mi" as "3.10686 mi".
+pub fn convert_units(text: &str) -> Option<(String, String)> {
+    let (value, from, to) = split_conversion(text)?;
+    let (a, b) = (unit(&from)?, unit(&to)?);
+    if a.1 != b.1 {
+        return None;
+    }
+    let out = if a.1 == Group::Temperature { from_celsius(to_celsius(value, a.2), b.2) } else { value * a.2 / b.2 };
+    Some((format!("{} {}", show_digits(out, 6), b.3), format!("{} {}", show_number(value), a.3)))
+}
+
+// ---- Money ------------------------------------------------------------------------------------
+
+/// What one US dollar buys, by currency code, and when it was fetched.
+static RATES: Mutex<Option<(u64, HashMap<String, f64>)>> = Mutex::new(None);
+static FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const FRESH: u64 = 12 * 3600;
+
+fn rates_file() -> Option<std::path::PathBuf> {
+    Some(std::path::Path::new(&std::env::var_os("APPDATA")?).join("Lumi").join("rates.txt"))
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn parse_rates_file(text: &str) -> Option<(u64, HashMap<String, f64>)> {
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    let stamp = lines.next()?.trim().parse().ok()?;
+    let map: HashMap<String, f64> = lines.filter_map(|l| l.split_once(' ').and_then(|(k, v)| Some((k.to_string(), v.trim().parse().ok()?)))).collect();
+    (!map.is_empty()).then_some((stamp, map))
+}
+
+fn parse_rates_json(body: &str) -> Option<HashMap<String, f64>> {
+    let json = crate::json::parse(body)?;
+    match json.get("rates")? {
+        crate::json::Json::Obj(fields) => Some(fields.iter().filter_map(|(k, v)| Some((k.clone(), v.num()?))).collect()),
+        _ => None,
+    }
+}
+
+/// Makes sure the rates are loaded, and fetched again on a thread of their own when they are old.
+fn ensure_rates() {
+    if cfg!(test) {
+        return;
+    }
+    let mut slot = RATES.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_none() {
+        *slot = rates_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| parse_rates_file(&t));
+    }
+    let stale = slot.as_ref().is_none_or(|(at, _)| now().saturating_sub(*at) > FRESH);
+    if stale && !FETCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        std::thread::spawn(|| {
+            if let Ok(body) = crate::calendar_feed::fetch("https://open.er-api.com/v6/latest/USD")
+                && let Some(map) = parse_rates_json(&body)
+                && map.contains_key("EUR")
+            {
+                if let Some(file) = rates_file() {
+                    let mut text = format!("{}\n", now());
+                    for (k, v) in &map {
+                        text.push_str(&format!("{k} {v}\n"));
+                    }
+                    let _ = std::fs::write(file, text);
+                }
+                *RATES.lock().unwrap_or_else(|e| e.into_inner()) = Some((now(), map));
+                crate::launcher::state::wake();
+            }
+            FETCHING.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+}
+
+/// Money with the rates given: `amount` of `from` in `to`.
+fn money_with(rates: &HashMap<String, f64>, amount: f64, from: &str, to: &str) -> Option<f64> {
+    Some(amount / rates.get(&from.to_uppercase())? * rates.get(&to.to_uppercase())?)
+}
+
+/// "250 usd to pkr" as "69,550 PKR".
+pub fn convert_money(text: &str) -> Option<(String, String)> {
+    let (value, from, to) = split_conversion(text)?;
+    let is_code = |c: &str| c.len() == 3 && c.chars().all(|x| x.is_ascii_alphabetic());
+    if !is_code(&from) || !is_code(&to) || unit(&from).is_some() || unit(&to).is_some() {
+        return None;
+    }
+    ensure_rates();
+    let slot = RATES.lock().unwrap_or_else(|e| e.into_inner());
+    let (_, rates) = slot.as_ref()?;
+    let out = money_with(rates, value, &from, &to)?;
+    let shown = if out.abs() >= 100.0 { format!("{}", out.round() as i64) } else { format!("{out:.2}") };
+    Some((format!("{shown} {}", to.to_uppercase()), format!("{} {}", show_number(value), from.to_uppercase())))
+}
+
+// ---- Timers -----------------------------------------------------------------------------------
+
+/// How long a typed length is, in seconds: `10m`, `1h30m`, `90s`, `25` (minutes), `1.5h`.
+pub fn parse_length(text: &str) -> Option<u64> {
+    let text = text.trim().to_lowercase().replace(' ', "");
+    if text.is_empty() {
+        return None;
+    }
+    let (mut total, mut number, mut any) = (0.0f64, String::new(), false);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() || c == '.' {
+            number.push(c);
+            continue;
+        }
+        let mut word = c.to_string();
+        while let Some(n) = chars.peek().filter(|n| n.is_ascii_alphabetic()) {
+            word.push(*n);
+            chars.next();
+        }
+        let n: f64 = number.parse().ok()?;
+        number.clear();
+        total += n * match word.as_str() {
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
+            _ => return None,
+        };
+        any = true;
+    }
+    if !number.is_empty() {
+        // A bare number is minutes.
+        total += number.parse::<f64>().ok()? * if any { 1.0 } else { 60.0 };
+    }
+    (1.0..=24.0 * 3600.0).contains(&total).then_some(total.round() as u64)
+}
+
+/// What a typed text asks of the timers.
+#[derive(Debug, PartialEq)]
+pub enum TimerAsk {
+    Start { secs: u64, label: String },
+    List,
+}
+
+pub fn parse_timer(text: &str) -> Option<TimerAsk> {
+    let t = text.trim().to_lowercase();
+    if t == "timers" {
+        return Some(TimerAsk::List);
+    }
+    if t == "pomodoro" || t == "focus" {
+        return Some(TimerAsk::Start { secs: 25 * 60, label: "Focus".to_string() });
+    }
+    let t = t.strip_prefix("set ").unwrap_or(&t);
+    let length = t.strip_prefix("timer").or_else(|| t.strip_suffix("timer")).map(str::trim)?;
+    let secs = parse_length(length)?;
+    Some(TimerAsk::Start { secs, label: String::new() })
+}
+
+pub struct Timer {
+    pub id: u64,
+    pub ends: Instant,
+    pub label: String,
+    pub secs: u64,
+}
+
+thread_local! {
+    static TIMERS: std::cell::RefCell<Vec<Timer>> = const { std::cell::RefCell::new(Vec::new()) };
+    static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+pub fn start_timer(secs: u64, label: &str, at: Instant) {
+    let id = NEXT.get();
+    NEXT.set(id + 1);
+    TIMERS.with(|t| t.borrow_mut().push(Timer { id, ends: at + Duration::from_secs(secs), label: label.to_string(), secs }));
+}
+
+pub fn cancel_timer(id: u64) {
+    TIMERS.with(|t| t.borrow_mut().retain(|x| x.id != id));
+}
+
+/// The timers that have run out, taken off the list.
+pub fn due(at: Instant) -> Vec<Timer> {
+    TIMERS.with(|t| {
+        let mut t = t.borrow_mut();
+        let (done, running): (Vec<Timer>, Vec<Timer>) = std::mem::take(&mut *t).into_iter().partition(|x| x.ends <= at);
+        *t = running;
+        done
+    })
+}
+
+fn running(at: Instant) -> Vec<(u64, String, u64)> {
+    TIMERS.with(|t| t.borrow().iter().map(|x| (x.id, x.label.clone(), x.ends.saturating_duration_since(at).as_secs())).collect())
+}
+
+/// "1 h 30 min", "10 min", "45 s".
+pub fn length_words(secs: u64) -> String {
+    match (secs / 3600, secs / 60 % 60, secs % 60) {
+        (0, 0, s) => format!("{s} s"),
+        (0, m, 0) => format!("{m} min"),
+        (0, m, s) => format!("{m} min {s} s"),
+        (h, 0, 0) => format!("{h} h"),
+        (h, m, _) => format!("{h} h {m} min"),
+    }
+}
+
+/// "9:41" or "1:02:05".
+pub fn countdown_text(secs: u64) -> String {
+    if secs >= 3600 { format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60) } else { format!("{}:{:02}", secs / 60, secs % 60) }
+}
+
+// ---- Commands ---------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Command {
+    Lock,
+    Sleep,
+    ToggleMute,
+    ToggleDark,
+    EmptyBin,
+}
+
+pub const COMMANDS: &[(Command, &str, &str)] = &[
+    (Command::Lock, "lock", "Lock the PC"),
+    (Command::Sleep, "sleep", "Put the PC to sleep"),
+    (Command::ToggleMute, "mute", "Mute or unmute the sound"),
+    (Command::ToggleDark, "dark mode", "Switch between dark and light mode"),
+    (Command::EmptyBin, "empty recycle bin", "Empty the recycle bin"),
+];
+
+impl Command {
+    fn key(self) -> &'static str {
+        match self {
+            Command::Lock => "lock",
+            Command::Sleep => "sleep",
+            Command::ToggleMute => "mute",
+            Command::ToggleDark => "dark",
+            Command::EmptyBin => "bin",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Command> {
+        COMMANDS.iter().map(|c| c.0).find(|c| c.key() == key)
+    }
+
+    /// Whether it cannot be undone, so the first Enter only asks.
+    pub fn asks_first(self) -> bool {
+        matches!(self, Command::EmptyBin | Command::Sleep)
+    }
+}
+
+/// The commands a text asks for: the words typed are the start of the command's name or of one of its words.
+fn commands_for(text: &str) -> Vec<(Command, &'static str)> {
+    let t = text.trim().to_lowercase();
+    if t.len() < 3 {
+        return Vec::new();
+    }
+    COMMANDS
+        .iter()
+        .filter(|(_, name, about)| name.starts_with(&t) || about.to_lowercase().split_whitespace().any(|w| w.starts_with(&t)) || (t == "dark" || t == "light") && name.contains("dark"))
+        .map(|(c, _, about)| (*c, *about))
+        .collect()
+}
+
+fn toggle_dark() {
+    use windows::Win32::System::Registry::*;
+    use windows::core::{PCWSTR, w};
+    unsafe {
+        let path = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+        let mut key = HKEY::default();
+        if RegCreateKeyExW(HKEY_CURRENT_USER, path, None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, None, &mut key, None).is_err() {
+            return;
+        }
+        let mut value = 1u32;
+        let mut size = 4u32;
+        let mut kind = REG_VALUE_TYPE::default();
+        let _ = RegQueryValueExW(key, w!("AppsUseLightTheme"), None, Some(&mut kind), Some(&mut value as *mut u32 as *mut u8), Some(&mut size));
+        let flipped = u32::from(value == 0).to_le_bytes();
+        for name in [w!("AppsUseLightTheme"), w!("SystemUsesLightTheme")] {
+            let _ = RegSetValueExW(key, name, None, REG_DWORD, Some(&flipped));
+        }
+        let _ = RegCloseKey(key);
+        // Tells running apps the colours changed.
+        use windows::Win32::{Foundation::{HWND, LPARAM, WPARAM}, UI::WindowsAndMessaging::{HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE}};
+        let setting = windows::core::HSTRING::from("ImmersiveColorSet");
+        let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(setting.as_ptr() as isize), SMTO_ABORTIFHUNG, 1000, None);
+        let _ = HWND::default();
+    }
+}
+
+/// Runs a command.
+pub fn run(command: Command) {
+    if cfg!(test) {
+        return;
+    }
+    match command {
+        Command::Lock => unsafe {
+            let _ = windows::Win32::System::Shutdown::LockWorkStation();
+        },
+        Command::Sleep => unsafe {
+            let _ = windows::Win32::System::Power::SetSuspendState(0, 0, 0);
+        },
+        Command::ToggleMute => {
+            if let Some(master) = crate::audio::master()
+                && let Some((_, muted)) = crate::audio::master_state(&master)
+            {
+                unsafe {
+                    let _ = master.SetMute(!muted, std::ptr::null());
+                }
+            }
+        }
+        Command::ToggleDark => toggle_dark(),
+        Command::EmptyBin => unsafe {
+            use windows::Win32::UI::Shell::{SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW};
+            let _ = SHEmptyRecycleBinW(None, windows::core::PCWSTR::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
+        },
+    }
+}
+
+thread_local! {
+    /// A command that asked to be confirmed, and when.
+    static PENDING: std::cell::Cell<Option<(Command, Instant)>> = const { std::cell::Cell::new(None) };
+    /// What to say on the island about what was just done; the main loop takes it.
+    static CHIPS: std::cell::RefCell<Vec<crate::live::Kind>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn say(title: &str, detail: &str, long: bool) {
+    CHIPS.with(|c| c.borrow_mut().push(crate::live::Kind::Message { title: title.to_string(), detail: detail.to_string(), long }));
+}
+
+/// The lines waiting to be shown on the island.
+pub fn take_chips() -> Vec<crate::live::Kind> {
+    CHIPS.with(|c| std::mem::take(&mut *c.borrow_mut()))
+}
+
+/// Does what an instant row says. Whether it is done (a command that asks first is not, until the second Enter).
+pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWND) -> bool {
+    let Some((tag, payload, _)) = parts(target) else { return true };
+    match tag {
+        "calc" => {
+            if crate::clipboard::put_text(hwnd, payload) {
+                say("Copied", payload, false);
+            }
+        }
+        "timer" => {
+            let (secs, label) = payload.split_once('\u{2}').unwrap_or((payload, ""));
+            if let Ok(secs) = secs.parse() {
+                start_timer(secs, label, at);
+                say("Timer set", &length_words(secs), false);
+            }
+        }
+        "cancel" => {
+            if let Ok(id) = payload.parse() {
+                cancel_timer(id);
+                say("Timer cancelled", "", false);
+            }
+        }
+        "command" => {
+            let Some(command) = Command::from_key(payload) else { return true };
+            if command.asks_first() {
+                let confirmed = PENDING.get().is_some_and(|(c, when)| c == command && at.saturating_duration_since(when) < Duration::from_secs(6));
+                if !confirmed {
+                    PENDING.set(Some((command, at)));
+                    say("Sure?", "Press Enter again", false);
+                    return false;
+                }
+                PENDING.set(None);
+            }
+            run(command);
+        }
+        _ => {}
+    }
+    true
+}
+
+/// The timers that have run out: each is said on the island, and a sound plays.
+pub fn finish_timers(at: Instant) {
+    for timer in due(at) {
+        let title = if timer.label.is_empty() { "Timer done" } else { &timer.label };
+        say(title, &length_words(timer.secs), true);
+        crate::sound::play(&crate::sound::Sound::Windows("Notification.Reminder"));
+    }
+}
+
+// ---- The rows ---------------------------------------------------------------------------------
+
+/// The rows a text earns above the apps and files.
+pub fn answers(text: &str, at: Instant) -> Vec<Entry> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if let Some(v) = calculate(text) {
+        let shown = show_number(v);
+        out.push(row("calc", shown.clone(), &shown, &format!("{text} \u{b7} Enter copies")));
+    } else if let Some((answer, was)) = convert_units(text).or_else(|| convert_money(text)) {
+        out.push(row("calc", answer.clone(), &answer, &format!("{was} \u{b7} Enter copies")));
+    }
+    match parse_timer(text) {
+        Some(TimerAsk::Start { secs, label }) => {
+            let name = if label.is_empty() { format!("Timer for {}", length_words(secs)) } else { format!("{label}: {}", length_words(secs)) };
+            out.push(row("timer", name, &format!("{secs}\u{2}{label}"), "Enter starts it"));
+        }
+        Some(TimerAsk::List) => {
+            let list = running(at);
+            if list.is_empty() {
+                out.push(row("none", "No timers running".to_string(), "", "Type timer 10m"));
+            }
+            for (id, label, left) in list {
+                let name = if label.is_empty() { format!("{} left", countdown_text(left)) } else { format!("{label}: {} left", countdown_text(left)) };
+                out.push(row("cancel", name, &id.to_string(), "Enter cancels it"));
+            }
+        }
+        None => {}
+    }
+    for (command, about) in commands_for(text) {
+        out.push(row("command", about.to_string(), command.key(), if command.asks_first() { "Press Enter twice" } else { "Enter runs it" }));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn calc(t: &str) -> Option<String> {
+        calculate(t).map(show_number)
+    }
+
+    #[test]
+    fn sums_are_worked_out_with_the_usual_order() {
+        assert_eq!(calc("2+3*4").as_deref(), Some("14"));
+        assert_eq!(calc("(2+3)*4").as_deref(), Some("20"));
+        assert_eq!(calc("2^10").as_deref(), Some("1024"));
+        assert_eq!(calc("2^3^2").as_deref(), Some("512"));
+        assert_eq!(calc("-4+10/4").as_deref(), Some("-1.5"));
+        assert_eq!(calc("1,200*2").as_deref(), Some("2400"));
+        assert_eq!(calc("50%*200").as_deref(), Some("100"));
+        assert_eq!(calc("sqrt(144)+abs(-3)").as_deref(), Some("15"));
+        assert_eq!(calc("0.1+0.2").as_deref(), Some("0.3"));
+        assert_eq!(calc("10/3").as_deref(), Some("3.333333333"));
+        assert_eq!(calc("2*pi").as_deref(), Some("6.283185307"));
+        assert_eq!(calc("12*7=").as_deref(), Some("84"));
+    }
+
+    #[test]
+    fn what_is_not_a_sum_is_left_alone() {
+        for t in ["", "5", "notepad", "7-zip", "2024-12-11", "1/0", "3+", "(3", "foo(2)", "visual studio 2022", "10.0.19045"] {
+            assert_eq!(calc(t), None, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_shown_short() {
+        assert_eq!((show_number(3.0), show_number(-0.5), show_number(1234567.891)), ("3".into(), "-0.5".into(), "1234567.891".into()));
+        assert_eq!(show_number(1e20), "1e20");
+    }
+
+    #[test]
+    fn units_convert_within_their_group_only() {
+        assert_eq!(convert_units("5 km to mi").map(|c| c.0), Some("3.10686 mi".into()));
+        assert_eq!(convert_units("5km in mi").map(|c| c.0), Some("3.10686 mi".into()));
+        assert_eq!(convert_units("100 f to c").map(|c| c.0), Some("37.7778 \u{b0}C".into()));
+        assert_eq!(convert_units("0 c in k").map(|c| c.0), Some("273.15 K".into()));
+        assert_eq!(convert_units("2 gb to mb").map(|c| c.0), Some("2000 MB".into()));
+        assert_eq!(convert_units("1 gib to mib").map(|c| c.0), Some("1024 MiB".into()));
+        assert_eq!(convert_units("90 min to h").map(|c| c.0), Some("1.5 h".into()));
+        assert_eq!(convert_units("60 mph to km/h").map(|c| c.0), Some("96.5606 km/h".into()));
+        assert_eq!(convert_units("5 kg to km"), None, "a mass is not a length");
+        assert_eq!(convert_units("hello to world"), None);
+    }
+
+    #[test]
+    fn money_goes_through_the_dollar() {
+        let rates: HashMap<String, f64> = [("USD", 1.0), ("EUR", 0.5), ("PKR", 280.0)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        assert_eq!(money_with(&rates, 250.0, "usd", "pkr"), Some(70000.0));
+        assert_eq!(money_with(&rates, 10.0, "eur", "pkr"), Some(5600.0));
+        assert_eq!(money_with(&rates, 1.0, "xyz", "usd"), None);
+        let parsed = parse_rates_json(r#"{"result":"success","rates":{"USD":1,"EUR":0.85}}"#).unwrap();
+        assert_eq!(parsed.get("EUR"), Some(&0.85));
+        let saved = parse_rates_file("1700000000\nUSD 1\nEUR 0.9\n").unwrap();
+        assert_eq!((saved.0, saved.1.len()), (1_700_000_000, 2));
+        assert!(parse_rates_file("nonsense").is_none());
+    }
+
+    #[test]
+    fn lengths_of_time_read_the_usual_ways() {
+        for (text, secs) in [("10m", 600), ("1h30m", 5400), ("90s", 90), ("25", 1500), ("1.5h", 5400), ("2 hours", 7200), ("5 min", 300), ("1h 5m 10s", 3910)] {
+            assert_eq!(parse_length(text), Some(secs), "{text}");
+        }
+        for text in ["", "abc", "0", "10x", "100h"] {
+            assert_eq!(parse_length(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_timer_is_asked_for_in_a_few_ways() {
+        assert_eq!(parse_timer("timer 10m"), Some(TimerAsk::Start { secs: 600, label: String::new() }));
+        assert_eq!(parse_timer("10 min timer"), Some(TimerAsk::Start { secs: 600, label: String::new() }));
+        assert_eq!(parse_timer("set timer 1h"), Some(TimerAsk::Start { secs: 3600, label: String::new() }));
+        assert_eq!(parse_timer("pomodoro"), Some(TimerAsk::Start { secs: 1500, label: "Focus".into() }));
+        assert_eq!(parse_timer("timers"), Some(TimerAsk::List));
+        assert_eq!(parse_timer("timer"), None);
+        assert_eq!(parse_timer("timer abc"), None);
+        assert_eq!(parse_timer("kitchen"), None);
+    }
+
+    #[test]
+    fn timers_run_out_in_order_and_can_be_cancelled() {
+        let t = Instant::now();
+        start_timer(60, "tea", t);
+        start_timer(120, "", t);
+        assert!(due(t + Duration::from_secs(30)).is_empty());
+        let first = due(t + Duration::from_secs(61));
+        assert_eq!((first.len(), first[0].label.as_str()), (1, "tea"));
+        let id = running(t + Duration::from_secs(61))[0].0;
+        cancel_timer(id);
+        assert!(due(t + Duration::from_secs(500)).is_empty());
+        assert_eq!((length_words(600), length_words(5400), length_words(45), countdown_text(581), countdown_text(3725)), ("10 min".into(), "1 h 30 min".into(), "45 s".into(), "9:41".into(), "1:02:05".into()));
+    }
+
+    #[test]
+    fn commands_match_the_start_of_a_word_and_the_risky_ones_ask() {
+        assert_eq!(commands_for("loc").first().map(|c| c.0), Some(Command::Lock));
+        assert_eq!(commands_for("dark").first().map(|c| c.0), Some(Command::ToggleDark));
+        assert_eq!(commands_for("recycle").first().map(|c| c.0), Some(Command::EmptyBin));
+        assert!(commands_for("lo").is_empty(), "two letters are not enough");
+        assert!(Command::EmptyBin.asks_first() && !Command::Lock.asks_first());
+        assert_eq!(Command::from_key("dark"), Some(Command::ToggleDark));
+    }
+
+    #[test]
+    fn the_rows_carry_what_enter_does() {
+        let at = Instant::now();
+        let rows = answers("12*7", at);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].name.as_str(), rows[0].kind), ("84", Kind::Instant));
+        assert_eq!(parts(&rows[0].target).map(|p| (p.0, p.1)), Some(("calc", "84")));
+        let rows = answers("timer 10m", at);
+        assert_eq!(parts(&rows[0].target).map(|p| p.0), Some("timer"));
+        assert!(answers("notepad", at).is_empty());
+        assert!(answers("", at).is_empty());
+    }
+}

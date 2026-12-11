@@ -162,6 +162,15 @@ impl Gfx {
                 let fitted = self.fit_text(title, &fonts.track, room.max(40.0), scale);
                 self.text_at(&fitted, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
             }
+            Kind::Message { title, detail, .. } => {
+                self.chip_icon(icons_data::CLOCK, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ds::TEXT_2, a));
+                let room = right - 22.0 - (left + 46.0);
+                let fitted = self.fit_text(title, &fonts.track, room * 0.6, scale);
+                self.text_at(&fitted, &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
+                let used = self.measure(&fitted, &fonts.track) / scale + 10.0;
+                let rest = self.fit_text(detail, &fonts.label, (room - used).max(30.0), scale);
+                self.text_at(&rest, &fonts.label, look.suffix, a, (p(right - 22.0), p(cy + 4.5)), Align::Right);
+            }
             Kind::Summary { count } => {
                 self.chip_icon(icons_data::BELL, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ds::TEXT_2, a));
                 self.text_at(&utf16("While you were away"), &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);

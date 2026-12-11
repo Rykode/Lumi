@@ -11,6 +11,8 @@ use windows::{
 pub enum Kind {
     App,
     File,
+    /// An answer, a timer or a command from `instant`; what it does is in its target.
+    Instant,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

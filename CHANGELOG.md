@@ -6,6 +6,7 @@ GitHub release says.
 ## [Unreleased]
 
 ### Added
+- Instant answers in the search row: sums, conversions of units and money, timers (`timer 10m`, `pomodoro`, `timers`) and commands (lock, sleep, mute, dark mode, empty recycle bin; sleep and the recycle bin ask for a second Enter)
 - Chats, a seventh tab: quick conversations with Claude Haiku 5.5, each a Claude Code session on this PC (up to five). Pin one to keep it across restarts, or it deletes itself after two hours idle, with a countdown; each shows the tokens and cost it used. Settings, Widgets, Chats picks the folder they run in. With seven tabs, only the open tab shows its name. The Chats page can be dragged taller by the bar at its bottom edge, and Lumi remembers the height
 - Notification rules: a text file (Settings, Pop-ups, Notifications, Rules opens it; right click a row in the Alerts tab for the quick ones) with lines like `hide app=Discord`, `silent word=newsletter` or `important app=Teams word=urgent`. Hide keeps a notification off the island, silent plays no Lumi sound for it, important keeps it three times as long with an accent-coloured bell. The Alerts list still keeps all of them
 - Repeats from one app with one title come in as a single notification with a count ("Sana ×3") that shows the latest message; closing it clears them all from Windows' list

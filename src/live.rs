@@ -44,6 +44,8 @@ pub enum Kind {
     Limit { name: &'static str, percent: u32 },
     /// Quiet time or a snooze ended and this many notifications came in meanwhile; clicking the chip opens them.
     Summary { count: usize },
+    /// A line of Lumi's own to say: a timer set or done, a command asked to be confirmed. `long` keeps it a while.
+    Message { title: String, detail: String, long: bool },
 }
 
 impl Kind {
@@ -61,6 +63,7 @@ impl Kind {
             Kind::Event { .. } => Duration::from_millis(7000),
             Kind::Rain { .. } | Kind::Limit { .. } => Duration::from_millis(5000),
             Kind::Summary { .. } => Duration::from_millis(10_000),
+            Kind::Message { long, .. } => Duration::from_millis(if *long { 10_000 } else { 2600 }),
         }
     }
 
@@ -78,6 +81,7 @@ impl Kind {
             Kind::Event { .. } => 340.0,
             Kind::Rain { .. } | Kind::Limit { .. } => 300.0,
             Kind::Summary { .. } => 340.0,
+            Kind::Message { .. } => 340.0,
         };
         // A notification has two lines.
         // A notification has two lines, and a download three: the label, the name and its bar.

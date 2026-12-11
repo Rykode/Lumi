@@ -221,7 +221,8 @@ pub fn results() -> Vec<Entry> {
     let (query, generation, with_files) = (query(), GENERATION.get(), crate::settings::get().launcher_files);
     let version = FILE.with(|f| f.borrow().version.load(Ordering::SeqCst));
     if let Some(found) = CACHE.with(|c| c.borrow().as_ref().filter(|(g, q, f, v, _)| *g == generation && *q == query && *f == with_files && *v == version).map(|c| c.4.clone())) {
-        return found;
+        // The instant rows are not in the cache, because they change with the clock.
+        return with_instants(&query, found);
     }
     let recents = store::recents();
     let mut found = ENTRIES.with(|e| search::scored(&e.borrow(), &recents, &query, LAUNCH_ROWS));
@@ -235,10 +236,27 @@ pub fn results() -> Vec<Entry> {
         }
     }
     found.sort_by_key(|f| std::cmp::Reverse(f.0));
-    let found: Vec<Entry> = found.into_iter().take(LAUNCH_ROWS).map(|(_, e)| e).collect();
+    // Answers, timers and commands go above the apps and files, and are worked out again every time: a countdown
+    // changes with the clock.
+    let mut ahead = crate::instant::answers(&query, std::time::Instant::now());
+    ahead.truncate(LAUNCH_ROWS);
+    let room = LAUNCH_ROWS - ahead.len();
+    let found: Vec<Entry> = found.into_iter().take(room).map(|(_, e)| e).collect();
     let version = FILE.with(|f| f.borrow().version.load(Ordering::SeqCst));
-    CACHE.with(|c| *c.borrow_mut() = Some((generation, query, with_files, version, found.clone())));
-    found
+    let (answer_rows, files_and_apps) = (ahead, found);
+    CACHE.with(|c| *c.borrow_mut() = Some((generation, query.clone(), with_files, version, files_and_apps.clone())));
+    let mut all = answer_rows;
+    all.extend(files_and_apps);
+    all
+}
+
+/// The rows for the text typed, above what the search found (which was cut to leave room for them when it was made).
+fn with_instants(query: &str, found: Vec<Entry>) -> Vec<Entry> {
+    let mut all = crate::instant::answers(query, std::time::Instant::now());
+    all.truncate(LAUNCH_ROWS);
+    let room = LAUNCH_ROWS - all.len();
+    all.extend(found.into_iter().take(room));
+    all
 }
 
 /// What the rows show: the results while something is typed, and the last ones while the search is fading out,
@@ -267,6 +285,14 @@ pub fn move_selection(delta: i32) {
 
 pub fn launch_result(i: usize) {
     if let Some(entry) = results().get(i) {
+        if entry.kind == Kind::Instant {
+            // A command that asks first keeps the text, so the second Enter finds the same row.
+            if crate::instant::dispatch(&entry.target, std::time::Instant::now(), HWND(WAKE.load(Ordering::SeqCst) as *mut _)) {
+                refresh();
+                set_query("");
+            }
+            return;
+        }
         launch::open(&entry.target);
         refresh();
         set_query("");
@@ -299,6 +325,10 @@ pub fn pin_or_open(i: usize) -> bool {
         Some(Kind::App) => {
             toggle_pin(i);
             false
+        }
+        Some(Kind::Instant) => {
+            launch_result(i);
+            true
         }
         None => false,
     }

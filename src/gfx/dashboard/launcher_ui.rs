@@ -91,6 +91,19 @@ impl Gfx {
         }
     }
 
+    /// The small picture in front of an answer, a timer or a command: a tile in the accent with a mark on it.
+    fn instant_icon(&self, target: &str, o: Origin, (x, y): (f32, f32), a: f32) {
+        let scale = o.scale;
+        let tag = crate::instant::parts(target).map_or("", |p| p.0);
+        self.fill_round(o.at(x, y), (22.0 * scale, 22.0 * scale), 6.0 * scale, ds::SURFACE_SEL, a);
+        let centre = o.at(x + 11.0, y + 11.0);
+        match tag {
+            "calc" => self.text_at(&utf16("="), &self.fonts.date, self.look.accent, a, (centre.0, centre.1 + 5.0 * scale), Align::Center),
+            "timer" | "cancel" | "none" => self.glyph(icons_data::CLOCK, centre, 14.0 * scale, Ink::new(self.look.accent, a)),
+            _ => self.glyph(icons_data::GEAR, centre, 14.0 * scale, Ink::new(self.look.accent, a)),
+        }
+    }
+
     /// The matches under the search field, where the cards were. They come in one after another, each rising
     /// into place, and the selection is one surface that glides from row to row.
     pub(super) fn launcher_rows(&self, scene: &Scene, o: Origin, a: f32) {
@@ -123,13 +136,18 @@ impl Gfx {
             if lit > 0.0 && i != state::selected() {
                 self.fill_round(o.at(row.x, row.y), (row.w * scale, row.h * scale), ds::R_ROW * scale, ds::SURFACE_UP, a * lit);
             }
-            self.launcher_icon(&entry.target, o, (row.x + 8.0, row.y + (row.h - 22.0) / 2.0), 22.0, a);
+            if entry.kind == Kind::Instant {
+                self.instant_icon(&entry.target, o, (row.x + 8.0, row.y + (row.h - 22.0) / 2.0), a);
+            } else {
+                self.launcher_icon(&entry.target, o, (row.x + 8.0, row.y + (row.h - 22.0) / 2.0), 22.0, a);
+            }
             let ink_y = row.y + row.h / 2.0 + 4.5;
             let pin_x = row.x + row.w - 24.0;
             // An app says so; a file shows the folder it is in.
             let kind = match entry.kind {
                 Kind::App => "App".to_string(),
                 Kind::File => std::path::Path::new(&entry.target).parent().map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
+                Kind::Instant => crate::instant::parts(&entry.target).map_or_else(String::new, |p| p.2.to_string()),
             };
             let room = pin_x - 18.0 - (row.x + 40.0);
             let name = self.cached_fit(FIT_FROM + i, &entry.name, &fonts.label, room * 0.62, scale);

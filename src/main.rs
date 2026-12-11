@@ -35,6 +35,7 @@ mod sha256;
 mod update;
 mod motion;
 mod history;
+mod instant;
 mod notes;
 mod quiet;
 mod rules;
@@ -378,8 +379,14 @@ fn main() -> Result<()> {
             // An answer came in, or a second went by: the chats take in replies and let go of old ones, and the
             // page redraws its countdown.
             if window::CHAT_TICK.replace(false) {
+                instant::finish_timers(Instant::now());
                 let changed = chats::apply_replies() | chats::expire(chats::now_secs());
                 redraw |= changed || with_island(|i| i.expanded() && i.page == dashboard::Page::Chats);
+            }
+
+            for chip in instant::take_chips() {
+                live.show(chip, Instant::now());
+                redraw = true;
             }
 
             if NOTICE_TICK.replace(false) {
