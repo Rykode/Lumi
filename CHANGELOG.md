@@ -5,6 +5,8 @@ GitHub release says.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-11
+
 ### Added
 - A notification that arrives while the island is open shows on a pill under it (click it to open the app, like the chip), instead of being missed
 
@@ -119,7 +121,8 @@ The first release.
   island; it downloads the installer, checks it against its published SHA-256, closes Lumi, installs it
   and opens it again
 
-[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/Rykode/Lumi/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Rykode/Lumi/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Rykode/Lumi/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Rykode/Lumi/compare/v1.1.0...v1.2.0
