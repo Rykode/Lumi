@@ -89,13 +89,23 @@ impl Stack {
         // The same toast twice (Windows lists it again) is one; so are repeats from one app with one title,
         // which come in as a single notification with a count.
         let same = self.items.iter().position(|i| i.notice.id == notice.id);
-        let group = same.or_else(|| self.items.iter().position(|i| !notice.title.is_empty() && i.notice.app == notice.app && i.notice.title == notice.title));
+        // A toast Windows lists again after it was merged into another is that one, not a new repeat.
+        let relisted = self.items.iter().position(|i| i.also.contains(&notice.id));
+        let group = same.or(relisted).or_else(|| self.items.iter().position(|i| !notice.title.is_empty() && i.notice.app == notice.app && i.notice.title == notice.title));
         let (mut count, mut also) = (1, Vec::new());
         if let Some(at) = group {
             let old = self.items.remove(at);
+            if (1..self.cap.max(1)).contains(&at) {
+                // The newest goes to the chip and the old chip drops into the list, so its row is one lower.
+                self.leaving.push(Leaving { notice: old.shown(), slot: at, at: now });
+            }
             (count, also) = (old.count, old.also);
             if old.notice.id != notice.id {
-                count += 1;
+                if let Some(seen) = also.iter().position(|&x| x == notice.id) {
+                    also.remove(seen);
+                } else {
+                    count += 1;
+                }
                 also.push(old.notice.id);
             }
         }
@@ -330,6 +340,28 @@ mod tests {
         s.push(from("Chat", "", 6), t, 5 * SEC);
         s.push(from("Chat", "", 7), t, 5 * SEC);
         assert_eq!(s.len(), 5, "without a title nothing is grouped");
+    }
+
+    #[test]
+    fn a_merged_toast_listed_again_does_not_count_twice_and_the_old_row_slides_away() {
+        let t = Instant::now();
+        let mut s = stack(4, t);
+        let from = |title: &str, id| Notice { app: "Chat".into(), title: title.into(), body: String::new(), id, aumid: String::new() };
+        s.push(from("Sana", 1), t, 5 * SEC);
+        s.push(from("Omar", 2), t, 5 * SEC);
+        s.push(from("Mia", 3), t, 5 * SEC);
+        assert_eq!(ids(&s.rows(t)), [2, 1]);
+        // Sana again: her old row (slot 1) slides away as the merged one takes the chip.
+        s.push(from("Sana", 4), t + SEC, 5 * SEC);
+        assert_eq!(s.front().unwrap().shown().title, "Sana \u{d7}2");
+        let rows = s.rows(t + SEC + Duration::from_millis(100));
+        let seen: Vec<(u32, bool)> = rows.iter().map(|r| (r.notice.id, r.leave > 0.0)).collect();
+        assert_eq!(seen, [(3, false), (2, false), (1, true)]);
+        assert_eq!(rows[2].notice.title, "Sana", "it leaves as it was");
+        // Windows lists toast 1 again: still two, and nothing doubled in the ids.
+        s.push(from("Sana", 1), t + 2 * SEC, 5 * SEC);
+        assert_eq!(s.front().unwrap().shown().title, "Sana \u{d7}2");
+        assert_eq!(s.ids(1), [1, 4]);
     }
 
     #[test]
