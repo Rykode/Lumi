@@ -40,6 +40,7 @@ mod notes;
 mod qr;
 mod quiet;
 mod rules;
+mod phone;
 mod picker;
 mod notifications;
 mod settings;
@@ -142,6 +143,11 @@ fn main() -> Result<()> {
     launcher::state::start_scan(hwnd);
     let mut notes = notes::all();
     let mut shelf = shelf::all();
+    phone::clear_after_restart();
+    phone::offer(&shelf);
+    if phone::enabled() {
+        phone::start(hwnd);
+    }
     dragdrop::accept(hwnd);
     notifications::start(hwnd);
     downloads::set_enabled(settings::get().pop_download);
@@ -299,6 +305,7 @@ fn main() -> Result<()> {
 
             if SHELF_TICK.replace(false) || dragdrop::PARKED.replace(false) {
                 shelf = shelf::all();
+                phone::offer(&shelf);
                 redraw = true;
             }
             // A file dragged over the island opens it on the Files page, and it closes again after.
@@ -380,6 +387,23 @@ fn main() -> Result<()> {
             // An answer came in, or a second went by: the chats take in replies and let go of old ones, and the
             // page redraws its countdown.
             if window::CHAT_TICK.replace(false) {
+                for item in phone::take_received() {
+                    match item {
+                        phone::Received::File(path) => {
+                            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            shelf::add(&[path]);
+                            shelf = shelf::all();
+                            phone::offer(&shelf);
+                            instant::say("File from phone", &name, false);
+                        }
+                        phone::Received::Text(text) => {
+                            clipboard::add_received_text(&text);
+                            CLIP_TICK.set(true);
+                            instant::say("Text from phone", &text.chars().take(40).collect::<String>(), false);
+                        }
+                    }
+                    redraw = true;
+                }
                 clipboard::clear_private_copy(hwnd, settings::get().clear_private, Instant::now());
                 instant::finish_timers(Instant::now());
                 let changed = chats::apply_replies() | chats::expire(chats::now_secs());

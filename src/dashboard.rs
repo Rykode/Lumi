@@ -274,6 +274,10 @@ pub enum Hit {
     ClipAsk(usize),
     /// Copies the code in the newest answer of the chat on show.
     ChatCopy,
+    /// The Files page's Phone button, and the two buttons of its panel.
+    PhoneOpen,
+    PhoneToggle,
+    PhoneNewCode,
 }
 
 /// A part of the open notch that answers the pointer, with a small size change or a quiet highlight.
@@ -470,6 +474,9 @@ impl Target {
             Hit::ChatGrip => Target::AgentCard,
             Hit::ClipAsk(i) => Target::RowTool(RowTool::Reveal, i),
             Hit::ChatCopy => Target::RowTool(RowTool::Copy, 1),
+            Hit::PhoneOpen => Target::RowTool(RowTool::Copy, 2),
+            Hit::PhoneToggle => Target::RowTool(RowTool::Copy, 3),
+            Hit::PhoneNewCode => Target::RowTool(RowTool::Copy, 4),
         }
     }
 }
@@ -709,6 +716,17 @@ pub fn cal_paste() -> Card {
     Card { x: -half() + 372.0, y: 14.0 + BAR + 152.0, w: 108.0, h: 28.0 }
 }
 
+/// The Phone button on the Files page, left of Clear; and the buttons of the panel it opens.
+pub fn phone_button() -> Card {
+    Card { x: clip_clear().x - 8.0 - 66.0, y: clip_clear().y, w: 66.0, h: 28.0 }
+}
+pub fn phone_toggle() -> Card {
+    Card { x: -half() + 196.0, y: 14.0 + BAR + 214.0 - 12.0 - 28.0, w: 96.0, h: 28.0 }
+}
+pub fn phone_new_code() -> Card {
+    Card { x: -half() + 196.0 + 96.0 + 8.0, y: 14.0 + BAR + 214.0 - 12.0 - 28.0, w: 96.0, h: 28.0 }
+}
+
 /// The Files page: the parked items in rows.
 pub const SHELF_ROWS: usize = 4;
 
@@ -746,6 +764,8 @@ pub struct Shown {
     pub launch_rows: usize,
     /// How many Alerts rows are drawn.
     pub alert_rows: usize,
+    /// Whether the Files page shows the phone panel instead of its list.
+    pub phone_panel: bool,
     /// How many chats there are, for the chips of the Chats page.
     pub chats: usize,
     /// Whether the newest answer on the Chats page has code in it.
@@ -793,6 +813,15 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         return None;
     }
     if shown.page == Page::Files {
+        if phone_button().contains(dx, dy) {
+            return Some(Hit::PhoneOpen);
+        }
+        if shown.phone_panel {
+            if phone_toggle().contains(dx, dy) {
+                return Some(Hit::PhoneToggle);
+            }
+            return phone_new_code().contains(dx, dy).then_some(Hit::PhoneNewCode);
+        }
         if shown.shelf_rows > 0 && clip_clear().contains(dx, dy) {
             return Some(Hit::ShelfClear);
         }
@@ -1059,6 +1088,7 @@ mod tests {
         launch_rows: 0,
         alert_rows: 0,
         chats: 0,
+        phone_panel: false,
         chat_code: false,
         agent_reload: true,
         shelf_rows: 0,

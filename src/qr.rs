@@ -1,8 +1,11 @@
 //! A QR code encoder, enough for a short address: byte mode, error correction level M, versions 1 to 10.
 
+/// How many blocks there are of one size, and how many data codewords each has.
+type Blocks = (usize, usize);
+
 /// Per version (1 to 10): data codewords, error correction codewords per block, and the blocks as
 /// (how many, data codewords each) for the first and the second group.
-const VERSIONS: [(usize, usize, (usize, usize), (usize, usize)); 10] = [
+const VERSIONS: [(usize, usize, Blocks, Blocks); 10] = [
     (16, 10, (1, 16), (0, 0)),
     (28, 16, (1, 28), (0, 0)),
     (44, 26, (1, 44), (0, 0)),
@@ -32,8 +35,8 @@ struct Field {
 fn field() -> Field {
     let (mut exp, mut log) = ([0u8; 512], [0usize; 256]);
     let mut x: u16 = 1;
-    for i in 0..255 {
-        exp[i] = x as u8;
+    for (i, e) in exp.iter_mut().enumerate().take(255) {
+        *e = x as u8;
         log[x as usize] = i;
         x <<= 1;
         if x & 0x100 != 0 {
@@ -343,7 +346,7 @@ fn encode_with(text: &str, force: Option<usize>) -> Option<Vec<Vec<bool>>> {
     }
     let room = 8 * data_cw - bits.len();
     push(&mut bits, 0, 4.min(room));
-    while bits.len() % 8 != 0 {
+    while !bits.len().is_multiple_of(8) {
         bits.push(false);
     }
     let mut data: Vec<u8> = bits.chunks(8).map(|c| c.iter().fold(0u8, |a, &b| a << 1 | u8::from(b))).collect();

@@ -601,7 +601,7 @@ thread_local! {
     static CHIPS: std::cell::RefCell<Vec<crate::live::Kind>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn say(title: &str, detail: &str, long: bool) {
+pub fn say(title: &str, detail: &str, long: bool) {
     CHIPS.with(|c| c.borrow_mut().push(crate::live::Kind::Message { title: title.to_string(), detail: detail.to_string(), long }));
 }
 

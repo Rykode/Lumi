@@ -50,6 +50,28 @@ fn files_in(data: &IDataObject) -> Vec<PathBuf> {
     out
 }
 
+/// The text in a drag's data, if it carries some.
+fn text_in(data: &IDataObject) -> Option<String> {
+    let format = FORMATETC { cfFormat: CF_UNICODETEXT.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+    unsafe {
+        let mut medium = data.GetData(&format).ok()?;
+        let global = medium.u.hGlobal;
+        let p = windows::Win32::System::Memory::GlobalLock(global) as *const u16;
+        let text = (!p.is_null()).then(|| {
+            let len = (0..).take_while(|&i| *p.add(i) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
+        });
+        let _ = windows::Win32::System::Memory::GlobalUnlock(global);
+        ReleaseStgMedium(&mut medium);
+        text
+    }
+}
+
+fn carries_text(data: &IDataObject) -> bool {
+    let format = FORMATETC { cfFormat: CF_UNICODETEXT.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+    unsafe { data.QueryGetData(&format) == S_OK }
+}
+
 fn carries_files(data: &IDataObject) -> bool {
     let format = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
     unsafe { data.QueryGetData(&format) == S_OK }
@@ -63,7 +85,8 @@ struct Target {
 
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        let files = data.as_ref().is_some_and(carries_files);
+        // Text is taken too while the phone link is on: it is sent to the phone.
+        let files = data.as_ref().is_some_and(|d| carries_files(d) || (crate::phone::running() && carries_text(d)));
         unsafe { *effect = if files { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
         OVER_AT.set(if files { self.window } else { 0 });
         Ok(())
@@ -82,6 +105,15 @@ impl IDropTarget_Impl for Target_Impl {
     fn Drop(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         OVER_AT.set(0);
         let paths = data.as_ref().map(files_in).unwrap_or_default();
+        if paths.is_empty()
+            && crate::phone::running()
+            && let Some(text) = data.as_ref().and_then(text_in).filter(|t| !t.trim().is_empty())
+        {
+            crate::phone::send_text(&text);
+            crate::instant::say("Sent to phone", &text.chars().take(40).collect::<String>(), false);
+            unsafe { *effect = DROPEFFECT_COPY };
+            return Ok(());
+        }
         let added = crate::shelf::add(&paths);
         PARKED.set(true);
         unsafe { *effect = if added > 0 || !paths.is_empty() { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };

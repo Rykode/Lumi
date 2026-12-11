@@ -60,6 +60,8 @@ thread_local! {
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
     /// A chat's answer came in, or a second went by (the countdown on the Chats page).
     pub static CHAT_TICK: Cell<bool> = const { Cell::new(false) };
+    /// The Files page shows the phone panel instead of the parked files.
+    static PHONE_PANEL: Cell<bool> = const { Cell::new(false) };
     pub static DOWNLOAD_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SHELF_TICK: Cell<bool> = const { Cell::new(false) };
     /// A parked item the button went down on, and where: dragging it out starts after a few pixels.
@@ -168,6 +170,11 @@ enum Field {
     Launch,
     Alerts,
     Chat,
+}
+
+/// Whether the Files page shows the phone panel.
+pub fn phone_panel() -> bool {
+    PHONE_PANEL.get()
 }
 
 /// Whether the Chats page's height is being dragged.
@@ -411,6 +418,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             pinned: crate::launcher::store::pins().len().min(dashboard::MAX_PINNED),
             launch_rows: crate::launcher::state::results().len(),
             alert_rows: if i.page == dashboard::Page::Alerts { crate::history::visible_rows() } else { 0 },
+            phone_panel: i.page == dashboard::Page::Files && PHONE_PANEL.get(),
             chats: if i.page == dashboard::Page::Chats { crate::chats::count() } else { 0 },
             chat_code: i.page == dashboard::Page::Chats && crate::chats::code_on_show().is_some(),
             agent_reload: i.page == dashboard::Page::Agents
@@ -1094,6 +1102,18 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         Some(Hit::LaunchField) => begin_typing(hwnd, Field::Launch),
                         Some(Hit::AlertSearch) => begin_typing(hwnd, Field::Alerts),
                         Some(Hit::ChatInput) => begin_typing(hwnd, Field::Chat),
+                        Some(Hit::PhoneOpen) => {
+                            PHONE_PANEL.set(!PHONE_PANEL.get());
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::PhoneToggle) => {
+                            crate::phone::set_enabled(!crate::phone::running(), hwnd);
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::PhoneNewCode) => {
+                            crate::phone::new_pairing();
+                            TYPING_TICK.set(true);
+                        }
                         Some(Hit::ChatCopy) => {
                             if let Some(code) = crate::chats::code_on_show()
                                 && crate::clipboard::put_text(hwnd, &code)
@@ -1426,6 +1446,10 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
             }
             crate::downloads::WM_DOWNLOAD => {
                 DOWNLOAD_TICK.set(true);
+                LRESULT(0)
+            }
+            crate::phone::WM_PHONE => {
+                CHAT_TICK.set(true);
                 LRESULT(0)
             }
             crate::chats::WM_CHAT => {
