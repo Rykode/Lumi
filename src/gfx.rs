@@ -1553,7 +1553,7 @@ mod preview {
 
     /// The Chats page with sample chats; `typing` puts the caret in the message field.
     pub fn render_chats(scale: f32, empty: bool, typing: bool) -> (u32, u32, Vec<u8>) {
-        use crate::chats::{fill_for_preview, sample_chat};
+        use crate::chats::sample_chat;
         let long = "A tab stop in the island is just a page you can reach from the strip along the top. Each one is a slide that comes in from the right, and the strip shows a small icon for all of them and the name only for the one that is open, so seven fit.";
         let chats = if empty {
             vec![sample_chat("New chat", false, false, &[])]
