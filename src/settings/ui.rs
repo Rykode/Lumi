@@ -172,6 +172,7 @@ pub enum Control {
     MascotAccessory,
     MascotEyes,
     MascotTry,
+    MascotEnergy,
     MascotReact0,
     MascotReact1,
     MascotReact2,
@@ -286,7 +287,7 @@ impl Control {
 
     pub const REACTS: [Control; 8] = [Control::MascotReact0, Control::MascotReact1, Control::MascotReact2, Control::MascotReact3, Control::MascotReact4, Control::MascotReact5, Control::MascotReact6, Control::MascotReact7];
 
-    pub const ALL: [Control; 114] = [
+    pub const ALL: [Control; 115] = [
         Control::TabLook,
         Control::TabDisplay,
         Control::TabBehavior,
@@ -304,6 +305,7 @@ impl Control {
         Control::MascotAccessory,
         Control::MascotEyes,
         Control::MascotTry,
+        Control::MascotEnergy,
         Control::MascotReact0,
         Control::MascotReact1,
         Control::MascotReact2,
@@ -577,6 +579,7 @@ const MASCOT: &[Band] = &[&[
                 ("Corners", Widget::Segmented(Control::MascotSoft, "Soft", Control::MascotSquare, "Square")),
                 ("Style", Widget::Button(Control::MascotEyes, "Change")),
                 ("Accessory", Widget::Button(Control::MascotAccessory, "Change")),
+                ("Energy", Widget::Button(Control::MascotEnergy, "Change")),
                 ("Try a look", Widget::Button(Control::MascotTry, "Next")),
             ],
         ),

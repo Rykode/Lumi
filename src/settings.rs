@@ -200,7 +200,7 @@ impl Default for Settings {
             quiet_on: false,
             quiet_from: 22,
             quiet_until: 7,
-            mascot: crate::mascot::Config { on: true, shape: 0, accessory: 0, size: 100, hue: None, reactions: 0xFF, eyes: 0 }.pack(),
+            mascot: crate::mascot::Config { on: true, shape: 0, accessory: 0, size: 100, hue: None, reactions: 0xFF, eyes: 0, energy: 1 }.pack(),
         }
     }
 }

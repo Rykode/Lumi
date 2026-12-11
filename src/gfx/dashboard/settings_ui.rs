@@ -308,10 +308,11 @@ impl Gfx {
                             let fitted = self.fit_text(value, &fonts.label, 118.0, scale);
                             self.text_at(&fitted, &fonts.label, ds::TEXT_2, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
                         }
-                        if matches!(control, Control::MascotEyes | Control::MascotAccessory | Control::MascotTry) {
+                        if matches!(control, Control::MascotEyes | Control::MascotAccessory | Control::MascotTry | Control::MascotEnergy) {
                             let cfg = crate::mascot::Config::unpack(view.settings.mascot);
                             let value = match control {
                                 Control::MascotEyes => crate::mascot::EYES[usize::from(cfg.eyes)].to_string(),
+                                Control::MascotEnergy => crate::mascot::ENERGY[usize::from(cfg.energy)].to_string(),
                                 Control::MascotAccessory => crate::mascot::ACCESSORIES[usize::from(cfg.accessory)].to_string(),
                                 _ => crate::mascot::forced().map_or("Automatic".to_string(), |e| e.label().to_string()),
                             };

@@ -13,7 +13,7 @@ const LINE_GAP: f32 = 3.0;
 /// The room under the block, at the size the notch is designed for; the top gets what is left.
 const BOTTOM_MARGIN: f32 = 9.0;
 /// The mascot's radius at its normal size.
-const MASCOT_R: f32 = 14.0;
+const MASCOT_R: f32 = 16.0;
 
 impl Gfx {
     /// `mid` and `top` are the notch's middle and top edge in DIPs, `pose` the clock's appear animation.

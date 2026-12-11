@@ -385,6 +385,7 @@ fn activate(hwnd: HWND, control: Control) {
         Control::MascotFollow => change(|s| edit_mascot(s, |c| c.hue = if c.hue.is_some() { None } else { Some(200) })),
         Control::MascotSoft => change(|s| edit_mascot(s, |c| c.shape = 0)),
         Control::MascotSquare => change(|s| edit_mascot(s, |c| c.shape = 1)),
+        Control::MascotEnergy => change(|s| edit_mascot(s, |c| c.energy = (c.energy + 1) % crate::mascot::ENERGY.len() as u8)),
         Control::MascotEyes => change(|s| edit_mascot(s, |c| c.eyes = (c.eyes + 1) % crate::mascot::EYES.len() as u8)),
         Control::MascotAccessory => change(|s| edit_mascot(s, |c| c.accessory = (c.accessory + 1) % crate::mascot::ACCESSORIES.len() as u8)),
         Control::MascotTry => {

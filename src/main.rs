@@ -245,7 +245,7 @@ fn main() -> Result<()> {
             // for one at its next blink.
             if settings::get().mascot & 1 == 1 && vis.shown() && with_island(|i| !i.mascot_hidden()) {
                 let now = Instant::now();
-                if mascot::busy(now) {
+                if mascot::busy(now, &mascot::Config::unpack(settings::get().mascot)) {
                     redraw = true;
                     window::arm_mascot_timer(hwnd, 33);
                 } else {

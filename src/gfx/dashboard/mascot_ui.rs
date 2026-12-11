@@ -40,6 +40,8 @@ impl Gfx {
     /// current transform.
     pub(in crate::gfx) fn mascot_face(&self, (cx, cy): (f32, f32), r: f32, cfg: &Config, expression: Expression, face: &Face, alpha: f32) {
         let ink = self.mascot_eyes(cfg);
+        // The pair swells and hops with the look.
+        let r = r * face.scale;
         let cy = cy + face.bob * r;
         let k = r / 12.0;
         let at = |x: f32, y: f32| (cx + x * r, cy + y * r);
