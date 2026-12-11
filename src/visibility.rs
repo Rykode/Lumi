@@ -3,7 +3,7 @@
 
 use windows::Win32::{
     Foundation::{HWND, POINT, RECT},
-    Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow},
+    Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow},
     UI::WindowsAndMessaging::{
         GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, WS_CAPTION,
     },
@@ -89,14 +89,13 @@ pub fn still_near(cursor: (i32, i32), monitor: Edges, scale: f32, bottom: f32) -
     cursor.1 <= monitor.1 + ((bottom + 24.0) * scale) as i32 && (cursor.0 - middle).abs() <= (360.0 * scale) as i32
 }
 
-/// The pointer and the primary monitor's edges, for the two checks above.
-pub fn pointer_and_monitor() -> Option<((i32, i32), Edges)> {
+/// The pointer and the edges of `monitor` (the island's own screen), for the two checks above.
+pub fn pointer_and_monitor(monitor: HMONITOR) -> Option<((i32, i32), Edges)> {
     unsafe {
         let mut p = POINT::default();
         GetCursorPos(&mut p).ok()?;
-        let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        GetMonitorInfoW(primary, &mut info).as_bool().then_some(())?;
+        GetMonitorInfoW(monitor, &mut info).as_bool().then_some(())?;
         let m = info.rcMonitor;
         Some(((p.x, p.y), (m.left, m.top, m.right, m.bottom)))
     }

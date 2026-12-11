@@ -765,6 +765,8 @@ pub struct Shown {
     pub launch_rows: usize,
     /// How many Alerts rows are drawn.
     pub alert_rows: usize,
+    /// Whether the body has grown past the search row.
+    pub search: bool,
     /// Whether the Files page shows the phone panel instead of its list, and whether the link is on.
     pub phone_panel: bool,
     pub phone_on: bool,
@@ -907,10 +909,10 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
     {
         return Some(hit);
     }
-    if launch_field(shown.pinned).contains(dx, dy) {
+    if shown.search && launch_field(shown.pinned).contains(dx, dy) {
         return Some(Hit::LaunchField);
     }
-    if let Some(i) = (0..shown.pinned.min(MAX_PINNED)).find(|&i| pinned_slot(i, shown.pinned).contains(dx, dy)) {
+    if let Some(i) = (0..shown.pinned.min(MAX_PINNED)).filter(|_| shown.search).find(|&i| pinned_slot(i, shown.pinned).contains(dx, dy)) {
         return Some(Hit::Pinned(i));
     }
     if shown.launch_rows > 0 {
@@ -1091,6 +1093,7 @@ mod tests {
         launch_rows: 0,
         alert_rows: 0,
         chats: 0,
+        search: true,
         phone_panel: false,
         phone_on: false,
         chat_code: false,

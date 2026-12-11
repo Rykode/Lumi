@@ -286,7 +286,7 @@ fn main() -> Result<()> {
                 }
             }
             if PEEK_TICK.replace(false) && vis.fullscreen
-                && let Some((cursor, monitor)) = visibility::pointer_and_monitor()
+                && let Some((cursor, monitor)) = visibility::pointer_and_monitor(window::chosen_monitor())
             {
                 let bottom = with_island(|i| i.rect().3);
                 if !vis.peek && visibility::at_the_top(cursor, monitor, scale) {
@@ -297,6 +297,8 @@ fn main() -> Result<()> {
             }
             if VIS_TICK.replace(false) {
                 vis.manual = window::MANUAL_HIDDEN.get();
+                // The other screens follow the tray's Hide and Show whatever the main island is doing.
+                screens.apply_visibility(vis.manual, fs_found);
             }
             let want = vis.shown();
             if want != shown_now {
@@ -859,7 +861,7 @@ fn main() -> Result<()> {
                     }
                     let screen = &screens.list[k];
                     window::with_extra(k, |i, _| {
-                        let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &screen.motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: over_at == screen.hwnd.0 as isize, typing: None, time: wave_time };
+                        let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &screen.motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: over_at == screen.hwnd.0 as isize, typing: if window::typing_owner() == screen.hwnd.0 as isize { typing.as_ref() } else { None }, time: wave_time };
                         let _ = screen.gfx.draw(&scene, scale_k);
                     });
                     screens.list[k].dirty = false;

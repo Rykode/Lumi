@@ -39,6 +39,8 @@ thread_local! {
     pub static SNOOZE: Cell<Option<crate::quiet::Snooze>> = const { Cell::new(None) };
     /// A list opened from the island closes on a press; the release that follows is not a click on the island.
     pub static SWALLOW_UP: Cell<bool> = const { Cell::new(false) };
+    /// When a move first saw no button down while a release was being waited for.
+    static SWALLOW_SEEN: Cell<Option<Instant>> = const { Cell::new(None) };
     /// The same for a right button release.
     pub static SWALLOW_RIGHT_UP: Cell<bool> = const { Cell::new(false) };
     pub static SETTINGS_TICK: Cell<bool> = const { Cell::new(false) };
@@ -182,6 +184,18 @@ pub fn resizing() -> bool {
     DRAG.get() == Some(Hit::ChatGrip)
 }
 
+thread_local! {
+    /// The window whose island has the keyboard (typing is one thing for the whole app, so it needs one owner).
+    static TYPING_HWND: Cell<isize> = const { Cell::new(0) };
+    /// The main island's window.
+    static MAIN_HWND: Cell<isize> = const { Cell::new(0) };
+}
+
+/// The window typing belongs to, as a handle value (0 for none).
+pub fn typing_owner() -> isize {
+    if typing() { TYPING_HWND.get() } else { 0 }
+}
+
 /// Whether the keyboard is typing into the Chats page's message field.
 pub fn chatting() -> bool {
     typing() && FIELD.get() == Field::Chat
@@ -223,6 +237,14 @@ pub fn preview_launch(on: bool) {
     TYPING.with(|t| *t.borrow_mut() = on.then(|| crate::settings::TextEdit::new("")));
 }
 
+/// Whether the pointer is over the window's own shape (the island), not only inside its canvas.
+fn pointer_on(hwnd: HWND) -> bool {
+    unsafe {
+        let mut p = POINT::default();
+        GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == hwnd
+    }
+}
+
 pub fn typing() -> bool {
     TYPING.with(|t| t.borrow().is_some())
 }
@@ -248,6 +270,7 @@ fn begin_typing(hwnd: HWND, field: Field) {
             Field::Note => crate::notes::get(),
         };
         TYPING.with(|t| *t.borrow_mut() = Some(crate::settings::TextEdit::new(&start)));
+        TYPING_HWND.set(hwnd.0 as isize);
         with_island(|i| i.typing = true);
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style & !(WS_EX_NOACTIVATE.0 as isize));
@@ -279,7 +302,17 @@ fn end_typing_with(hwnd: HWND, give_back: bool) {
     }
     unsafe {
         TYPING.with(|t| *t.borrow_mut() = None);
+        // Every island and every timer, not only this window's: the field may have begun on another screen.
         with_island(|i| i.typing = false);
+        for k in 0..EXTRA_WINDOWS.with(|w| w.borrow().len()) {
+            with_extra(k, |i, _| i.typing = false);
+            if let Some(h) = EXTRA_WINDOWS.with(|w| w.borrow().get(k).copied()) {
+                let _ = KillTimer(Some(HWND(h as *mut _)), TYPING_TIMER);
+            }
+        }
+        if MAIN_HWND.get() != 0 {
+            let _ = KillTimer(Some(HWND(MAIN_HWND.get() as *mut _)), TYPING_TIMER);
+        }
         let _ = KillTimer(Some(hwnd), TYPING_TIMER);
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
@@ -415,6 +448,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             page: i.page,
             clip_rows: crate::clipboard::visible_rows(),
             note: past(&dashboard::notes()) && !searching,
+            search: past(&dashboard::launch_field(0)),
             pinned: crate::launcher::store::pins().len().min(dashboard::MAX_PINNED),
             launch_rows: crate::launcher::state::results().len(),
             alert_rows: if i.page == dashboard::Page::Alerts { crate::history::visible_rows() } else { 0 },
@@ -671,7 +705,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 }
 
 pub fn create() -> Result<HWND> {
-    create_window(w!("LumiIsland"))
+    let hwnd = create_window(w!("LumiIsland"))?;
+    MAIN_HWND.set(hwnd.0 as isize);
+    Ok(hwnd)
 }
 
 /// A window for the island of another screen. Its own class, so the installer, which looks for the
@@ -854,6 +890,26 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 if !TRACKING_LEAVE.get() {
                     track_leave(hwnd);
                 }
+                // A release that went to another window is not coming: what waited for it is dropped. The wait is
+                // given half a second after the first move that sees no button down, so a click made at once still counts.
+                if wparam.0 & 1 == 0 {
+                    SHELF_PRESS.set(None);
+                }
+                if (wparam.0 & 1 == 0 && SWALLOW_UP.get()) || (wparam.0 & 2 == 0 && SWALLOW_RIGHT_UP.get()) {
+                    let since = SWALLOW_SEEN.get().unwrap_or_else(Instant::now);
+                    SWALLOW_SEEN.set(Some(since));
+                    if since.elapsed() > Duration::from_millis(500) {
+                        SWALLOW_SEEN.set(None);
+                        if wparam.0 & 1 == 0 {
+                            SWALLOW_UP.set(false);
+                        }
+                        if wparam.0 & 2 == 0 {
+                            SWALLOW_RIGHT_UP.set(false);
+                        }
+                    }
+                } else {
+                    SWALLOW_SEEN.set(None);
+                }
                 let (px, py) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
                 // The arrows of the live chip are for clicking: the pointer on one does not open the island.
                 let arrow = with_island(|i| i.live_arrow_at(point(px), py as f32 / SCALE.get()));
@@ -896,6 +952,8 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     });
                     NOTICE_HOVER.set(false);
                     POINTER.set(None);
+                    // A button pressed here and let go elsewhere is not pressed any more.
+                    PRESSED.set(None);
                 }
                 LRESULT(0)
             }
@@ -1010,7 +1068,9 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                                 && crate::clipboard::copy_back(hwnd, entry)
                                 && crate::settings::get().paste_click
                             {
-                                // Into the window that was in front, and the island folds away so it is seen.
+                                // Into the window that was in front, and the island folds away so it is seen. The
+                                // keyboard goes back there first, or the paste would land in Lumi's own field.
+                                end_typing(hwnd);
                                 crate::clipboard::paste_soon();
                                 with_island(|i| {
                                     i.hovered = false;
@@ -1342,7 +1402,11 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 LRESULT(0)
             }
             WM_KILLFOCUS => {
-                end_typing(hwnd);
+                // Only the window that has the field loses it by losing the focus: another screen's window being
+                // left as a new field begins on a different one must not end that one.
+                if !typing() || TYPING_HWND.get() == hwnd.0 as isize {
+                    end_typing(hwnd);
+                }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_KEYDOWN if typing() => {
@@ -1441,7 +1505,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 }
                 LRESULT(0)
             }
-            m if m == crate::tray::taskbar_created() => {
+            m if m == crate::tray::taskbar_created() && ACTIVE.get().is_none() => {
                 crate::tray::add(hwnd);
                 LRESULT(0)
             }
@@ -1516,14 +1580,14 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 UPDATE_TICK.set(true);
                 LRESULT(0)
             }
-            WM_TIMECHANGE => {
+            WM_TIMECHANGE if ACTIVE.get().is_none() => {
                 CLOCK_TICK.set(true);
                 arm_clock_timer(hwnd);
                 wake(hwnd);
                 crate::weather::refresh();
                 LRESULT(0)
             }
-            WM_POWERBROADCAST if wparam.0 == PBT_APMRESUMEAUTOMATIC || wparam.0 == PBT_APMRESUMESUSPEND => {
+            WM_POWERBROADCAST if ACTIVE.get().is_none() && (wparam.0 == PBT_APMRESUMEAUTOMATIC || wparam.0 == PBT_APMRESUMESUSPEND) => {
                 CLOCK_TICK.set(true);
                 arm_clock_timer(hwnd);
                 wake(hwnd);
@@ -1576,10 +1640,13 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     }
                 } else {
                     end_typing(hwnd);
+                    // The lock keeps the island shut while the pointer is still on it; with the pointer elsewhere there
+                    // would be no leave to lift it, and the next hover would not open.
+                    let over = pointer_on(hwnd);
                     with_island(|i| {
                         i.hovered = false;
                         i.pinned = false;
-                        i.hover_lock = true;
+                        i.hover_lock = over;
                     });
                 }
                 wake(hwnd);
