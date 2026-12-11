@@ -105,15 +105,21 @@ pub fn parse_ask(text: &str, now: u64, local_offset_min: i32) -> Option<(u64, St
     if words.len() < 2 {
         return None;
     }
+    split_when(&words, true, now, local_offset_min)
+}
+
+/// Finds the time in `words`: at the front when `leading` allows it ("15m call mom"), or at the end after the word
+/// "in", "at" or "tomorrow" ("call mom in 15 min"). Gives when, what is left, and how the time reads.
+pub fn split_when(words: &[&str], leading: bool, now: u64, local_offset_min: i32) -> Option<(u64, String, String)> {
     let when = |w: &[&str]| resolve(w, now, local_offset_min);
     // The time first ("in 15 min call mom", "at 5pm call mom"): the longest that reads as one.
-    for k in (1..=4.min(words.len() - 1)).rev() {
+    for k in (1..=4.min(words.len().saturating_sub(1))).rev().filter(|_| leading) {
         if let Some((at, label)) = when(&words[..k]) {
             return Some((at, words[k..].join(" "), label));
         }
     }
     // Or last ("call mom in 15 min", "call mom tomorrow at 9am"): it must start with a word that says so.
-    for k in (1..=4.min(words.len() - 1)).rev() {
+    for k in (1..=4.min(words.len().saturating_sub(1))).rev() {
         let tail = &words[words.len() - k..];
         if matches!(tail[0].to_lowercase().as_str(), "in" | "at" | "tomorrow")
             && let Some((at, label)) = when(tail)

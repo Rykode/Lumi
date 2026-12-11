@@ -25,7 +25,7 @@ pub const LAUNCH_ROWS: usize = 6;
 
 /// The width of the open body, which the user can change, and what is laid out inside it.
 pub const DEFAULT_OPEN_W: f32 = 600.0;
-pub const OPEN_W_RANGE: (f32, f32) = (480.0, 650.0);
+pub const OPEN_W_RANGE: (f32, f32) = (520.0, 650.0);
 // Per thread: everything that lays the island out runs on the interface thread, and tests stay apart.
 thread_local! {
     static OPEN_W: std::cell::Cell<f32> = const { std::cell::Cell::new(DEFAULT_OPEN_W) };
@@ -284,6 +284,11 @@ pub enum Hit {
     PhoneReveal(usize),
     PhoneCopy(usize),
     PhoneDelete(usize),
+    /// The Tasks page: the field to add one, Clear for the done ones, a row (ticks it) and its cross.
+    TaskField,
+    TaskClear,
+    TaskItem(usize),
+    TaskDelete(usize),
 }
 
 /// A part of the open notch that answers the pointer, with a small size change or a quiet highlight.
@@ -348,7 +353,7 @@ const ROW_SLOTS: usize = 6;
 
 impl Target {
     const ROW_TOOLS_END: usize = 26 + ROW_SLOTS + Tool::ALL.len() + RowTool::ALL.len() * ROW_SLOTS;
-    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 6;
+    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 7;
 
     pub fn index(self) -> usize {
         match self {
@@ -383,6 +388,7 @@ impl Target {
             Target::AlertSnooze => Self::ROW_TOOLS_END + ROW_SLOTS + 3,
             Target::Floating(Floating::Page(Page::Chats)) => Self::ROW_TOOLS_END + ROW_SLOTS + 4,
             Target::Floating(Floating::Page(Page::Phone)) => Self::ROW_TOOLS_END + ROW_SLOTS + 5,
+            Target::Floating(Floating::Page(Page::Tasks)) => Self::ROW_TOOLS_END + ROW_SLOTS + 6,
         }
     }
 
@@ -492,6 +498,10 @@ impl Target {
             Hit::PhoneReveal(i) => Target::RowTool(RowTool::Reveal, i.min(ROW_SLOTS - 1)),
             Hit::PhoneCopy(i) => Target::RowTool(RowTool::Copy, i.min(ROW_SLOTS - 1)),
             Hit::PhoneDelete(i) => Target::RowTool(RowTool::Delete, i.min(ROW_SLOTS - 1)),
+            Hit::TaskField => Target::AlertSearch,
+            Hit::TaskClear => Target::ClipClear,
+            Hit::TaskItem(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
+            Hit::TaskDelete(i) => Target::RowTool(RowTool::Delete, i.min(ROW_SLOTS - 1)),
         }
     }
 }
@@ -508,10 +518,11 @@ pub enum Page {
     Alerts,
     Chats,
     Phone,
+    Tasks,
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Files, Page::Alerts, Page::Chats, Page::Phone];
+    pub const ALL: [Page; 9] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Files, Page::Alerts, Page::Chats, Page::Phone, Page::Tasks];
 
     /// The position of the page in the row of tabs, which is also where it sits while sliding.
     pub fn index(self) -> usize {
@@ -528,6 +539,7 @@ impl Page {
             Page::Alerts => "Alerts",
             Page::Chats => "Chats",
             Page::Phone => "Phone",
+            Page::Tasks => "Tasks",
         }
     }
 }
@@ -556,7 +568,7 @@ pub fn slide() -> f32 {
 }
 
 impl Floating {
-    pub const ALL: [Floating; 10] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Page(Page::Alerts), Floating::Page(Page::Chats), Floating::Page(Page::Phone), Floating::Settings, Floating::Update];
+    pub const ALL: [Floating; 11] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Page(Page::Alerts), Floating::Page(Page::Chats), Floating::Page(Page::Phone), Floating::Page(Page::Tasks), Floating::Settings, Floating::Update];
 
     /// The buttons that are there: the update one only when there is an update.
     pub fn shown(update: bool) -> impl Iterator<Item = Floating> {
@@ -742,6 +754,10 @@ pub fn phone_view_button(v: u8) -> Card {
     let x: f32 = WIDTHS.iter().take(v as usize).map(|w| w + 4.0).sum();
     Card { x: -half() + 86.0 + x, y: 14.0 + BAR + 8.0, w: WIDTHS[v as usize % 3], h: 28.0 }
 }
+/// The Tasks page: the field that adds one sits between the title and Clear.
+pub fn task_field() -> Card {
+    Card { x: -half() + 84.0, y: 14.0 + BAR + 8.0, w: 2.0 * half() - 84.0 - 94.0, h: 28.0 }
+}
 pub fn phone_toggle() -> Card {
     Card { x: -half() + 196.0, y: 14.0 + BAR + 214.0 - 12.0 - 28.0, w: 96.0, h: 28.0 }
 }
@@ -791,6 +807,10 @@ pub struct Shown {
     /// The view of the Phone page (0 received, 1 sent, 2 pairing), how many rows it lists, and whether the link is on.
     pub phone_view: u8,
     pub phone_rows: usize,
+    /// How many task rows are drawn.
+    pub task_rows: usize,
+    /// Whether a task is ticked, which is when Clear is drawn.
+    pub task_done: bool,
     pub phone_on: bool,
     /// How many chats there are, for the chips of the Chats page.
     pub chats: usize,
@@ -891,6 +911,24 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
                 Some(Hit::PhoneReveal(i))
             } else {
                 Some(Hit::PhoneItem(i))
+            }
+        });
+    }
+    if shown.page == Page::Tasks {
+        if task_field().contains(dx, dy) {
+            return Some(Hit::TaskField);
+        }
+        if shown.task_done && clip_clear().contains(dx, dy) {
+            return Some(Hit::TaskClear);
+        }
+        return (0..shown.task_rows.min(CLIP_ROWS)).find_map(|i| {
+            let row = clip_row(i);
+            if !row.contains(dx, dy) {
+                None
+            } else if dx >= row.x + row.w - 40.0 {
+                Some(Hit::TaskDelete(i))
+            } else {
+                Some(Hit::TaskItem(i))
             }
         });
     }
@@ -1139,6 +1177,8 @@ mod tests {
         search: true,
         phone_view: 0,
         phone_rows: 0,
+        task_rows: 0,
+        task_done: false,
         phone_on: false,
         chat_code: false,
         agent_reload: true,
@@ -1226,23 +1266,34 @@ mod tests {
     }
 
     #[test]
-    fn eight_tabs_share_the_strip_and_each_is_hit_where_it_is_drawn() {
-        assert_eq!(Page::ALL.len(), 8);
+    fn nine_tabs_share_the_strip_and_each_is_hit_where_it_is_drawn() {
+        assert_eq!(Page::ALL.len(), 9);
         assert_eq!(Page::Alerts.label(), "Alerts");
         assert_eq!(Page::ALL[5], Page::Alerts);
         assert_eq!(Page::ALL[6], Page::Chats);
         assert_eq!(Page::ALL[7], Page::Phone);
+        assert_eq!(Page::ALL[8], Page::Tasks);
         for pair in Page::ALL.windows(2) {
             let (a, b) = (tab(pair[0]), tab(pair[1]));
             assert!(a.x + a.w < b.x, "{:?} and {:?} do not overlap", pair[0], pair[1]);
         }
-        let (first, last) = (tab(Page::Dashboard), tab(Page::Phone));
+        let (first, last) = (tab(Page::Dashboard), tab(Page::Tasks));
         assert!((last.x + last.w) - first.x >= 2.0 * half() - 0.01, "together they span the width");
         for page in Page::ALL {
             let t = tab(page);
             assert_eq!(hit(t.x + t.w / 2.0, t.y + t.h / 2.0, BOTH), Some(Hit::Floating(Floating::Page(page))), "{page:?}");
         }
-        assert!(tab(Page::Phone).w >= 58.0, "an icon and the open tab's label still fit: {}", tab(Page::Phone).w);
+        assert!(tab(Page::Tasks).w >= 58.0, "an icon and the open tab's label still fit: {}", tab(Page::Tasks).w);
+        // The Tasks page: its field, Clear, and each row with its cross.
+        let on = Shown { page: Page::Tasks, task_rows: 2, task_done: true, ..BOTH };
+        let f = task_field();
+        assert_eq!(hit(f.x + 20.0, f.y + 5.0, on), Some(Hit::TaskField));
+        assert_eq!(hit(clip_clear().x + 5.0, clip_clear().y + 5.0, on), Some(Hit::TaskClear));
+        let row = clip_row(1);
+        assert_eq!(hit(row.x + 100.0, row.y + 5.0, on), Some(Hit::TaskItem(1)));
+        assert_eq!(hit(row.x + row.w - 10.0, row.y + 5.0, on), Some(Hit::TaskDelete(1)));
+        assert_eq!(hit(clip_row(2).x + 100.0, clip_row(2).y + 5.0, on), None, "no third row is drawn");
+        assert_eq!(hit(clip_clear().x + 5.0, clip_clear().y + 5.0, Shown { task_done: false, ..on }), None, "no Clear without a ticked task");
     }
 
     #[test]

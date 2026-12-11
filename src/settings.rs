@@ -23,7 +23,7 @@ pub const HOTKEYS: [&str; 4] = ["Ctrl+Alt+Space", "Ctrl+Shift+Space", "Ctrl+Alt+
 pub mod range {
     pub const NOTCH_W: (u16, u16) = (140, 360);
     pub const NOTCH_H: (u16, u16) = (24, 80);
-    pub const OPEN_W: (u16, u16) = (480, 650);
+    pub const OPEN_W: (u16, u16) = (520, 650);
     pub const MONITOR: (u16, u16) = (0, 8);
     pub const HOTKEY: (u16, u16) = (0, 3);
     pub const PILL_W: (u16, u16) = (110, 360);

@@ -895,6 +895,10 @@ fn when_text(at: u64) -> String {
 
 /// The timers that have run out: each is said on the island, and a sound plays.
 pub fn finish_timers(at: Instant) {
+    for task in crate::tasks::due_now(crate::schedule::now()) {
+        say("Task due", &task.text, true);
+        crate::sound::play(&crate::sound::Sound::Windows("Notification.Reminder"));
+    }
     for (reminder, late) in crate::schedule::due(crate::schedule::now()) {
         say(&reminder.text, if late { "Reminder (while Lumi was closed)" } else { "Reminder" }, true);
         crate::sound::play(&crate::sound::Sound::Windows("Notification.Reminder"));

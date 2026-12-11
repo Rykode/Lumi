@@ -172,6 +172,7 @@ enum Field {
     Launch,
     Alerts,
     Chat,
+    Tasks,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -180,6 +181,18 @@ enum PhoneDo {
     Reveal,
     Copy,
     Delete,
+}
+
+/// Ticks row `i` of the Tasks page, or removes it.
+fn task_row(i: usize, delete: bool) {
+    let list = crate::tasks::ordered();
+    if let Some(task) = list.get(crate::tasks::first_row(list.len(), dashboard::CLIP_ROWS) + i) {
+        if delete {
+            crate::tasks::remove(task.id);
+        } else {
+            crate::tasks::toggle(task.id);
+        }
+    }
 }
 
 /// Does `what` to row `i` of the Phone page: a file opens or shows in its folder, a text is copied, a row can go.
@@ -260,6 +273,17 @@ pub fn chatting() -> bool {
     typing() && FIELD.get() == Field::Chat
 }
 
+/// Whether the keyboard is typing into the Tasks page's field.
+pub fn tasking() -> bool {
+    typing() && FIELD.get() == Field::Tasks
+}
+
+/// The window that had the keyboard before the island took it: what a command such as snapping a window works on.
+pub fn window_before() -> HWND {
+    let back = RETURN_TO.get();
+    if !back.0.is_null() && unsafe { IsWindow(Some(back)).as_bool() } { back } else { HWND::default() }
+}
+
 /// Whether the keyboard is typing into the Alerts page's search field.
 pub fn alerting() -> bool {
     typing() && FIELD.get() == Field::Alerts
@@ -334,7 +358,7 @@ fn begin_typing(hwnd: HWND, field: Field) {
             Field::Search => crate::clipboard::query(),
             Field::Launch => crate::launcher::state::query(),
             Field::Alerts => crate::history::query(),
-            Field::Chat => String::new(),
+            Field::Chat | Field::Tasks => String::new(),
             Field::Note => crate::notes::get(),
         };
         TYPING.with(|t| *t.borrow_mut() = Some(crate::settings::TextEdit::new(&start)));
@@ -413,7 +437,7 @@ fn type_with(change: impl FnOnce(&mut crate::settings::TextEdit)) {
                 with_island(|i| i.glance = None);
             }
         }
-        Field::Note | Field::Chat => {}
+        Field::Note | Field::Chat | Field::Tasks => {}
     }
     TYPING_TICK.set(true);
 }
@@ -523,6 +547,8 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             phone_view: PHONE_VIEW.get(),
             phone_rows: if i.page != dashboard::Page::Phone { 0 } else if PHONE_VIEW.get() == 0 { { let n = crate::phone::kept().len(); n - crate::phone::first_row(n, dashboard::CLIP_ROWS) }.min(dashboard::CLIP_ROWS) } else { let n = crate::phone::outgoing().len(); n - crate::phone::first_row(n, dashboard::CLIP_ROWS) }.min(dashboard::CLIP_ROWS),
             phone_on: crate::phone::running(),
+            task_rows: if i.page == dashboard::Page::Tasks { let n = crate::tasks::ordered().len(); (n - crate::tasks::first_row(n, dashboard::CLIP_ROWS)).min(dashboard::CLIP_ROWS) } else { 0 },
+            task_done: i.page == dashboard::Page::Tasks && crate::tasks::done_count() > 0,
             chats: if i.page == dashboard::Page::Chats { crate::chats::count() } else { 0 },
             chat_code: i.page == dashboard::Page::Chats && crate::chats::code_on_show().is_some(),
             agent_reload: i.page == dashboard::Page::Agents
@@ -1243,6 +1269,19 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         Some(Hit::LaunchField) => begin_typing(hwnd, Field::Launch),
                         Some(Hit::AlertSearch) => begin_typing(hwnd, Field::Alerts),
                         Some(Hit::ChatInput) => begin_typing(hwnd, Field::Chat),
+                        Some(Hit::TaskField) => begin_typing(hwnd, Field::Tasks),
+                        Some(Hit::TaskClear) => {
+                            crate::tasks::clear_done();
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::TaskItem(i)) => {
+                            task_row(i, false);
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::TaskDelete(i)) => {
+                            task_row(i, true);
+                            TYPING_TICK.set(true);
+                        }
                         Some(Hit::PhoneView(v)) => {
                             PHONE_VIEW.set(v);
                             crate::phone::scroll_by(-10_000, 0, 0);
@@ -1418,7 +1457,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     return LRESULT(0);
                 }
                 let turn = with_island(|i| {
-                    if !i.expanded() || notches == 0 || (typing() && i.page != dashboard::Page::Chats) {
+                    if !i.expanded() || notches == 0 || (typing() && !matches!(i.page, dashboard::Page::Chats | dashboard::Page::Tasks)) {
                         return false;
                     }
                     let moved = match i.page {
@@ -1431,6 +1470,12 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         dashboard::Page::Files => {
                             let moved = crate::shelf::scroll_by(step);
                             SHELF_TICK.set(true);
+                            moved
+                        }
+                        dashboard::Page::Tasks => {
+                            let count = crate::tasks::ordered().len();
+                            let moved = crate::tasks::scroll_by(step, count, dashboard::CLIP_ROWS);
+                            TYPING_TICK.set(true);
                             moved
                         }
                         dashboard::Page::Phone => {
@@ -1542,7 +1587,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             CLIP_TICK.set(true);
                         } else if FIELD.get() == Field::Alerts {
                             crate::history::set_query("");
-                        } else if FIELD.get() == Field::Chat {
+                        } else if matches!(FIELD.get(), Field::Chat | Field::Tasks) {
                             // Esc leaves the field; what was typed is dropped with it.
                         } else {
                             // Leaving a note with Esc keeps what was saved; every other way out saves the edit.
@@ -1555,6 +1600,14 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         crate::clipboard::set_query("");
                         CLIP_TICK.set(true);
                         end_typing(hwnd);
+                    }
+                    VK_RETURN if FIELD.get() == Field::Tasks => {
+                        let text = typing_snapshot().map(|e| e.text()).unwrap_or_default();
+                        if crate::tasks::add(&text, crate::schedule::now(), crate::instant::local_offset()) {
+                            type_with(|e| *e = TextEdit::new(""));
+                            crate::tasks::scroll_by(-10_000, 0, 0);
+                        }
+                        TYPING_TICK.set(true);
                     }
                     VK_RETURN if FIELD.get() == Field::Chat => {
                         let text = typing_snapshot().map(|e| e.text()).unwrap_or_default();
