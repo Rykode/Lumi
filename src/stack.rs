@@ -13,6 +13,10 @@ pub const LEAVE: Duration = Duration::from_millis(280);
 
 pub struct Item {
     pub notice: Notice,
+    /// How many notifications from the same app with the same title this stands for.
+    count: u32,
+    /// The ids of the earlier ones it took in, for clearing them from Windows' list too.
+    also: Vec<u32>,
     hold: Duration,
     /// When it goes; none while it waits to be shown.
     pub until: Option<Instant>,
@@ -25,6 +29,17 @@ struct Leaving {
     /// Where it was in the list under the chip.
     slot: usize,
     at: Instant,
+}
+
+impl Item {
+    /// The notification as the island shows it: the latest one, with the count after its title.
+    pub fn shown(&self) -> Notice {
+        let mut notice = self.notice.clone();
+        if self.count > 1 {
+            notice.title = format!("{} \u{d7}{}", notice.title, self.count);
+        }
+        notice
+    }
 }
 
 /// A row of the list under the chip: a notification, how far it has gone (0 here, 1 gone) and how far it
@@ -71,9 +86,20 @@ impl Stack {
 
     /// A notification arrives: it goes in front and stays for `hold` from when it is shown.
     pub fn push(&mut self, notice: Notice, now: Instant, hold: Duration) {
-        // The same toast twice (Windows lists it again) is one.
-        self.items.retain(|i| i.notice.id != notice.id);
-        self.items.insert(0, Item { notice, hold, until: None, entered: None });
+        // The same toast twice (Windows lists it again) is one; so are repeats from one app with one title,
+        // which come in as a single notification with a count.
+        let same = self.items.iter().position(|i| i.notice.id == notice.id);
+        let group = same.or_else(|| self.items.iter().position(|i| !notice.title.is_empty() && i.notice.app == notice.app && i.notice.title == notice.title));
+        let (mut count, mut also) = (1, Vec::new());
+        if let Some(at) = group {
+            let old = self.items.remove(at);
+            (count, also) = (old.count, old.also);
+            if old.notice.id != notice.id {
+                count += 1;
+                also.push(old.notice.id);
+            }
+        }
+        self.items.insert(0, Item { notice, count, also, hold, until: None, entered: None });
         self.items.truncate(KEPT);
         self.settle(now);
     }
@@ -127,7 +153,7 @@ impl Stack {
             .iter()
             .take(self.cap.max(1))
             .skip(1)
-            .map(|i| Row { notice: i.notice.clone(), leave: 0.0, enter: i.entered.map_or(1.0, progress) })
+            .map(|i| Row { notice: i.shown(), leave: 0.0, enter: i.entered.map_or(1.0, progress) })
             .collect();
         let mut gone: Vec<&Leaving> = self.leaving.iter().collect();
         gone.sort_by_key(|l| l.slot);
@@ -159,6 +185,11 @@ impl Stack {
 
     pub fn front(&self) -> Option<&Item> {
         self.items.first()
+    }
+
+    /// The toast ids a notification stands for: its own and the repeats it took in.
+    pub fn ids(&self, id: u32) -> Vec<u32> {
+        self.items.iter().find(|i| i.notice.id == id).map(|i| [vec![id], i.also.clone()].concat()).unwrap_or_default()
     }
 
     pub fn find(&self, id: u32) -> Option<Notice> {
@@ -277,6 +308,28 @@ mod tests {
         assert_eq!(ids(&s.rows(t + LEAVE)), [1]);
         s.dismiss(3, t);
         assert!(!s.moving(t + LEAVE), "the newest is the chip, which fades by itself");
+    }
+
+    #[test]
+    fn repeats_from_one_app_and_title_become_one_with_a_count() {
+        let t = Instant::now();
+        let mut s = stack(3, t);
+        let from = |app: &str, title: &str, id| Notice { app: app.into(), title: title.into(), body: format!("b{id}"), id, aumid: String::new() };
+        s.push(from("Chat", "Sana", 1), t, 5 * SEC);
+        s.push(from("Chat", "Omar", 2), t, 5 * SEC);
+        s.push(from("Chat", "Sana", 3), t + SEC, 5 * SEC);
+        s.push(from("Mail", "Sana", 4), t + SEC, 5 * SEC);
+        s.push(from("Chat", "Sana", 5), t + 2 * SEC, 5 * SEC);
+        assert_eq!(s.len(), 3, "Sana x3 in Chat, Omar, and Sana in Mail");
+        let front = s.front().unwrap();
+        assert_eq!((front.notice.id, front.notice.body.as_str()), (5, "b5"), "the latest one shows");
+        assert_eq!(front.shown().title, "Sana \u{d7}3");
+        assert_eq!(s.ids(5), [5, 1, 3], "all of them leave Windows' list together");
+        let rows = s.rows(t + 3 * SEC);
+        assert_eq!(rows.iter().map(|r| r.notice.title.as_str()).collect::<Vec<_>>(), ["Sana", "Omar"]);
+        s.push(from("Chat", "", 6), t, 5 * SEC);
+        s.push(from("Chat", "", 7), t, 5 * SEC);
+        assert_eq!(s.len(), 5, "without a title nothing is grouped");
     }
 
     #[test]

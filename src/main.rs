@@ -805,7 +805,7 @@ fn show_front_notice(hwnd: HWND, live: &mut live::Live, notices: &stack::Stack, 
     match notices.front() {
         Some(front) => {
             let left = front.until.map_or(std::time::Duration::from_secs(5), |u| u.saturating_duration_since(now));
-            live.show_for(live::Kind::Notice(front.notice.clone()), now, left);
+            live.show_for(live::Kind::Notice(front.shown()), now, left);
             window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
         }
         None => live.drop_notice(now),
@@ -815,8 +815,9 @@ fn show_front_notice(hwnd: HWND, live: &mut live::Live, notices: &stack::Stack, 
 /// Dismisses a notification here and in Windows' own list; the chip changes only when it was the one on it.
 fn close_notice(hwnd: HWND, live: &mut live::Live, notices: &mut stack::Stack, id: u32, now: Instant) {
     let front_was = notices.front().map(|f| f.notice.id);
+    let ids = notices.ids(id);
     if notices.dismiss(id, now).is_some() {
-        notifications::remove_from_windows(id);
+        ids.into_iter().for_each(notifications::remove_from_windows);
         if notices.front().map(|f| f.notice.id) != front_was {
             show_front_notice(hwnd, live, notices, now);
         }
