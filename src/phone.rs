@@ -1,5 +1,5 @@
 //! The phone link: a small web server inside Lumi, for the local network only, that a phone opens from a QR code.
-//! The page shows what is parked on the Files page and the texts sent from the PC, and sends files and text back.
+//! The page shows the files and texts sent from the PC (the Phone page of the island), and sends files and text back.
 //! Every request needs the pairing token that is in the QR code and kept in `%APPDATA%\Lumi\phone.txt`, so the
 //! pairing survives restarts. Nothing received is ever run: files land in a folder of their own, texts in the
 //! clipboard history.
@@ -149,16 +149,51 @@ pub fn set_enabled(on: bool, window: HWND) {
 
 // ---- What the PC offers and holds -------------------------------------------------------------
 
-/// Tells the server which parked files the phone may fetch (folders are left out).
+fn offer_of(p: &Path) -> Option<Offer> {
+    let meta = std::fs::metadata(p).ok().filter(|m| m.is_file())?;
+    Some(Offer { path: p.to_path_buf(), name: p.file_name()?.to_string_lossy().into_owned(), size: meta.len() })
+}
+
+/// Adds files the phone may fetch (folders are left out, and so is a file that is already offered).
+pub fn add_outgoing(paths: &[PathBuf]) {
+    shared(|s| {
+        for offer in paths.iter().filter_map(|p| offer_of(p)) {
+            if !s.offers.iter().any(|o| o.path == offer.path) {
+                s.offers.insert(0, offer);
+            }
+        }
+        s.offers.truncate(50);
+    });
+}
+
+#[cfg(test)]
 pub fn offer(paths: &[PathBuf]) {
-    let list: Vec<Offer> = paths
-        .iter()
-        .filter_map(|p| {
-            let meta = std::fs::metadata(p).ok().filter(|m| m.is_file())?;
-            Some(Offer { path: p.clone(), name: p.file_name()?.to_string_lossy().into_owned(), size: meta.len() })
-        })
-        .collect();
+    let list: Vec<Offer> = paths.iter().filter_map(|p| offer_of(p)).collect();
     shared(|s| s.offers = list);
+}
+
+/// Something the PC has for the phone.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Out {
+    Text(String),
+    File { path: PathBuf, size: u64 },
+}
+
+/// What the PC has for the phone: the texts, newest first, then the files.
+pub fn outgoing() -> Vec<Out> {
+    shared(|s| s.texts.iter().map(|(_, t)| Out::Text(t.clone())).chain(s.offers.iter().map(|o| Out::File { path: o.path.clone(), size: o.size })).collect())
+}
+
+/// Takes row `i` of `outgoing()` back from the phone.
+pub fn remove_outgoing(i: usize) {
+    shared(|s| {
+        if i < s.texts.len() {
+            s.texts.remove(i);
+        } else if i - s.texts.len() < s.offers.len() {
+            let at = i - s.texts.len();
+            s.offers.remove(at);
+        }
+    });
 }
 
 /// Texts sent from the PC to the phone: the newest 20 stay on its page.
@@ -176,6 +211,131 @@ pub fn send_text(text: &str) {
 /// What has come from the phone since the last look.
 pub fn take_received() -> Vec<Received> {
     shared(|s| s.inbox.drain(..).collect())
+}
+
+// ---- What the phone sent, kept for the Phone page ----------------------------------------------
+
+thread_local! {
+    /// The files and texts that came from the phone, newest first; read from `index.txt` the first time.
+    static KEPT: std::cell::RefCell<Option<Vec<Received>>> = const { std::cell::RefCell::new(None) };
+    /// How far the page's list is scrolled, in rows.
+    static SCROLL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn index_path() -> PathBuf {
+    inbox_dir().with_file_name("phone_index.txt")
+}
+
+fn escape(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "").replace('\t', "\\t")
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(o) => out.push(o),
+            None => {}
+        }
+    }
+    out
+}
+
+fn index_text(list: &[Received]) -> String {
+    list.iter()
+        .map(|r| match r {
+            Received::File(p) => format!("F\t{}\n", escape(&p.display().to_string())),
+            Received::Text(t) => format!("T\t{}\n", escape(t)),
+        })
+        .collect()
+}
+
+fn parse_index(text: &str) -> Vec<Received> {
+    text.lines()
+        .filter_map(|l| {
+            let (kind, rest) = l.split_once('\t')?;
+            match kind {
+                "F" => Some(PathBuf::from(unescape(rest))).filter(|p| p.is_file()).map(Received::File),
+                "T" => Some(Received::Text(unescape(rest))),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn with_kept<R>(f: impl FnOnce(&mut Vec<Received>) -> R) -> R {
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        let list = k.get_or_insert_with(|| std::fs::read_to_string(index_path()).map(|t| parse_index(&t)).unwrap_or_default());
+        f(list)
+    })
+}
+
+fn save_kept(list: &[Received]) {
+    let _ = std::fs::create_dir_all(inbox_dir());
+    crate::atomic::write(&index_path(), &index_text(list));
+}
+
+/// Keeps what came from the phone, to be listed on the Phone page.
+pub fn keep(item: Received) {
+    with_kept(|list| {
+        list.insert(0, item);
+        for dropped in list.drain(100.min(list.len())..) {
+            if let Received::File(path) = dropped {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        save_kept(list);
+    });
+}
+
+/// What the phone has sent, newest first.
+pub fn kept() -> Vec<Received> {
+    with_kept(|list| list.clone())
+}
+
+/// Forgets row `i`, and deletes its file.
+pub fn remove_kept(i: usize) {
+    with_kept(|list| {
+        if i < list.len() {
+            if let Received::File(path) = list.remove(i) {
+                let _ = std::fs::remove_file(path);
+            }
+            save_kept(list);
+        }
+    });
+}
+
+/// Forgets everything the phone sent, and deletes the files.
+pub fn clear_kept() {
+    with_kept(|list| {
+        for item in list.drain(..) {
+            if let Received::File(path) = item {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        save_kept(list);
+    });
+    SCROLL.set(0);
+}
+
+/// The first row on show for a list of `count`, held inside it after rows have gone.
+pub fn first_row(count: usize, shown: usize) -> usize {
+    SCROLL.get().min(count.saturating_sub(shown))
+}
+
+/// Moves the list by `rows`, staying inside `count`. Whether it moved.
+pub fn scroll_by(rows: i32, count: usize, shown: usize) -> bool {
+    let top = count.saturating_sub(shown);
+    let now = (SCROLL.get() as i32 + rows).clamp(0, top as i32) as usize;
+    SCROLL.replace(now) != now
 }
 
 pub fn running() -> bool {
@@ -231,6 +391,7 @@ pub fn clear_after_restart() {
     let saved: Option<u64> = marker.as_ref().and_then(|m| std::fs::read_to_string(m).ok()).and_then(|t| t.trim().parse().ok());
     if saved.is_none_or(|s| s.abs_diff(boot) > 120) {
         let _ = std::fs::remove_dir_all(inbox_dir());
+        let _ = std::fs::remove_file(index_path());
     }
     if let Some(m) = marker {
         if let Some(d) = m.parent() {
@@ -701,6 +862,16 @@ mod tests {
         assert!(json.find("say \\\"hi\\\"\\nnow").unwrap() < json.find("first").unwrap());
         assert!(crate::json::parse(&json).is_some(), "it is valid JSON: {json}");
         shared(|s| s.texts.clear());
+    }
+
+    #[test]
+    fn the_kept_list_survives_the_index_and_drops_files_that_are_gone() {
+        let file = std::env::temp_dir().join(format!("lumi_kept_{}.txt", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let list = vec![Received::Text("a\tb\nc\\d".to_string()), Received::File(file.clone()), Received::File(file.with_extension("gone"))];
+        let back = parse_index(&index_text(&list));
+        assert_eq!(back, list[..2].to_vec());
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

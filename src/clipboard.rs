@@ -260,13 +260,6 @@ pub fn resolve(row: usize) -> Option<usize> {
     with_history(|h| h.filtered(&query).get(first + row).copied())
 }
 
-/// Puts a text that came from the phone in the history, as if it had been copied.
-pub fn add_received_text(text: &str) {
-    with_history(|h| {
-        h.push(text, Instant::now());
-    });
-}
-
 /// The text of history entry `i`, if it is a text.
 pub fn text_of(i: usize) -> Option<String> {
     with_history(|h| h.get(i).filter(|c| c.image.is_none()).map(|c| c.text.clone()))

@@ -275,9 +275,15 @@ pub enum Hit {
     /// Copies the code in the newest answer of the chat on show.
     ChatCopy,
     /// The Files page's Phone button, and the two buttons of its panel.
-    PhoneOpen,
+    /// The Phone page: its three views, the buttons of the pairing view, Clear, and a row with its buttons.
+    PhoneView(u8),
     PhoneToggle,
     PhoneNewCode,
+    PhoneClear,
+    PhoneItem(usize),
+    PhoneReveal(usize),
+    PhoneCopy(usize),
+    PhoneDelete(usize),
 }
 
 /// A part of the open notch that answers the pointer, with a small size change or a quiet highlight.
@@ -342,7 +348,7 @@ const ROW_SLOTS: usize = 6;
 
 impl Target {
     const ROW_TOOLS_END: usize = 26 + ROW_SLOTS + Tool::ALL.len() + RowTool::ALL.len() * ROW_SLOTS;
-    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 5;
+    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 6;
 
     pub fn index(self) -> usize {
         match self {
@@ -376,6 +382,7 @@ impl Target {
             Target::AlertSearch => Self::ROW_TOOLS_END + ROW_SLOTS + 2,
             Target::AlertSnooze => Self::ROW_TOOLS_END + ROW_SLOTS + 3,
             Target::Floating(Floating::Page(Page::Chats)) => Self::ROW_TOOLS_END + ROW_SLOTS + 4,
+            Target::Floating(Floating::Page(Page::Phone)) => Self::ROW_TOOLS_END + ROW_SLOTS + 5,
         }
     }
 
@@ -475,9 +482,16 @@ impl Target {
             Hit::ClipAsk(i) => Target::RowTool(RowTool::Reveal, i),
             Hit::ChatCopy => Target::RowTool(RowTool::Copy, 1),
             // The last slot of tools no list of rows reaches on this page, so no row lights with them.
-            Hit::PhoneOpen => Target::RowTool(RowTool::Copy, 5),
-            Hit::PhoneToggle => Target::RowTool(RowTool::Reveal, 5),
-            Hit::PhoneNewCode => Target::RowTool(RowTool::Delete, 5),
+            Hit::PhoneView(0) => Target::RowTool(RowTool::Copy, 5),
+            Hit::PhoneView(1) => Target::RowTool(RowTool::Pin, 5),
+            Hit::PhoneView(_) => Target::RowTool(RowTool::Reveal, 5),
+            Hit::PhoneToggle => Target::RowTool(RowTool::Delete, 5),
+            Hit::PhoneNewCode => Target::RowTool(RowTool::Copy, 4),
+            Hit::PhoneClear => Target::RowTool(RowTool::Pin, 4),
+            Hit::PhoneItem(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
+            Hit::PhoneReveal(i) => Target::RowTool(RowTool::Reveal, i.min(ROW_SLOTS - 1)),
+            Hit::PhoneCopy(i) => Target::RowTool(RowTool::Copy, i.min(ROW_SLOTS - 1)),
+            Hit::PhoneDelete(i) => Target::RowTool(RowTool::Delete, i.min(ROW_SLOTS - 1)),
         }
     }
 }
@@ -493,10 +507,11 @@ pub enum Page {
     Files,
     Alerts,
     Chats,
+    Phone,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Files, Page::Alerts, Page::Chats];
+    pub const ALL: [Page; 8] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Files, Page::Alerts, Page::Chats, Page::Phone];
 
     /// The position of the page in the row of tabs, which is also where it sits while sliding.
     pub fn index(self) -> usize {
@@ -512,6 +527,7 @@ impl Page {
             Page::Files => "Files",
             Page::Alerts => "Alerts",
             Page::Chats => "Chats",
+            Page::Phone => "Phone",
         }
     }
 }
@@ -528,8 +544,10 @@ pub enum Floating {
 /// A page button: the tabs share the width of the top strip.
 pub fn tab(page: Page) -> Card {
     let count = Page::ALL.len() as f32;
-    let w = (2.0 * half() - GAP * (count - 1.0)) / count;
-    Card { x: -half() + page.index() as f32 * (w + GAP), y: EDGE, w, h: 36.0 }
+    // Eight tabs share the strip, so the gaps between them are narrow.
+    let gap = 4.0;
+    let w = (2.0 * half() - gap * (count - 1.0)) / count;
+    Card { x: -half() + page.index() as f32 * (w + gap), y: EDGE, w, h: 36.0 }
 }
 
 /// How far the pages slide when they change: the width of the body.
@@ -538,7 +556,7 @@ pub fn slide() -> f32 {
 }
 
 impl Floating {
-    pub const ALL: [Floating; 9] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Page(Page::Alerts), Floating::Page(Page::Chats), Floating::Settings, Floating::Update];
+    pub const ALL: [Floating; 10] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Page(Page::Alerts), Floating::Page(Page::Chats), Floating::Page(Page::Phone), Floating::Settings, Floating::Update];
 
     /// The buttons that are there: the update one only when there is an update.
     pub fn shown(update: bool) -> impl Iterator<Item = Floating> {
@@ -717,9 +735,12 @@ pub fn cal_paste() -> Card {
     Card { x: -half() + 372.0, y: 14.0 + BAR + 152.0, w: 108.0, h: 28.0 }
 }
 
-/// The Phone button on the Files page, left of Clear; and the buttons of the panel it opens.
-pub fn phone_button() -> Card {
-    Card { x: clip_clear().x - 8.0 - 66.0, y: clip_clear().y, w: 66.0, h: 28.0 }
+/// The Phone page: the three views in the header (what came, what waits, the code to pair), and the pairing
+/// buttons; rows are the clipboard's.
+pub fn phone_view_button(v: u8) -> Card {
+    const WIDTHS: [f32; 3] = [78.0, 54.0, 50.0];
+    let x: f32 = WIDTHS.iter().take(v as usize).map(|w| w + 4.0).sum();
+    Card { x: -half() + 86.0 + x, y: 14.0 + BAR + 8.0, w: WIDTHS[v as usize % 3], h: 28.0 }
 }
 pub fn phone_toggle() -> Card {
     Card { x: -half() + 196.0, y: 14.0 + BAR + 214.0 - 12.0 - 28.0, w: 96.0, h: 28.0 }
@@ -767,8 +788,9 @@ pub struct Shown {
     pub alert_rows: usize,
     /// Whether the body has grown past the search row.
     pub search: bool,
-    /// Whether the Files page shows the phone panel instead of its list, and whether the link is on.
-    pub phone_panel: bool,
+    /// The view of the Phone page (0 received, 1 sent, 2 pairing), how many rows it lists, and whether the link is on.
+    pub phone_view: u8,
+    pub phone_rows: usize,
     pub phone_on: bool,
     /// How many chats there are, for the chips of the Chats page.
     pub chats: usize,
@@ -817,16 +839,6 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         return None;
     }
     if shown.page == Page::Files {
-        if phone_button().contains(dx, dy) {
-            return Some(Hit::PhoneOpen);
-        }
-        if shown.phone_panel {
-            if phone_toggle().contains(dx, dy) {
-                return Some(Hit::PhoneToggle);
-            }
-            // New code is only drawn while the link is on.
-            return (shown.phone_on && phone_new_code().contains(dx, dy)).then_some(Hit::PhoneNewCode);
-        }
         if shown.shelf_rows > 0 && clip_clear().contains(dx, dy) {
             return Some(Hit::ShelfClear);
         }
@@ -850,6 +862,37 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             return Some(Hit::AgentReload);
         }
         return clip_card().contains(dx, dy).then_some(Hit::AgentNext);
+    }
+    if shown.page == Page::Phone {
+        for v in 0..3u8 {
+            if phone_view_button(v).contains(dx, dy) {
+                return Some(Hit::PhoneView(v));
+            }
+        }
+        if shown.phone_view == 2 {
+            if phone_toggle().contains(dx, dy) {
+                return Some(Hit::PhoneToggle);
+            }
+            // New code is only drawn while the link is on.
+            return (shown.phone_on && phone_new_code().contains(dx, dy)).then_some(Hit::PhoneNewCode);
+        }
+        if shown.phone_view == 0 && shown.phone_rows > 0 && clip_clear().contains(dx, dy) {
+            return Some(Hit::PhoneClear);
+        }
+        return (0..shown.phone_rows.min(CLIP_ROWS)).find_map(|i| {
+            let row = clip_row(i);
+            if !row.contains(dx, dy) {
+                None
+            } else if dx >= row.x + row.w - 40.0 {
+                Some(Hit::PhoneDelete(i))
+            } else if shown.phone_view == 0 && dx >= row.x + row.w - 70.0 {
+                Some(Hit::PhoneCopy(i))
+            } else if shown.phone_view == 0 && dx >= row.x + row.w - 100.0 {
+                Some(Hit::PhoneReveal(i))
+            } else {
+                Some(Hit::PhoneItem(i))
+            }
+        });
     }
     if shown.page == Page::Chats {
         if shown.chat_code && chat_copy().contains(dx, dy) {
@@ -1094,7 +1137,8 @@ mod tests {
         alert_rows: 0,
         chats: 0,
         search: true,
-        phone_panel: false,
+        phone_view: 0,
+        phone_rows: 0,
         phone_on: false,
         chat_code: false,
         agent_reload: true,
@@ -1182,22 +1226,23 @@ mod tests {
     }
 
     #[test]
-    fn seven_tabs_share_the_strip_and_each_is_hit_where_it_is_drawn() {
-        assert_eq!(Page::ALL.len(), 7);
+    fn eight_tabs_share_the_strip_and_each_is_hit_where_it_is_drawn() {
+        assert_eq!(Page::ALL.len(), 8);
         assert_eq!(Page::Alerts.label(), "Alerts");
         assert_eq!(Page::ALL[5], Page::Alerts);
         assert_eq!(Page::ALL[6], Page::Chats);
+        assert_eq!(Page::ALL[7], Page::Phone);
         for pair in Page::ALL.windows(2) {
             let (a, b) = (tab(pair[0]), tab(pair[1]));
             assert!(a.x + a.w < b.x, "{:?} and {:?} do not overlap", pair[0], pair[1]);
         }
-        let (first, last) = (tab(Page::Dashboard), tab(Page::Chats));
+        let (first, last) = (tab(Page::Dashboard), tab(Page::Phone));
         assert!((last.x + last.w) - first.x >= 2.0 * half() - 0.01, "together they span the width");
         for page in Page::ALL {
             let t = tab(page);
             assert_eq!(hit(t.x + t.w / 2.0, t.y + t.h / 2.0, BOTH), Some(Hit::Floating(Floating::Page(page))), "{page:?}");
         }
-        assert!(tab(Page::Chats).w >= 60.0, "an icon and the open tab's label still fit: {}", tab(Page::Chats).w);
+        assert!(tab(Page::Phone).w >= 58.0, "an icon and the open tab's label still fit: {}", tab(Page::Phone).w);
     }
 
     #[test]
@@ -1272,7 +1317,7 @@ mod tests {
                 }
             }
         }
-        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Chats));
+        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Phone));
         assert!(a.x + a.w < b.x && b.x + b.w < c.x, "the tabs do not overlap");
         assert!((c.x + c.w) - a.x >= 480.0, "and together they span the width");
         // A click anywhere along a tab, not only its middle, switches page.

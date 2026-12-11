@@ -146,7 +146,6 @@ fn main() -> Result<()> {
     let mut notes = notes::all();
     let mut shelf = shelf::all();
     phone::clear_after_restart();
-    phone::offer(&shelf);
     if phone::enabled() {
         phone::start(hwnd);
     }
@@ -316,7 +315,6 @@ fn main() -> Result<()> {
 
             if SHELF_TICK.replace(false) || dragdrop::PARKED.replace(false) {
                 shelf = shelf::all();
-                phone::offer(&shelf);
                 redraw = true;
             }
             // A file dragged over the island opens it on the Files page, and it closes again after.
@@ -325,7 +323,10 @@ fn main() -> Result<()> {
             if over {
                 with_island(|i| {
                     i.hovered = true;
-                    i.page = dashboard::Page::Files;
+                    // On the Phone page a drop is for the phone, so it stays there.
+                    if i.page != dashboard::Page::Phone || !phone::running() {
+                        i.page = dashboard::Page::Files;
+                    }
                 });
             } else if was_over {
                 with_island(|i| i.hovered = false);
@@ -407,26 +408,16 @@ fn main() -> Result<()> {
                     live.show(chip, Instant::now());
                     redraw = true;
                 }
+                // What the phone sent is kept on the Phone page.
                 for item in phone::take_received() {
-                    match item {
+                    match &item {
                         phone::Received::File(path) => {
                             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            shelf::add(&[path]);
-                            shelf = shelf::all();
-                            phone::offer(&shelf);
                             instant::say("File from phone", &name, false);
                         }
-                        phone::Received::Text(text) => {
-                            // With the history off there is nowhere to keep it but the clipboard itself.
-                            if settings::get().clipboard {
-                                clipboard::add_received_text(&text);
-                            } else {
-                                clipboard::put_text(hwnd, &text);
-                            }
-                            CLIP_TICK.set(true);
-                            instant::say("Text from phone", &text.chars().take(40).collect::<String>(), false);
-                        }
+                        phone::Received::Text(text) => instant::say("Text from phone", &text.chars().take(40).collect::<String>(), false),
                     }
+                    phone::keep(item);
                     redraw = true;
                 }
                 clipboard::clear_private_copy(hwnd, settings::get().clear_private, Instant::now());

@@ -62,8 +62,8 @@ thread_local! {
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
     /// A chat's answer came in, or a second went by (the countdown on the Chats page).
     pub static CHAT_TICK: Cell<bool> = const { Cell::new(false) };
-    /// The Files page shows the phone panel instead of the parked files.
-    static PHONE_PANEL: Cell<bool> = const { Cell::new(false) };
+    /// What the Phone page shows: 0 what came from the phone, 1 what is waiting for it, 2 the code to pair.
+    static PHONE_VIEW: Cell<u8> = const { Cell::new(0) };
     pub static DOWNLOAD_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SHELF_TICK: Cell<bool> = const { Cell::new(false) };
     /// A parked item the button went down on, and where: dragging it out starts after a few pixels.
@@ -174,9 +174,59 @@ enum Field {
     Chat,
 }
 
-/// Whether the Files page shows the phone panel.
-pub fn phone_panel() -> bool {
-    PHONE_PANEL.get()
+#[derive(Clone, Copy, PartialEq)]
+enum PhoneDo {
+    Open,
+    Reveal,
+    Copy,
+    Delete,
+}
+
+/// Does `what` to row `i` of the Phone page: a file opens or shows in its folder, a text is copied, a row can go.
+fn phone_row(hwnd: HWND, i: usize, what: PhoneDo) {
+    use crate::phone::Received;
+    let count = if PHONE_VIEW.get() == 0 { crate::phone::kept().len() } else { crate::phone::outgoing().len() };
+    let at = crate::phone::first_row(count, dashboard::CLIP_ROWS) + i;
+    if PHONE_VIEW.get() == 0 {
+        let Some(item) = crate::phone::kept().get(at).cloned() else { return };
+        match (item, what) {
+            (_, PhoneDo::Delete) => crate::phone::remove_kept(at),
+            (Received::File(path), PhoneDo::Reveal) => unsafe {
+                let args = HSTRING::from(format!("/select,\"{}\"", path.display()));
+                windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), w!("explorer.exe"), &args, PCWSTR::null(), SW_SHOWNORMAL);
+            },
+            (Received::File(path), PhoneDo::Copy) => {
+                if crate::clipboard::put_text(hwnd, &path.display().to_string()) {
+                    crate::instant::say("Copied", "the file's path", false);
+                }
+            }
+            (Received::File(path), PhoneDo::Open) => unsafe {
+                windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &HSTRING::from(path.as_os_str()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+            },
+            (Received::Text(text), _) => {
+                if crate::clipboard::put_text(hwnd, &text) {
+                    crate::instant::say("Copied", &text.chars().take(40).collect::<String>(), false);
+                }
+            }
+        }
+    } else if what == PhoneDo::Delete {
+        crate::phone::remove_outgoing(at);
+    }
+}
+
+/// Whether the Phone page is the one on the main island.
+pub fn phone_page_open() -> bool {
+    with_island(|i| i.page == dashboard::Page::Phone)
+}
+
+/// Whether a drop on `window` is for the phone: only the main island has a Phone page that sends.
+pub fn phone_page_open_on(window: isize) -> bool {
+    !EXTRA_WINDOWS.with(|w| w.borrow().contains(&window)) && phone_page_open()
+}
+
+/// What the Phone page shows: 0 what came from the phone, 1 what is waiting for it, 2 the code to pair.
+pub fn phone_view() -> u8 {
+    PHONE_VIEW.get()
 }
 
 /// Whether the Chats page's height is being dragged.
@@ -461,7 +511,8 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             pinned: crate::launcher::store::pins().len().min(dashboard::MAX_PINNED),
             launch_rows: crate::launcher::state::results().len(),
             alert_rows: if i.page == dashboard::Page::Alerts { crate::history::visible_rows() } else { 0 },
-            phone_panel: i.page == dashboard::Page::Files && PHONE_PANEL.get(),
+            phone_view: PHONE_VIEW.get(),
+            phone_rows: if i.page != dashboard::Page::Phone { 0 } else if PHONE_VIEW.get() == 0 { { let n = crate::phone::kept().len(); n - crate::phone::first_row(n, dashboard::CLIP_ROWS) }.min(dashboard::CLIP_ROWS) } else { let n = crate::phone::outgoing().len(); n - crate::phone::first_row(n, dashboard::CLIP_ROWS) }.min(dashboard::CLIP_ROWS),
             phone_on: crate::phone::running(),
             chats: if i.page == dashboard::Page::Chats { crate::chats::count() } else { 0 },
             chat_code: i.page == dashboard::Page::Chats && crate::chats::code_on_show().is_some(),
@@ -1183,8 +1234,29 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         Some(Hit::LaunchField) => begin_typing(hwnd, Field::Launch),
                         Some(Hit::AlertSearch) => begin_typing(hwnd, Field::Alerts),
                         Some(Hit::ChatInput) => begin_typing(hwnd, Field::Chat),
-                        Some(Hit::PhoneOpen) => {
-                            PHONE_PANEL.set(!PHONE_PANEL.get());
+                        Some(Hit::PhoneView(v)) => {
+                            PHONE_VIEW.set(v);
+                            crate::phone::scroll_by(-10_000, 0, 0);
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::PhoneClear) => {
+                            crate::phone::clear_kept();
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::PhoneItem(i)) => {
+                            phone_row(hwnd, i, PhoneDo::Open);
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::PhoneReveal(i)) => {
+                            phone_row(hwnd, i, PhoneDo::Reveal);
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::PhoneCopy(i)) => {
+                            phone_row(hwnd, i, PhoneDo::Copy);
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::PhoneDelete(i)) => {
+                            phone_row(hwnd, i, PhoneDo::Delete);
                             TYPING_TICK.set(true);
                         }
                         Some(Hit::PhoneToggle) => {
@@ -1349,6 +1421,12 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         }
                         dashboard::Page::Files => {
                             let moved = crate::shelf::scroll_by(step);
+                            SHELF_TICK.set(true);
+                            moved
+                        }
+                        dashboard::Page::Phone => {
+                            let count = if PHONE_VIEW.get() == 0 { crate::phone::kept().len() } else { crate::phone::outgoing().len() };
+                            let moved = PHONE_VIEW.get() != 2 && crate::phone::scroll_by(step, count, dashboard::CLIP_ROWS);
                             SHELF_TICK.set(true);
                             moved
                         }

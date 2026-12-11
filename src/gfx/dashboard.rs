@@ -2,6 +2,7 @@ use super::*;
 mod agents_ui;
 mod calendar_ui;
 mod files_ui;
+mod phone_ui;
 mod notes_ui;
 mod alerts_ui;
 mod chats_ui;
@@ -102,6 +103,8 @@ impl Gfx {
         self.chats_page(scene, chats, if near(6.0) { visible(&layout::chat_card()) } else { 0.0 }, pop(1.0, 1.0));
         let calendar = Origin { mid: mid + (3.0 - page) * layout::slide(), ..home };
         self.calendar_page(scene, calendar, if near(3.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let phone = Origin { mid: mid + (7.0 - page) * layout::slide(), ..home };
+        self.phone_page(scene, phone, if near(7.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
         if masked {
             unsafe { self.ctx.PopLayer() };
         }

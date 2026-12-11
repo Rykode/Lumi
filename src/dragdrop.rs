@@ -89,8 +89,8 @@ struct Target {
 
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        // Text is taken too while the phone link is on: it is sent to the phone.
-        let files = data.as_ref().is_some_and(|d| carries_files(d) || (crate::phone::running() && carries_text(d)));
+        // Text is taken too on the Phone page while the link is on: it is sent to the phone.
+        let files = data.as_ref().is_some_and(|d| carries_files(d) || (crate::phone::running() && crate::window::phone_page_open_on(self.window) && carries_text(d)));
         unsafe { *effect = if files { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
         OVER_AT.set(if files { self.window } else { 0 });
         Ok(())
@@ -110,14 +110,21 @@ impl IDropTarget_Impl for Target_Impl {
         OVER_AT.set(0);
         SELF_DROP.set(true);
         let paths = data.as_ref().map(files_in).unwrap_or_default();
-        if paths.is_empty()
-            && crate::phone::running()
-            && let Some(text) = data.as_ref().and_then(text_in).filter(|t| !t.trim().is_empty())
-        {
-            crate::phone::send_text(&text);
-            crate::instant::say("Sent to phone", &text.chars().take(40).collect::<String>(), false);
-            unsafe { *effect = DROPEFFECT_COPY };
-            return Ok(());
+        // On the Phone page what is dropped is for the phone; anywhere else files are parked.
+        if crate::phone::running() && crate::window::phone_page_open_on(self.window) {
+            if paths.is_empty() {
+                if let Some(text) = data.as_ref().and_then(text_in).filter(|t| !t.trim().is_empty()) {
+                    crate::phone::send_text(&text);
+                    crate::instant::say("Sent to phone", &text.chars().take(40).collect::<String>(), false);
+                    unsafe { *effect = DROPEFFECT_COPY };
+                    return Ok(());
+                }
+            } else {
+                crate::phone::add_outgoing(&paths);
+                crate::instant::say("Sent to phone", &format!("{} file{}", paths.len(), if paths.len() == 1 { "" } else { "s" }), false);
+                unsafe { *effect = DROPEFFECT_COPY };
+                return Ok(());
+            }
         }
         let added = crate::shelf::add(&paths);
         PARKED.set(true);
