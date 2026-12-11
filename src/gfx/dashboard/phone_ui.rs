@@ -187,7 +187,7 @@ impl Gfx {
             };
             vec!["Scan the code with the phone's camera.".to_string(), "Both need the same Wi-Fi.".to_string(), seen, "Drop files or text on this page to send them.".to_string()]
         } else {
-            vec!["Off. Turning it on opens a port on your".to_string(), "local network, for your own devices only,".to_string(), "and a phone needs the code to get in.".to_string(), "Windows asks once: allow private networks.".to_string()]
+            vec!["Off. Turning it on opens a port on your".to_string(), "local network, for your own devices only,".to_string(), "and a phone needs the code to get in.".to_string(), "Windows asks for admin once, then never again.".to_string()]
         };
         for (i, line) in lines.iter().enumerate() {
             let ink = if running && i == 2 { accent } else { ds::TEXT_2 };

@@ -6,6 +6,7 @@ GitHub release says.
 ## [Unreleased]
 
 ### Changed
+- Phone link: turning it on adds a firewall rule for Lumi (one admin prompt, local subnet only) instead of Windows asking "allow this app" every time
 - Dragging files over the island while the phone link is on splits the Files page into Park here and Send to phone; the file goes to the half it is dropped on
 - Phone link has a page of its own, an eighth tab. What the phone sends (texts and files) is listed there to copy, open or remove instead of going to the clipboard history and the Files page; Sent shows what waits for the phone, and files or text dropped on the island while the page is open are sent to it. Pairing (QR code, Turn on/off, New code) moved to the page's Pair view. With eight tabs the gap between them is smaller
 

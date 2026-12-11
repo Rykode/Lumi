@@ -403,6 +403,38 @@ pub fn clear_after_restart() {
 
 // ---- The server -------------------------------------------------------------------------------
 
+/// Windows asks "allow this app on the network?" each time a program without a firewall rule starts listening.
+/// Lumi adds the rule itself, once per location of the program, so that question does not come back.
+#[cfg(not(test))]
+mod firewall {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const NAME: &str = "Lumi phone link";
+    const NO_WINDOW: u32 = 0x0800_0000;
+    static ASKED: AtomicBool = AtomicBool::new(false);
+
+    fn has_rule(exe: &str) -> bool {
+        let out = Command::new("netsh").args(["advfirewall", "firewall", "show", "rule", &format!("name={NAME}"), "verbose"]).creation_flags(NO_WINDOW).output();
+        out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&exe.to_lowercase()))
+    }
+
+    pub fn allow_this_program() {
+        let Ok(exe) = std::env::current_exe() else { return };
+        let exe = exe.display().to_string();
+        // One question per run, whatever the answer.
+        if has_rule(&exe) || ASKED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let steps = format!(
+            "netsh advfirewall firewall delete rule name=\"{NAME}\" & netsh advfirewall firewall add rule name=\"{NAME}\" dir=in action=allow program=\"{exe}\" enable=yes profile=any protocol=TCP remoteip=localsubnet"
+        );
+        let script = format!("Start-Process cmd -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '/c {}'", steps.replace('\'', "''"));
+        let _ = Command::new("powershell").args(["-NoProfile", "-Command", &script]).creation_flags(NO_WINDOW).status();
+    }
+}
+
 /// Starts the server on a thread of its own, if it is not running. `window` is told when something arrives.
 pub fn start(window: HWND) {
     WINDOW.store(window.0 as isize, Ordering::Relaxed);
@@ -413,6 +445,8 @@ pub fn start(window: HWND) {
     }
     STOP.store(false, Ordering::SeqCst);
     let _ = token();
+    #[cfg(not(test))]
+    firewall::allow_this_program();
     let listener = (0..20).find_map(|k| TcpListener::bind(("0.0.0.0", FIRST_PORT + k)).ok());
     let Some(listener) = listener else {
         RUNNING.store(false, Ordering::SeqCst);
