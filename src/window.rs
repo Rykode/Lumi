@@ -570,6 +570,8 @@ thread_local! {
     static ACTIVE: Cell<Option<usize>> = const { Cell::new(None) };
     /// The window the pointer last acted on: 0 is the main island, then the extras.
     static LAST_SLOT: Cell<usize> = const { Cell::new(0) };
+    /// The window a chip was clicked on, noted at the click: later messages move `LAST_SLOT` on.
+    static CLICK_SLOT: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Makes the window `hwnd` (made by `create_extra`) an island of its own, with `island` as its state.
@@ -623,9 +625,9 @@ pub fn extra_targets(k: usize) -> (Option<Target>, Option<Target>) {
     targets
 }
 
-/// Runs `f` on the island the pointer acted on last (a click on a chip is handled by the main loop).
+/// Runs `f` on the island whose chip was clicked (the main loop handles the click a little later).
 pub fn with_last<R>(f: impl FnOnce(&mut Island) -> R) -> R {
-    match LAST_SLOT.get() {
+    match CLICK_SLOT.get() {
         0 => with_island(f),
         k => EXTRAS.with(|e| match e.borrow_mut().get_mut(k - 1) {
             Some(x) => f(&mut x.island),
@@ -1262,6 +1264,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                                 // The gaps between rows, and the little island with the count, do nothing.
                             } else if with_island(|i| i.live_click && !i.expanded()) {
                                 NOTICE_TARGET.set(row.unwrap_or_else(|| with_island(|i| i.notice_front)));
+                                CLICK_SLOT.set(LAST_SLOT.get());
                                 LIVE_CLICK.set(true);
                             } else if with_island(|i| i.live_downloads > 0 && !i.expanded()) {
                                 with_island(|i| i.hovered = true);
@@ -1287,7 +1290,12 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
             // Capture can be taken away (another app, the lock screen); end the drag with it.
             WM_CAPTURECHANGED | WM_CANCELMODE => {
                 PRESSED.set(None);
-                if DRAG.take().is_some() {
+                let dragged = DRAG.take();
+                if dragged == Some(Hit::ChatGrip) {
+                    // The height reached so far is kept even when the drag is cut short.
+                    crate::chats::save_height();
+                }
+                if dragged.is_some() {
                     // CANCELMODE does not release capture by itself when handled here.
                     if msg == WM_CANCELMODE {
                         let _ = ReleaseCapture();

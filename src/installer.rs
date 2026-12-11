@@ -365,7 +365,20 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     std::mem::replace(&mut ui.hover, hover) != hover
                 });
                 let _ = changed;
+                // Told when the pointer leaves, so a button does not stay lit.
+                let mut tme = windows::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT { cbSize: size_of::<windows::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT>() as u32, dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::TrackMouseEvent(&mut tme);
                 LRESULT(0)
+            }
+            // The window's own background is its caption (to drag it), so moving onto it is not a client move.
+            WM_NCMOUSEMOVE | 0x02A3 => {
+                with_ui(|ui| {
+                    ui.hover = None;
+                    if msg == 0x02A3 {
+                        ui.pressed = None;
+                    }
+                });
+                DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_SETCURSOR if (lparam.0 & 0xffff) as u32 == HTCLIENT => {
                 let hand = with_ui(|ui| ui.hover.is_some()).unwrap_or(false);

@@ -496,7 +496,7 @@ const WIDGETS: &[Band] = &[&[
             "Weather",
             &[("Temperature", Widget::Segmented(Control::Celsius, "\u{b0}C", Control::Fahrenheit, "\u{b0}F")), ("City", Widget::Button(Control::City, "Change"))],
         ),
-        ("Clipboard", &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Paste when clicked", Widget::Toggle(Control::PasteClick)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear")), ("Wipe passwords after", Widget::Slider(Control::ClearPrivate))]),
+        ("Clipboard", &[("Keep history", Widget::Toggle(Control::Clipboard)), ("Paste when clicked", Widget::Toggle(Control::PasteClick)), ("Saved copies", Widget::Button(Control::ClearHistory, "Clear")), ("Wipe passwords", Widget::Slider(Control::ClearPrivate))]),
     ],
     &[(
         "Google Calendar",
