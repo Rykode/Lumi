@@ -859,6 +859,16 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
             }
         }
         "snap" | "volume" | "radio" | "kill" | "temp" => return crate::sysops::run(tag, payload, at),
+        "ask" => {
+            if crate::chats::ask_fresh(payload) {
+                crate::window::with_island(|i| {
+                    i.page = crate::dashboard::Page::Chats;
+                    i.hovered = true;
+                });
+            } else {
+                say("Chats are busy", "Close one or wait for its answer", false);
+            }
+        }
         "snippet" => {
             if crate::clipboard::put_text(hwnd, payload) {
                 crate::clipboard::paste_soon();

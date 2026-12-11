@@ -256,6 +256,15 @@ pub fn ask_about(request: &str, text: &str) -> bool {
     send(&format!("{request}\n\n{body}"))
 }
 
+/// Sends a question in a chat of its own (the one on show when it is still empty). Whether anything was sent.
+pub fn ask_fresh(question: &str) -> bool {
+    let reusable = with(|s| s.selected().is_some_and(|c| c.msgs.is_empty() && !c.waiting));
+    if !reusable && !new_chat() && with(|s| s.selected().is_none_or(|c| c.waiting)) {
+        return false;
+    }
+    send(question)
+}
+
 /// Asks for the folder the chats run in and keeps the answer.
 pub fn choose_folder(owner: HWND) {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};

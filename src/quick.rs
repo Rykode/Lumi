@@ -34,6 +34,9 @@ pub fn answers(text: &str) -> Vec<Entry> {
         out.extend(emoji_rows(&lower));
     }
     if out.is_empty() {
+        out.extend(ask_rows(text.trim()));
+    }
+    if out.is_empty() {
         out.extend(snippet_rows(text.trim(), &crate::clipboard::pinned_texts()));
     }
     out
@@ -486,6 +489,18 @@ fn emoji_rows(text: &str) -> Vec<Entry> {
     found.into_iter().take(crate::dashboard::LAUNCH_ROWS).map(|(_, name, emoji)| row("emoji", name.replace('_', " "), emoji, "Enter copies")).collect()
 }
 
+// ---- Asking Claude ----------------------------------------------------------------------------
+
+/// `? why is the sky blue`: Enter sends it in a chat of its own and shows the answer there as it is written.
+fn ask_rows(text: &str) -> Vec<Entry> {
+    let Some(question) = text.strip_prefix('?') else { return Vec::new() };
+    let question = question.trim();
+    if question.chars().count() < 2 {
+        return Vec::new();
+    }
+    vec![row("ask", format!("Ask Claude: {}", first_line(question)), question, "Enter sends it to a chat")]
+}
+
 // ---- Snippets ---------------------------------------------------------------------------------
 
 /// A pinned text that starts with `;name ` is a snippet called `name`; what follows the name is what gets pasted.
@@ -836,6 +851,13 @@ mod tests {
         assert!(t(";zzz").is_empty() && t("addr").is_empty());
         assert_eq!(snippet_parts(";x y"), (Some("x".to_string()), "y"));
         assert_eq!(snippet_parts("plain"), (None, "plain"));
+    }
+
+    #[test]
+    fn a_question_mark_asks_claude() {
+        assert_eq!(titles(ask_rows("? why is the sky blue")), ["Ask Claude: why is the sky blue"]);
+        assert_eq!(ask_rows("?why")[0].target.split('\u{1}').nth(1), Some("why"));
+        assert!(ask_rows("?").is_empty() && ask_rows("? ").is_empty() && ask_rows("why?").is_empty());
     }
 
     #[test]

@@ -106,6 +106,7 @@ impl Gfx {
         self.fill_round(o.at(x, y), (22.0 * scale, 22.0 * scale), 6.0 * scale, ds::SURFACE_SEL, a);
         match tag {
             "emoji" => self.colour_text_at(&utf16(payload), &self.fonts.date, a, (centre.0, centre.1 + 5.0 * scale), Align::Center),
+            "ask" => self.glyph(icons_data::CHAT, centre, 14.0 * scale, Ink::new(self.look.accent, a)),
             "url" => self.glyph(icons_data::SEARCH, centre, 14.0 * scale, Ink::new(self.look.accent, a)),
             "secret" => self.glyph(icons_data::EYE, centre, 14.0 * scale, Ink::new(self.look.accent, a)),
             "calc" => self.text_at(&utf16("="), &self.fonts.date, self.look.accent, a, (centre.0, centre.1 + 5.0 * scale), Align::Center),
