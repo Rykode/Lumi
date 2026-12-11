@@ -1564,7 +1564,18 @@ mod preview {
                 sample_chat("Plan for Friday", false, false, &[(true, "Plan Friday")]),
             ]
         };
-        fill_for_preview(chats, 0);
+        render_chats_with(scale, chats, typing)
+    }
+
+    /// The Chats page with a chat that has code in its answer, and the Copy code button on the status line.
+    pub fn render_chats_code(scale: f32) -> (u32, u32, Vec<u8>) {
+        use crate::chats::sample_chat;
+        let answer = "Use a regex like this:\n```\n\\d{4}-\\d{2}-\\d{2}\n```\nIt matches 2026-12-11.";
+        render_chats_with(scale, vec![sample_chat("Regex for dates", false, false, &[(true, "A regex for 2026-12-11?"), (false, answer)])], false)
+    }
+
+    fn render_chats_with(scale: f32, chats: Vec<crate::chats::Chat>, typing: bool) -> (u32, u32, Vec<u8>) {
+        crate::chats::fill_for_preview(chats, 0);
         let mut island = island(Style::Notch, true);
         island.page = crate::dashboard::Page::Chats;
         island.retarget();
@@ -2331,6 +2342,7 @@ mod preview {
         shots.push(("chats", render_chats(2.0, false, false)));
         shots.push(("chats_typing", render_chats(2.0, false, true)));
         shots.push(("chats_empty", render_chats(2.0, true, false)));
+        shots.push(("chats_code", render_chats_code(2.0)));
         crate::dashboard::set_chat_extra(120.0);
         shots.push(("chats_tall", render_chats(2.0, false, true)));
         crate::dashboard::set_chat_extra(0.0);

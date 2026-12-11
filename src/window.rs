@@ -412,6 +412,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             launch_rows: crate::launcher::state::results().len(),
             alert_rows: if i.page == dashboard::Page::Alerts { crate::history::visible_rows() } else { 0 },
             chats: if i.page == dashboard::Page::Chats { crate::chats::count() } else { 0 },
+            chat_code: i.page == dashboard::Page::Chats && crate::chats::code_on_show().is_some(),
             agent_reload: i.page == dashboard::Page::Agents
                 && crate::settings::get().claude_limits
                 && crate::agents::snapshot().is_some_and(|s| s.visible().get(i.agent).is_some_and(|r| r.provider == crate::agents::Provider::ClaudeCode)),
@@ -1093,6 +1094,14 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         Some(Hit::LaunchField) => begin_typing(hwnd, Field::Launch),
                         Some(Hit::AlertSearch) => begin_typing(hwnd, Field::Alerts),
                         Some(Hit::ChatInput) => begin_typing(hwnd, Field::Chat),
+                        Some(Hit::ChatCopy) => {
+                            if let Some(code) = crate::chats::code_on_show()
+                                && crate::clipboard::put_text(hwnd, &code)
+                            {
+                                crate::chats::note_code_copied();
+                            }
+                            TYPING_TICK.set(true);
+                        }
                         Some(Hit::ChatChip(i)) => {
                             crate::chats::select(i);
                             TYPING_TICK.set(true);

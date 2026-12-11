@@ -54,6 +54,11 @@ impl Chat {
         Chat { id: new_id(), title: "New chat".to_string(), pinned: false, active: now_secs(), tokens: 0, cost: 0.0, msgs: Vec::new(), waiting: false, error: None, dir: folder().display().to_string() }
     }
 
+    /// The code in the newest answer, if there is some.
+    pub fn code(&self) -> Option<String> {
+        self.msgs.iter().rev().find(|m| !m.user).and_then(|m| last_code_block(&m.text))
+    }
+
     /// Seconds before it deletes itself; none while it is pinned or waiting for a reply.
     pub fn countdown(&self, now: u64) -> Option<u64> {
         (!self.pinned && !self.waiting).then(|| (self.active + IDLE.as_secs()).saturating_sub(now))
@@ -175,6 +180,40 @@ pub fn set_folder(path: &Path) {
     if let Some(file) = root().and_then(|r| r.parent().map(|p| p.join("chat_folder.txt"))) {
         let _ = std::fs::write(file, path.display().to_string());
     }
+}
+
+/// The last piece of code in a text: what lies between a pair of triple-backtick fences, without the language line.
+pub fn last_code_block(text: &str) -> Option<String> {
+    let fence = "```";
+    let mut blocks = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find(fence) {
+        let after = &rest[open + fence.len()..];
+        // The language name, if there is one, is on the rest of the opening line.
+        let body_start = after.find('\n').map_or(0, |n| n + 1);
+        let Some(close) = after[body_start..].find(fence) else { break };
+        blocks.push(after[body_start..body_start + close].trim_end_matches('\n').to_string());
+        rest = &after[body_start + close + fence.len()..];
+    }
+    blocks.pop().filter(|b| !b.trim().is_empty())
+}
+
+thread_local! {
+    static CODE_COPIED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Remembers that the code was just copied, so the button can say so for a moment.
+pub fn note_code_copied() {
+    CODE_COPIED.set(Some(std::time::Instant::now()));
+}
+
+pub fn code_just_copied() -> bool {
+    CODE_COPIED.get().is_some_and(|t| t.elapsed() < Duration::from_millis(1800))
+}
+
+/// The code in the newest answer of the chat on show, for the Copy code button.
+pub fn code_on_show() -> Option<String> {
+    with(|s| s.selected().and_then(Chat::code))
 }
 
 /// Makes sure the chat on show is an empty one to type a question in: starts one unless the chat on show is empty
@@ -822,6 +861,16 @@ mod tests {
         fresh_for_asking();
         assert_eq!(count(), 2, "one that has a message is not");
         reset_for_tests();
+    }
+
+    #[test]
+    fn the_last_fenced_block_of_an_answer_is_the_code_to_copy() {
+        let answer = "Use this:\n```rust\nfn main() {}\n```\nor this:\n```\nlet x = 1;\nlet y = 2;\n```\nDone.";
+        assert_eq!(last_code_block(answer).as_deref(), Some("let x = 1;\nlet y = 2;"));
+        assert_eq!(last_code_block("```python\nprint(1)\n```").as_deref(), Some("print(1)"));
+        assert_eq!(last_code_block("no code here"), None);
+        assert_eq!(last_code_block("an open fence ```\nnever closed"), None);
+        assert_eq!(last_code_block("```\n\n```"), None, "an empty block is nothing to copy");
     }
 
     #[test]

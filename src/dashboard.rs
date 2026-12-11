@@ -272,6 +272,8 @@ pub enum Hit {
     ChatGrip,
     /// The button on a clipboard row that asks Claude about it.
     ClipAsk(usize),
+    /// Copies the code in the newest answer of the chat on show.
+    ChatCopy,
 }
 
 /// A part of the open notch that answers the pointer, with a small size change or a quiet highlight.
@@ -467,6 +469,7 @@ impl Target {
             Hit::ChatInput => Target::AlertSearch,
             Hit::ChatGrip => Target::AgentCard,
             Hit::ClipAsk(i) => Target::RowTool(RowTool::Reveal, i),
+            Hit::ChatCopy => Target::RowTool(RowTool::Copy, 1),
         }
     }
 }
@@ -654,6 +657,11 @@ pub fn chat_status() -> Card {
     let t = chat_text();
     Card { x: -half() + 16.0, y: t.y + t.h + 4.0, w: 2.0 * half() - 32.0, h: 18.0 }
 }
+/// The Copy code button, on the status line, left of what the chat has used.
+pub fn chat_copy() -> Card {
+    let s = chat_status();
+    Card { x: s.x + s.w - 130.0 - 8.0 - 76.0, y: s.y - 1.0, w: 76.0, h: 20.0 }
+}
 pub fn chat_input() -> Card {
     Card { x: -half() + 12.0, y: 14.0 + BAR + 172.0 + chat_extra(), w: 2.0 * half() - 24.0, h: 32.0 }
 }
@@ -740,6 +748,8 @@ pub struct Shown {
     pub alert_rows: usize,
     /// How many chats there are, for the chips of the Chats page.
     pub chats: usize,
+    /// Whether the newest answer on the Chats page has code in it.
+    pub chat_code: bool,
     /// How many parked items are drawn.
     pub shelf_rows: usize,
     /// Whether the calendar page shows its connect buttons.
@@ -808,6 +818,9 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         return clip_card().contains(dx, dy).then_some(Hit::AgentNext);
     }
     if shown.page == Page::Chats {
+        if shown.chat_code && chat_copy().contains(dx, dy) {
+            return Some(Hit::ChatCopy);
+        }
         // Pin, Delete and the field are only drawn while there is a chat.
         for (card, hit) in [(chat_grip(), Hit::ChatGrip), (chat_pin(), Hit::ChatPin), (chat_delete(), Hit::ChatDelete), (chat_input(), Hit::ChatInput)] {
             if card.contains(dx, dy) && (hit == Hit::ChatGrip || shown.chats > 0) {
@@ -1046,6 +1059,7 @@ mod tests {
         launch_rows: 0,
         alert_rows: 0,
         chats: 0,
+        chat_code: false,
         agent_reload: true,
         shelf_rows: 0,
         calendar_connect: false,

@@ -130,6 +130,16 @@ impl Gfx {
                 Some(s) => format!("Deleted in {} unless pinned", chats::clock_text(s)),
             };
             self.text_at(&utf16(&left), &fonts.side_num, ds::TEXT_3, a, o.at(status.x, status.y + 13.0), Align::Left);
+            if chat.code().is_some() {
+                let copy = layout::chat_copy();
+                place(&copy, scene.motion.bubbles.scale(Target::RowTool(RowTool::Copy, 1)));
+                let hot = Self::hover_of(scene, Target::RowTool(RowTool::Copy, 1));
+                let done = chats::code_just_copied();
+                self.fill_round(o.at(copy.x, copy.y), (copy.w * scale, copy.h * scale), ds::R_CONTROL * scale, Self::mix3(ds::SURFACE_UP, ds::SURFACE_SEL, hot), a);
+                let ink = if done { accent } else { Self::mix3(muted, white, hot) };
+                self.text_at(&utf16(if done { "Copied" } else { "Copy code" }), &fonts.side_num, ink, a, o.at(copy.x + copy.w / 2.0, copy.y + copy.h / 2.0 + 4.0), Align::Center);
+                place(&c, 1.0);
+            }
             let used = format!("{} tokens \u{b7} ${:.4}", chats::tokens_text(chat.tokens), chat.cost);
             self.text_at(&utf16(&used), &fonts.side_num, ds::TEXT_3, a, o.at(status.x + status.w, status.y + 13.0), Align::Right);
             self.chat_input_field(scene, o, a, chat.waiting);
