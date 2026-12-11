@@ -140,6 +140,29 @@ impl Gfx {
 
     /// Breaks `text` into lines that fit `width` DIPs, at spaces where it can and mid-word where it must.
     fn wrap_lines(&self, text: &str, width: f32, scale: f32) -> Vec<String> {
+        use std::hash::{Hash, Hasher};
+        thread_local! {
+            /// Wrapped text by what it was wrapped from, so a long reply is measured once, not every frame.
+            static WRAPPED: std::cell::RefCell<std::collections::HashMap<u64, Vec<String>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (text, width.to_bits(), scale.to_bits()).hash(&mut hasher);
+        let key = hasher.finish();
+        if let Some(found) = WRAPPED.with(|w| w.borrow().get(&key).cloned()) {
+            return found;
+        }
+        let lines = self.wrap_uncached(text, width, scale);
+        WRAPPED.with(|w| {
+            let mut w = w.borrow_mut();
+            if w.len() > 200 {
+                w.clear();
+            }
+            w.insert(key, lines.clone());
+        });
+        lines
+    }
+
+    fn wrap_uncached(&self, text: &str, width: f32, scale: f32) -> Vec<String> {
         let font = &self.fonts.label;
         let fits = |s: &str| self.measure(&utf16(s), font) / scale <= width;
         let mut out = Vec::new();

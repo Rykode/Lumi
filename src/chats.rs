@@ -45,11 +45,13 @@ pub struct Chat {
     pub waiting: bool,
     /// What went wrong with the last message, until the next one.
     pub error: Option<String>,
+    /// The folder its session runs in, kept so that changing the folder in Settings does not strand it.
+    pub dir: String,
 }
 
 impl Chat {
     fn fresh() -> Chat {
-        Chat { id: new_id(), title: "New chat".to_string(), pinned: false, active: now_secs(), tokens: 0, cost: 0.0, msgs: Vec::new(), waiting: false, error: None }
+        Chat { id: new_id(), title: "New chat".to_string(), pinned: false, active: now_secs(), tokens: 0, cost: 0.0, msgs: Vec::new(), waiting: false, error: None, dir: folder().display().to_string() }
     }
 
     /// Seconds before it deletes itself; none while it is pinned or waiting for a reply.
@@ -193,20 +195,26 @@ fn unescape(text: &str) -> String {
     out
 }
 
-/// The index file: one chat a line, `id TAB pinned TAB active TAB tokens TAB cost TAB title`.
+/// The index file: one chat a line, `id TAB pinned TAB active TAB tokens TAB cost TAB folder TAB title`.
 fn index_text(chats: &[Chat]) -> String {
-    chats.iter().map(|c| format!("{}\t{}\t{}\t{}\t{}\t{}\n", c.id, u8::from(c.pinned), c.active, c.tokens, c.cost, escape(&c.title))).collect()
+    chats.iter().map(|c| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\n", c.id, u8::from(c.pinned), c.active, c.tokens, c.cost, escape(&c.dir), escape(&c.title))).collect()
 }
 
 fn parse_index(text: &str) -> Vec<Chat> {
     text.trim_start_matches('\u{feff}')
         .lines()
         .filter_map(|line| {
-            let mut f = line.splitn(6, '\t');
+            let mut f = line.splitn(7, '\t');
             let id = f.next().filter(|id| is_id(id))?.to_string();
             let pinned = f.next()? == "1";
             let (active, tokens, cost) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?);
-            Some(Chat { id, title: unescape(f.next()?), pinned, active, tokens, cost, msgs: Vec::new(), waiting: false, error: None })
+            // An index from before the folder was kept has the title where the folder is now.
+            let (a, b) = (f.next()?, f.next());
+            let (dir, title) = match b {
+                Some(title) => (unescape(a), unescape(title)),
+                None => (String::new(), unescape(a)),
+            };
+            Some(Chat { id, title, pinned, active, tokens, cost, msgs: Vec::new(), waiting: false, error: None, dir })
         })
         .take(MAX)
         .collect()
@@ -428,24 +436,41 @@ pub fn parse_reply(stdout: &str) -> Result<Answer, String> {
 
 /// One try at a message, then one more the other way when Claude says the session is not there (a first message
 /// that failed before it made one, or a new chat folder) or already is.
-fn ask(id: &str, first: bool, text: &str) -> Result<Answer, String> {
-    match run(id, first, text) {
-        Err(why) if !first && why.to_lowercase().contains("no conversation found") => run(id, true, text),
-        Err(why) if first && why.to_lowercase().contains("already in use") => run(id, false, text),
+fn ask(id: &str, first: bool, text: &str, dir: &str) -> Result<Answer, String> {
+    match run(id, first, text, dir) {
+        Err(why) if !first && why.to_lowercase().contains("no conversation found") => run(id, true, text, dir),
+        Err(why) if first && why.to_lowercase().contains("already in use") => run(id, false, text, dir),
         other => other,
+    }
+}
+
+/// The command that starts Claude Code: `claude.exe` where the PATH has it, else the `claude.cmd` an npm install
+/// makes (which only `cmd` can run).
+fn claude() -> std::process::Command {
+    let found = |name: &str| std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|f| f.is_file()));
+    if let Some(exe) = found("claude.exe") {
+        return std::process::Command::new(exe);
+    }
+    match found("claude.cmd") {
+        Some(cmd) => {
+            let mut c = std::process::Command::new("cmd");
+            c.arg("/C").arg(cmd);
+            c
+        }
+        None => std::process::Command::new("claude"),
     }
 }
 
 /// How long one answer may take before it is given up.
 const PATIENCE: Duration = Duration::from_secs(240);
 
-fn run(id: &str, first: bool, text: &str) -> Result<Answer, String> {
+fn run(id: &str, first: bool, text: &str, dir: &str) -> Result<Answer, String> {
     use std::io::Write;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
-    let dir = folder();
+    let dir = if dir.is_empty() { folder() } else { PathBuf::from(dir) };
     let _ = std::fs::create_dir_all(&dir);
-    let mut child = Command::new("claude")
+    let mut child = claude()
         .args(args(id, first))
         .current_dir(&dir)
         .stdin(Stdio::piped())
@@ -508,10 +533,11 @@ pub fn send(text: &str) -> bool {
         chat.active = now_secs();
         s.scroll = 0;
         let id = chat.id.clone();
+        let dir = chat.dir.clone();
         save(s);
         let hwnd = WINDOW.load(Ordering::Relaxed);
         std::thread::spawn(move || {
-            let result = ask(&id, first, &text);
+            let result = ask(&id, first, &text, &dir);
             if let Ok(mut q) = REPLIES.lock() {
                 q.push_back(Reply { id, result });
             }
@@ -560,7 +586,7 @@ pub fn fill_for_preview(chats: Vec<Chat>, selected: usize) {
 
 #[cfg(test)]
 pub fn sample_chat(title: &str, pinned: bool, waiting: bool, msgs: &[(bool, &str)]) -> Chat {
-    Chat { id: new_id(), title: title.into(), pinned, active: now_secs() - 1_800, tokens: 12_400, cost: 0.0172, msgs: msgs.iter().map(|(user, text)| Msg { user: *user, text: (*text).into() }).collect(), waiting, error: None }
+    Chat { id: new_id(), title: title.into(), pinned, active: now_secs() - 1_800, tokens: 12_400, cost: 0.0172, msgs: msgs.iter().map(|(user, text)| Msg { user: *user, text: (*text).into() }).collect(), waiting, error: None, dir: String::new() }
 }
 
 #[cfg(test)]
@@ -575,11 +601,12 @@ mod tests {
     #[test]
     fn a_chat_keeps_its_id_and_the_text_survives_the_files() {
         let chats = vec![
-            Chat { id: new_id(), title: "What is\ta tab?".into(), pinned: true, active: 1_700_000_000, tokens: 1234, cost: 0.0041, msgs: Vec::new(), waiting: false, error: None },
-            Chat { id: new_id(), title: "plain".into(), pinned: false, active: 5, tokens: 0, cost: 0.0, msgs: Vec::new(), waiting: false, error: None },
+            Chat { id: new_id(), title: "What is\ta tab?".into(), pinned: true, active: 1_700_000_000, tokens: 1234, cost: 0.0041, msgs: Vec::new(), waiting: false, error: None, dir: String::new() },
+            Chat { id: new_id(), title: "plain".into(), pinned: false, active: 5, tokens: 0, cost: 0.0, msgs: Vec::new(), waiting: false, error: None, dir: String::new() },
         ];
         assert!(chats[0].id != chats[1].id && is_id(&chats[0].id), "{}", chats[0].id);
         assert_eq!(parse_index(&index_text(&chats)), chats);
+        assert_eq!(parse_index("abc\t1\t5\t7\t0.5\tOld title\n").first().map(|c| (c.title.clone(), c.dir.clone())), Some(("Old title".into(), String::new())), "an index from before the folder was kept still reads");
         let msgs = vec![Msg { user: true, text: "a\nb\\c\td".into() }, Msg { user: false, text: "x".into() }];
         assert_eq!(parse_transcript(&transcript_text(&msgs)), msgs);
         assert!(parse_index("../../evil\t1\t1\t1\t1\tt\nnonsense\n").is_empty(), "a name that is not an id is dropped");
@@ -587,7 +614,7 @@ mod tests {
 
     #[test]
     fn only_an_unpinned_idle_chat_counts_down_and_it_ends_after_two_hours() {
-        let mut c = Chat { id: "a".into(), title: String::new(), pinned: false, active: 1000, tokens: 0, cost: 0.0, msgs: Vec::new(), waiting: false, error: None };
+        let mut c = Chat { id: "a".into(), title: String::new(), pinned: false, active: 1000, tokens: 0, cost: 0.0, msgs: Vec::new(), waiting: false, error: None, dir: String::new() };
         assert_eq!(c.countdown(1000), Some(7200));
         assert_eq!(c.countdown(1000 + 7000), Some(200));
         assert_eq!(c.countdown(1000 + 8000), Some(0));
@@ -667,9 +694,9 @@ mod tests {
     #[ignore]
     fn live_chat() {
         let id = new_id();
-        let first = ask(&id, true, "Reply with only the word pong.").expect("first");
+        let first = ask(&id, true, "Reply with only the word pong.", "").expect("first");
         assert!(first.text.to_lowercase().contains("pong"), "{first:?}");
-        let second = ask(&id, false, "What single word did I ask you to reply with?").expect("second");
+        let second = ask(&id, false, "What single word did I ask you to reply with?", "").expect("second");
         assert!(second.text.to_lowercase().contains("pong"), "it remembers: {second:?}");
         assert!(second.cost >= first.cost && second.tokens > 0);
         forget(&id);
