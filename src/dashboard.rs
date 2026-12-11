@@ -312,6 +312,8 @@ pub enum Hit {
     /// A plugin page: the switch between pages in the header, and a button on the page (its place in the page).
     PluginPage(usize),
     PluginButton(usize),
+    /// Removes the plugin whose page is on show (asks first).
+    PluginRemove,
     /// The Tasks page: the field to add one, Clear for the done ones, a row (ticks it) and its cross.
     TaskField,
     TaskClear,
@@ -530,6 +532,7 @@ impl Target {
             Hit::PhoneCopy(i) => Target::RowTool(RowTool::Copy, i.min(ROW_SLOTS - 1)),
             Hit::PhoneDelete(i) => Target::RowTool(RowTool::Delete, i.min(ROW_SLOTS - 1)),
             Hit::PluginPage(i) => Target::RowTool(RowTool::Reveal, i.min(3)),
+            Hit::PluginRemove => Target::ClipClear,
             Hit::PluginButton(i) => Target::ClipRow(crate::kit::button_ordinal(i).min(ROW_SLOTS - 1)),
             Hit::DashCalendar => Target::RowTool(RowTool::Copy, 5),
             Hit::DashAlerts => Target::RowTool(RowTool::Pin, 5),
@@ -1008,6 +1011,9 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             if plugin_switch(i).contains(dx, dy) {
                 return Some(Hit::PluginPage(i));
             }
+        }
+        if shown.plugin_pages > 0 && (Card { x: clip_clear().x - 10.0, w: clip_clear().w + 10.0, ..clip_clear() }).contains(dx, dy) {
+            return Some(Hit::PluginRemove);
         }
         return crate::kit::button_at(dx, dy).map(Hit::PluginButton);
     }

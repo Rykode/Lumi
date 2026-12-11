@@ -675,7 +675,12 @@ fn stream_event(line: &str) -> Event {
 fn plugin_request(text: &str) -> String {
     let lower = text.to_lowercase();
     match lower.strip_prefix("/plugin") {
-        Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => format!("{}\n---\nThe user's request: {}\n", crate::kit::reference(), text[7..].trim()),
+        Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
+            let request = text[7..].trim();
+            // `/plugin` alone asks for ideas.
+            let request = if request.is_empty() { "Suggest five plugins that would be useful to me, one line each, using only what Lumi offers, then ask which to build." } else { request };
+            format!("{}\n---\nThe user's request: {}\n", crate::kit::context(), request)
+        }
         _ => text.to_string(),
     }
 }
@@ -694,9 +699,7 @@ pub fn send(text: &str) -> bool {
     // `/plugin what to make` sends the request with what plugins can use, so the assistant makes a plugin and
     // never anything else; what is shown in the chat is what was typed.
     let to_send = plugin_request(&text);
-    if text.eq_ignore_ascii_case("/plugin") {
-        return false;
-    }
+
     with(|s| {
         let at = s.selected;
         let Some(chat) = s.chats.get_mut(at) else { return false };

@@ -412,6 +412,7 @@ fn main() -> Result<()> {
             if window::CHAT_TICK.replace(false) {
                 plugins::tick(Instant::now());
                 kit::refresh(&stats, &report, &media);
+                kit::tick(hwnd);
                 for chip in plugins::collect() {
                     live.show(chip, Instant::now());
                     redraw = true;

@@ -31,6 +31,10 @@ impl Gfx {
             }
         }
 
+        let remove = layout::clip_clear();
+        let hot = Self::hover_of(scene, layout::Target::ClipClear);
+        let armed = kit::remove_armed();
+        self.ghost_button(o, &layout::Card { x: remove.x - 10.0, w: remove.w + 10.0, ..remove }, if armed { "Remove it?" } else { "Remove" }, hot.max(if armed { 1.0 } else { 0.0 }), a);
         let v = kit::viewport();
         let clip = D2D_RECT_F { left: o.at(v.x, 0.0).0, top: o.at(0.0, v.y).1, right: o.at(v.x + v.w, 0.0).0, bottom: o.at(0.0, v.y + v.h).1 };
         unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
@@ -70,6 +74,24 @@ impl Gfx {
                     }
                     for (k, line) in lines.iter().take(4).enumerate() {
                         self.text_at(&self.fit_text(line, &fonts.label, w - 24.0, scale), &fonts.label, ds::TEXT, a, o.at(x + 12.0, y + 40.0 + 18.0 * k as f32), Align::Left);
+                    }
+                }
+                Item::Title(t) => {
+                    self.text_at(&self.fit_text(&kit::fill(t), &fonts.date, w - 8.0, scale), &fonts.date, ds::TEXT, a, o.at(x + 4.0, y + h / 2.0 + 4.5), Align::Left);
+                }
+                Item::Chart(label, value) => {
+                    self.fill_round(o.at(x, y), (w * scale, h * scale), ds::R_ROW * scale, ds::SURFACE_UP, a);
+                    self.text_at(&self.fit_text(&kit::fill(label), &fonts.side_text, w - 60.0, scale), &fonts.side_text, ds::TEXT_3, a, o.at(x + 12.0, y + 18.0), Align::Left);
+                    self.text_at(&self.fit_text(&kit::fill(value), &fonts.side_num, 48.0, scale), &fonts.side_num, ds::TEXT, a, o.at(x + w - 12.0, y + 18.0), Align::Right);
+                    let name = value.trim_matches(|c| c == '{' || c == '}');
+                    let line = kit::series(name);
+                    if line.len() >= 2 {
+                        let (lo, hi) = line.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
+                        // A percentage keeps its scale; anything else fits the minute it shows.
+                        let (lo, hi) = if matches!(name, "cpu" | "ram" | "disk" | "battery" | "volume") { (0.0, 100.0) } else { (lo, hi.max(lo + 1.0)) };
+                        let (left, top, width, height) = (x + 12.0, y + 28.0, w - 24.0, h - 38.0);
+                        let points: Vec<(f32, f32)> = line.iter().enumerate().map(|(k, v)| o.at(left + width * k as f32 / (line.len() - 1) as f32, top + height * (1.0 - ((v - lo) / (hi - lo)).clamp(0.0, 1.0)))).collect();
+                        self.stroke_path(&points, 1.5 * scale, accent, a);
                     }
                 }
                 Item::Button(label, _) => {

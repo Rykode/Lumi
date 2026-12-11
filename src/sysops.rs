@@ -330,7 +330,7 @@ thread_local! {
 }
 
 /// Whether this is the second Enter on the same row within a few seconds.
-fn confirmed(key: &str, at: Instant) -> bool {
+pub(crate) fn confirmed(key: &str, at: Instant) -> bool {
     PENDING.with(|p| {
         let mut p = p.borrow_mut();
         if p.as_ref().is_some_and(|(k, when)| k == key && at.saturating_duration_since(*when) < Duration::from_secs(6)) {

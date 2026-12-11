@@ -733,6 +733,7 @@ fn commands_for(text: &str) -> Vec<(Command, &'static str)> {
 pub fn command_rows(text: &str) -> Vec<Entry> {
     let mut rows = crate::quick::tail(text);
     rows.extend(crate::sysops::rows(text));
+    rows.extend(crate::kit::rows(text));
     rows.extend(commands_for(text).into_iter().map(|(command, about)| row("command", about.to_string(), command.key(), if command.asks_first() { "Press Enter twice" } else { "Enter runs it" })));
     rows
 }
@@ -901,6 +902,14 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
             }
         }
         "plugin" => crate::plugins::run_named(payload),
+        "kitcmd" => crate::kit::run_action(&crate::kit::fill(payload), hwnd),
+        "unplug" => {
+            if !crate::sysops::confirmed(&format!("unplug{payload}"), at) {
+                say("Sure?", "Press Enter again to remove it", false);
+                return false;
+            }
+            say(if crate::kit::remove(payload) { "Plugin removed" } else { "Could not remove it" }, payload, false);
+        }
         "command" => {
             let Some(command) = Command::from_key(payload) else { return true };
             if command.asks_first() {

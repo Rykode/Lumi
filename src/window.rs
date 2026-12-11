@@ -1282,6 +1282,12 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             crate::kit::set_page(i);
                             TYPING_TICK.set(true);
                         }
+                        Some(Hit::PluginRemove) => {
+                            if let Some(name) = crate::kit::press_remove() {
+                                crate::instant::say("Plugin removed", &name, false);
+                            }
+                            TYPING_TICK.set(true);
+                        }
                         Some(Hit::PluginButton(i)) => {
                             crate::kit::press(i, hwnd);
                             TYPING_TICK.set(true);
