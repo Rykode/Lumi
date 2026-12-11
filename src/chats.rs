@@ -122,6 +122,26 @@ pub fn set_folder(path: &Path) {
     }
 }
 
+/// Asks for the folder the chats run in and keeps the answer.
+pub fn choose_folder(owner: HWND) {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    unsafe {
+        let Ok(dialog) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) else { return };
+        let Ok(options) = dialog.GetOptions() else { return };
+        if dialog.SetOptions(options | FOS_PICKFOLDERS).is_err() || dialog.Show(Some(owner)).is_err() {
+            return;
+        }
+        let Ok(item) = dialog.GetResult() else { return };
+        if let Ok(name) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+            if let Ok(path) = name.to_string() {
+                set_folder(Path::new(&path));
+            }
+            CoTaskMemFree(Some(name.0 as *const _));
+        }
+    }
+}
+
 // ---- Saving -----------------------------------------------------------------------------------
 
 fn escape(text: &str) -> String {
@@ -258,6 +278,11 @@ impl State {
     pub fn scroll(&self) -> usize {
         self.scroll
     }
+
+    /// Keeps the scroll inside what there is to scroll.
+    pub fn clamp_scroll(&mut self, max: usize) {
+        self.scroll = self.scroll.min(max);
+    }
 }
 
 pub fn count() -> usize {
@@ -317,10 +342,6 @@ pub fn scroll_by(lines: i32) -> bool {
         s.scroll = (s.scroll as i32 + lines).max(0) as usize;
         s.scroll != at
     })
-}
-
-pub fn clamp_scroll(max: usize) {
-    with(|s| s.scroll = s.scroll.min(max));
 }
 
 /// Deletes the unpinned chats left alone for `IDLE`. Whether any went.
@@ -471,6 +492,17 @@ pub fn apply_replies() -> bool {
         });
     }
     any
+}
+
+/// Fills the chats with samples, for the preview pictures.
+#[cfg(test)]
+pub fn fill_for_preview(chats: Vec<Chat>, selected: usize) {
+    STATE.with(|s| *s.borrow_mut() = State { chats, selected, scroll: 0, loaded: true });
+}
+
+#[cfg(test)]
+pub fn sample_chat(title: &str, pinned: bool, waiting: bool, msgs: &[(bool, &str)]) -> Chat {
+    Chat { id: new_id(), title: title.into(), pinned, active: now_secs() - 1_800, tokens: 12_400, cost: 0.0172, msgs: msgs.iter().map(|(user, text)| Msg { user: *user, text: (*text).into() }).collect(), waiting, error: None }
 }
 
 #[cfg(test)]

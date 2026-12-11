@@ -151,6 +151,7 @@ fn main() -> Result<()> {
     window::watch_keyboard(hwnd);
     tray::add(hwnd);
     window::arm_fullscreen_timer(hwnd);
+    chats::set_window(hwnd);
     let mut vis = visibility::Visibility::default();
     let mut shown_now = true;
     let mut live = live::Live::default();
@@ -349,6 +350,13 @@ fn main() -> Result<()> {
                 if redraw && let Some(left) = live.remaining(Instant::now()) {
                     window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
                 }
+            }
+
+            // An answer came in, or a second went by: the chats take in replies and let go of old ones, and the
+            // page redraws its countdown.
+            if window::CHAT_TICK.replace(false) {
+                let changed = chats::apply_replies() | chats::expire(chats::now_secs());
+                redraw |= changed || with_island(|i| i.expanded() && i.page == dashboard::Page::Chats);
             }
 
             if NOTICE_TICK.replace(false) {

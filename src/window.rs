@@ -58,6 +58,8 @@ thread_local! {
     /// The notification a click or a close button was on, by its id (0 for none).
     pub static NOTICE_TARGET: Cell<u32> = const { Cell::new(0) };
     pub static NOTICE_TICK: Cell<bool> = const { Cell::new(false) };
+    /// A chat's answer came in, or a second went by (the countdown on the Chats page).
+    pub static CHAT_TICK: Cell<bool> = const { Cell::new(false) };
     pub static DOWNLOAD_TICK: Cell<bool> = const { Cell::new(false) };
     pub static SHELF_TICK: Cell<bool> = const { Cell::new(false) };
     /// A parked item the button went down on, and where: dragging it out starts after a few pixels.
@@ -165,6 +167,12 @@ enum Field {
     Search,
     Launch,
     Alerts,
+    Chat,
+}
+
+/// Whether the keyboard is typing into the Chats page's message field.
+pub fn chatting() -> bool {
+    typing() && FIELD.get() == Field::Chat
 }
 
 /// Whether the keyboard is typing into the Alerts page's search field.
@@ -186,6 +194,13 @@ pub fn searching() -> bool {
 #[cfg(test)]
 pub fn preview_search(on: bool) {
     FIELD.set(if on { Field::Search } else { Field::Note });
+    TYPING.with(|t| *t.borrow_mut() = on.then(|| crate::settings::TextEdit::new("")));
+}
+
+/// Pretends the Chats page's message field has the keyboard, for previews.
+#[cfg(test)]
+pub fn preview_chat(on: bool) {
+    FIELD.set(if on { Field::Chat } else { Field::Note });
     TYPING.with(|t| *t.borrow_mut() = on.then(|| crate::settings::TextEdit::new("")));
 }
 
@@ -217,6 +232,7 @@ fn begin_typing(hwnd: HWND, field: Field) {
             Field::Search => crate::clipboard::query(),
             Field::Launch => crate::launcher::state::query(),
             Field::Alerts => crate::history::query(),
+            Field::Chat => String::new(),
             Field::Note => crate::notes::get(),
         };
         TYPING.with(|t| *t.borrow_mut() = Some(crate::settings::TextEdit::new(&start)));
@@ -284,7 +300,7 @@ fn type_with(change: impl FnOnce(&mut crate::settings::TextEdit)) {
                 with_island(|i| i.glance = None);
             }
         }
-        Field::Note => {}
+        Field::Note | Field::Chat => {}
     }
     TYPING_TICK.set(true);
 }
@@ -390,6 +406,7 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             pinned: crate::launcher::store::pins().len().min(dashboard::MAX_PINNED),
             launch_rows: crate::launcher::state::results().len(),
             alert_rows: if i.page == dashboard::Page::Alerts { crate::history::visible_rows() } else { 0 },
+            chats: if i.page == dashboard::Page::Chats { crate::chats::count() } else { 0 },
             agent_reload: i.page == dashboard::Page::Agents
                 && crate::settings::get().claude_limits
                 && crate::agents::snapshot().is_some_and(|s| s.visible().get(i.agent).is_some_and(|r| r.provider == crate::agents::Provider::ClaudeCode)),
@@ -1023,6 +1040,23 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         Some(Hit::NoteField) => begin_typing(hwnd, Field::Note),
                         Some(Hit::LaunchField) => begin_typing(hwnd, Field::Launch),
                         Some(Hit::AlertSearch) => begin_typing(hwnd, Field::Alerts),
+                        Some(Hit::ChatInput) => begin_typing(hwnd, Field::Chat),
+                        Some(Hit::ChatChip(i)) => {
+                            crate::chats::select(i);
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::ChatNew) => {
+                            crate::chats::new_chat();
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::ChatPin) => {
+                            crate::chats::toggle_pin();
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::ChatDelete) => {
+                            crate::chats::delete_selected();
+                            TYPING_TICK.set(true);
+                        }
                         Some(Hit::AlertRow(i)) => {
                             if let Some(entry) = crate::history::at(i) {
                                 crate::notifications::open_app(&entry.notice);
@@ -1132,7 +1166,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     return LRESULT(0);
                 }
                 let turn = with_island(|i| {
-                    if !i.expanded() || notches == 0 || typing() {
+                    if !i.expanded() || notches == 0 || (typing() && i.page != dashboard::Page::Chats) {
                         return false;
                     }
                     let moved = match i.page {
@@ -1145,6 +1179,11 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         dashboard::Page::Files => {
                             let moved = crate::shelf::scroll_by(step);
                             SHELF_TICK.set(true);
+                            moved
+                        }
+                        dashboard::Page::Chats => {
+                            let moved = crate::chats::scroll_by(-step);
+                            TYPING_TICK.set(true);
                             moved
                         }
                         dashboard::Page::Alerts => {
@@ -1241,11 +1280,20 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             CLIP_TICK.set(true);
                         } else if FIELD.get() == Field::Alerts {
                             crate::history::set_query("");
+                        } else if FIELD.get() == Field::Chat {
+                            // Esc leaves the field; what was typed is dropped with it.
                         } else {
                             // Leaving a note with Esc keeps what was saved; every other way out saves the edit.
                             type_with(|e| *e = TextEdit::new(&crate::notes::get()));
                         }
                         end_typing(hwnd);
+                    }
+                    VK_RETURN if FIELD.get() == Field::Chat => {
+                        let text = typing_snapshot().map(|e| e.text()).unwrap_or_default();
+                        if crate::chats::send(&text) {
+                            type_with(|e| *e = TextEdit::new(""));
+                        }
+                        TYPING_TICK.set(true);
                     }
                     VK_RETURN => end_typing(hwnd),
                     VK_BACK => type_with(TextEdit::backspace),
@@ -1276,6 +1324,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
             }
             WM_TIMER if wparam.0 == FULLSCREEN_TIMER => {
                 FULLSCREEN_TICK.set(true);
+                CHAT_TICK.set(true);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == PEEK_TIMER => {
@@ -1310,6 +1359,10 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
             }
             crate::downloads::WM_DOWNLOAD => {
                 DOWNLOAD_TICK.set(true);
+                LRESULT(0)
+            }
+            crate::chats::WM_CHAT => {
+                CHAT_TICK.set(true);
                 LRESULT(0)
             }
             crate::notifications::WM_NOTICE => {
@@ -1847,6 +1900,57 @@ mod tests {
         let clear = dashboard::alert_clear();
         click(hwnd, clear.x + 10.0, clear.y + 10.0);
         assert_eq!(history::count(), 0, "Clear empties the list");
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// The Chats page on the real window: its tab opens it, New starts chats up to five, a chip picks one, Pin
+    /// and Delete act on the picked one, and the message field takes the keyboard. Nothing is sent: that would
+    /// start Claude.
+    #[test]
+    fn the_chats_tab_opens_the_page_and_its_buttons_work() {
+        let _guard = crate::appdata_lock();
+        let hwnd = create().unwrap();
+        set_scale(1.0);
+        crate::chats::reset_for_tests();
+        with_island(|i| {
+            *i = Island::new(Style::Notch);
+            i.hovered = true;
+            i.retarget();
+            i.w.snap();
+            i.h.snap();
+        });
+        let tab = dashboard::tab(dashboard::Page::Chats);
+        click(hwnd, tab.x + tab.w / 2.0, tab.y + tab.h / 2.0);
+        assert_eq!(with_island(|i| i.page), dashboard::Page::Chats, "the seventh tab opens the page");
+        let slot = |i| dashboard::chat_slot(i);
+        click(hwnd, slot(0).x + 10.0, slot(0).y + 10.0);
+        assert_eq!(crate::chats::count(), 1, "the plus in the first slot starts a chat");
+        click(hwnd, slot(1).x + 10.0, slot(1).y + 10.0);
+        assert_eq!(crate::chats::count(), 2);
+        click(hwnd, slot(0).x + 10.0, slot(0).y + 10.0);
+        assert_eq!(crate::chats::with(|s| s.selected_index()), 0, "a chip picks its chat");
+        let pin = dashboard::chat_pin();
+        click(hwnd, pin.x + 10.0, pin.y + 10.0);
+        assert!(crate::chats::with(|s| s.selected().is_some_and(|c| c.pinned)), "Pin pins the chat on show");
+        let field = dashboard::chat_input();
+        click(hwnd, field.x + 40.0, field.y + 10.0);
+        assert!(chatting(), "a click on the field starts typing");
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), Some(LPARAM(0)));
+        }
+        assert!(!typing(), "Esc leaves it");
+        let del = dashboard::chat_delete();
+        click(hwnd, del.x + 10.0, del.y + 10.0);
+        assert_eq!(crate::chats::count(), 1, "Delete removes the chat on show");
+        for _ in 0..crate::chats::MAX {
+            crate::chats::new_chat();
+        }
+        assert_eq!(crate::chats::count(), crate::chats::MAX);
+        let more = dashboard::chat_slot(crate::chats::MAX);
+        click(hwnd, more.x + more.w / 2.0, more.y + 10.0);
+        assert_eq!(crate::chats::count(), crate::chats::MAX, "there is no plus once there are five");
         unsafe {
             let _ = DestroyWindow(hwnd);
         }

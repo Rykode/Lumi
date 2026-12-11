@@ -405,6 +405,7 @@ fn activate(hwnd: HWND, control: Control) {
         Control::NoticeSound => {
             crate::sound::choose(hwnd);
         }
+        Control::ChatFolder => crate::chats::choose_folder(hwnd),
         Control::LauncherFiles => change(|s| s.launcher_files = !s.launcher_files),
         Control::RebuildIndex => crate::launcher::state::rebuild_files(),
         Control::ClearRecents => {

@@ -262,6 +262,12 @@ pub enum Hit {
     ShelfReveal(usize),
     ShelfCopy(usize),
     ShelfClear,
+    /// The Chats page: a chat's chip, New, Pin and Delete, and the field a message is typed in.
+    ChatChip(usize),
+    ChatNew,
+    ChatPin,
+    ChatDelete,
+    ChatInput,
 }
 
 /// A part of the open notch that answers the pointer, with a small size change or a quiet highlight.
@@ -326,7 +332,7 @@ const ROW_SLOTS: usize = 6;
 
 impl Target {
     const ROW_TOOLS_END: usize = 26 + ROW_SLOTS + Tool::ALL.len() + RowTool::ALL.len() * ROW_SLOTS;
-    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 4;
+    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 5;
 
     pub fn index(self) -> usize {
         match self {
@@ -359,6 +365,7 @@ impl Target {
             Target::Floating(Floating::Page(Page::Alerts)) => Self::ROW_TOOLS_END + ROW_SLOTS + 1,
             Target::AlertSearch => Self::ROW_TOOLS_END + ROW_SLOTS + 2,
             Target::AlertSnooze => Self::ROW_TOOLS_END + ROW_SLOTS + 3,
+            Target::Floating(Floating::Page(Page::Chats)) => Self::ROW_TOOLS_END + ROW_SLOTS + 4,
         }
     }
 
@@ -449,6 +456,11 @@ impl Target {
             Hit::ShelfReveal(i) => Target::RowTool(RowTool::Reveal, i),
             Hit::ShelfCopy(i) => Target::RowTool(RowTool::Copy, i),
             Hit::ShelfItem(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
+            Hit::ChatChip(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
+            Hit::ChatNew => Target::RowTool(RowTool::Copy, 0),
+            Hit::ChatPin => Target::RowTool(RowTool::Pin, 0),
+            Hit::ChatDelete => Target::RowTool(RowTool::Delete, 0),
+            Hit::ChatInput => Target::AlertSearch,
         }
     }
 }
@@ -463,10 +475,11 @@ pub enum Page {
     Calendar,
     Files,
     Alerts,
+    Chats,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Files, Page::Alerts];
+    pub const ALL: [Page; 7] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Files, Page::Alerts, Page::Chats];
 
     /// The position of the page in the row of tabs, which is also where it sits while sliding.
     pub fn index(self) -> usize {
@@ -481,6 +494,7 @@ impl Page {
             Page::Calendar => "Calendar",
             Page::Files => "Files",
             Page::Alerts => "Alerts",
+            Page::Chats => "Chats",
         }
     }
 }
@@ -507,7 +521,7 @@ pub fn slide() -> f32 {
 }
 
 impl Floating {
-    pub const ALL: [Floating; 8] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Page(Page::Alerts), Floating::Settings, Floating::Update];
+    pub const ALL: [Floating; 9] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Page(Page::Alerts), Floating::Page(Page::Chats), Floating::Settings, Floating::Update];
 
     /// The buttons that are there: the update one only when there is an update.
     pub fn shown(update: bool) -> impl Iterator<Item = Floating> {
@@ -579,6 +593,32 @@ pub fn alert_snooze() -> Card {
 }
 pub fn alert_search() -> Card {
     Card { x: -half() + 112.0, y: 14.0 + BAR + 8.0, w: 2.0 * half() - 202.0 - 92.0, h: 28.0 }
+}
+
+/// The Chats page: the title, a chip per chat (and a plus while there is room for another), Pin and Delete in the
+/// header, the last lines of the chat, a status line and the field a message is typed in.
+pub const CHAT_LINES: usize = 5;
+pub const CHAT_LINE_H: f32 = 20.0;
+pub fn chat_slot(i: usize) -> Card {
+    let (left, right) = (-half() + 76.0, half() - 110.0);
+    let w = (right - left - 4.0 * 6.0) / 5.0;
+    Card { x: left + i as f32 * (w + 6.0), y: 14.0 + BAR + 8.0, w, h: 28.0 }
+}
+pub fn chat_pin() -> Card {
+    Card { x: half() - 12.0 - 28.0 - 6.0 - 62.0, y: 14.0 + BAR + 8.0, w: 62.0, h: 28.0 }
+}
+pub fn chat_delete() -> Card {
+    Card { x: half() - 12.0 - 28.0, y: 14.0 + BAR + 8.0, w: 28.0, h: 28.0 }
+}
+/// Where the lines of the chat are drawn: left, top, width.
+pub fn chat_text() -> Card {
+    Card { x: -half() + 16.0, y: 14.0 + BAR + 46.0, w: 2.0 * half() - 40.0, h: CHAT_LINES as f32 * CHAT_LINE_H }
+}
+pub fn chat_status() -> Card {
+    Card { x: -half() + 16.0, y: 14.0 + BAR + 46.0 + CHAT_LINES as f32 * CHAT_LINE_H + 4.0, w: 2.0 * half() - 32.0, h: 18.0 }
+}
+pub fn chat_input() -> Card {
+    Card { x: -half() + 12.0, y: 14.0 + BAR + 172.0, w: 2.0 * half() - 24.0, h: 32.0 }
 }
 
 /// The calendar page: month arrows beside the title, Today and Refresh at the right, and the grid.
@@ -661,6 +701,8 @@ pub struct Shown {
     pub launch_rows: usize,
     /// How many Alerts rows are drawn.
     pub alert_rows: usize,
+    /// How many chats there are, for the chips of the Chats page.
+    pub chats: usize,
     /// How many parked items are drawn.
     pub shelf_rows: usize,
     /// Whether the calendar page shows its connect buttons.
@@ -727,6 +769,18 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             return Some(Hit::AgentReload);
         }
         return clip_card().contains(dx, dy).then_some(Hit::AgentNext);
+    }
+    if shown.page == Page::Chats {
+        for (card, hit) in [(chat_pin(), Hit::ChatPin), (chat_delete(), Hit::ChatDelete), (chat_input(), Hit::ChatInput)] {
+            if card.contains(dx, dy) {
+                return Some(hit);
+            }
+        }
+        // The chips, and the plus in the slot after them while there is room for another chat.
+        if (0..shown.chats).any(|i| chat_slot(i).contains(dx, dy)) {
+            return (0..shown.chats).find(|&i| chat_slot(i).contains(dx, dy)).map(Hit::ChatChip);
+        }
+        return (shown.chats < 5 && chat_slot(shown.chats).contains(dx, dy)).then_some(Hit::ChatNew);
     }
     if shown.page == Page::Alerts {
         for (card, hit) in [(alert_clear(), Hit::AlertClear), (alert_snooze(), Hit::AlertSnooze), (alert_search(), Hit::AlertSearch)] {
@@ -951,6 +1005,7 @@ mod tests {
         pinned: 0,
         launch_rows: 0,
         alert_rows: 0,
+        chats: 0,
         agent_reload: true,
         shelf_rows: 0,
         calendar_connect: false,
@@ -1015,21 +1070,22 @@ mod tests {
     }
 
     #[test]
-    fn six_tabs_share_the_strip_and_each_is_hit_where_it_is_drawn() {
-        assert_eq!(Page::ALL.len(), 6);
+    fn seven_tabs_share_the_strip_and_each_is_hit_where_it_is_drawn() {
+        assert_eq!(Page::ALL.len(), 7);
         assert_eq!(Page::Alerts.label(), "Alerts");
         assert_eq!(Page::ALL[5], Page::Alerts);
+        assert_eq!(Page::ALL[6], Page::Chats);
         for pair in Page::ALL.windows(2) {
             let (a, b) = (tab(pair[0]), tab(pair[1]));
             assert!(a.x + a.w < b.x, "{:?} and {:?} do not overlap", pair[0], pair[1]);
         }
-        let (first, last) = (tab(Page::Dashboard), tab(Page::Alerts));
+        let (first, last) = (tab(Page::Dashboard), tab(Page::Chats));
         assert!((last.x + last.w) - first.x >= 2.0 * half() - 0.01, "together they span the width");
         for page in Page::ALL {
             let t = tab(page);
             assert_eq!(hit(t.x + t.w / 2.0, t.y + t.h / 2.0, BOTH), Some(Hit::Floating(Floating::Page(page))), "{page:?}");
         }
-        assert!(tab(Page::Alerts).w >= 70.0, "a label still fits: {}", tab(Page::Alerts).w);
+        assert!(tab(Page::Chats).w >= 60.0, "an icon and the open tab's label still fit: {}", tab(Page::Chats).w);
     }
 
     #[test]
@@ -1104,7 +1160,7 @@ mod tests {
                 }
             }
         }
-        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Alerts));
+        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Chats));
         assert!(a.x + a.w < b.x && b.x + b.w < c.x, "the tabs do not overlap");
         assert!((c.x + c.w) - a.x >= 480.0, "and together they span the width");
         // A click anywhere along a tab, not only its middle, switches page.

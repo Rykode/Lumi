@@ -1551,6 +1551,39 @@ mod preview {
         shot
     }
 
+    /// The Chats page with sample chats; `typing` puts the caret in the message field.
+    pub fn render_chats(scale: f32, empty: bool, typing: bool) -> (u32, u32, Vec<u8>) {
+        use crate::chats::{fill_for_preview, sample_chat};
+        let long = "A tab stop in the island is just a page you can reach from the strip along the top. Each one is a slide that comes in from the right, and the strip shows a small icon for all of them and the name only for the one that is open, so seven fit.";
+        let chats = if empty {
+            vec![sample_chat("New chat", false, false, &[])]
+        } else {
+            vec![
+                sample_chat("How do I undo a rebase", true, false, &[(true, "How do I undo a rebase?"), (false, "Find the commit you want in `git reflog`, then run `git reset --hard <that commit>`."), (true, "What does a tab stop do in the island?"), (false, long)]),
+                sample_chat("Regex for dates", false, true, &[(true, "A regex for 2026-12-11?")]),
+                sample_chat("Plan for Friday", false, false, &[(true, "Plan Friday")]),
+            ]
+        };
+        fill_for_preview(chats, 0);
+        let mut island = island(Style::Notch, true);
+        island.page = crate::dashboard::Page::Chats;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(true, "12:44");
+        motion.set_page(crate::dashboard::Page::Chats);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        crate::window::preview_chat(typing);
+        let edit = crate::settings::TextEdit::new("");
+        let shot = shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: typing.then_some(&edit), time: 0.3 });
+        crate::window::preview_chat(false);
+        crate::chats::reset_for_tests();
+        shot
+    }
+
     /// The clipboard page with a search typed in: only the copies that match are listed.
     pub fn render_clipboard_search(scale: f32, query: &str) -> (u32, u32, Vec<u8>) {
         let mut island = island(Style::Notch, true);
@@ -2295,6 +2328,9 @@ mod preview {
             })));
         }
         shots.push(("alerts", render_alerts(2.0, 6, false)));
+        shots.push(("chats", render_chats(2.0, false, false)));
+        shots.push(("chats_typing", render_chats(2.0, false, true)));
+        shots.push(("chats_empty", render_chats(2.0, true, false)));
         shots.push(("alerts_snoozed", render_alerts(2.0, 3, true)));
         shots.push(("alerts_empty", render_alerts(2.0, 0, false)));
         shots.push(("live_summary", render_live(Style::Notch, 3.0, &crate::live::Kind::Summary { count: 12 })));

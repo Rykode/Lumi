@@ -102,20 +102,23 @@ impl Gfx {
         let lit = Card { x: first.x + (second.x - first.x) * t, ..first };
         self.fill_round(o.at(lit.x, lit.y), size, radius, ds::SURFACE_SEL, a);
 
-        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::CALENDAR, icons_data::FOLDER, icons_data::BELL];
+        let glyphs = [icons_data::GRID, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::CALENDAR, icons_data::FOLDER, icons_data::BELL, icons_data::CHAT];
         for page in Page::ALL {
             let (label, glyph) = (page.label(), glyphs[page.index()]);
             let weight = (1.0 - (t - page.index() as f32).abs()).clamp(0.0, 1.0);
             let centre = about(&layout::tab(page));
             let hot = Self::hover_of(scene, Target::Floating(Floating::Page(page)));
             // The icon of the tab under the pointer grows a little.
-            let (icon, gap) = (16.0 * (1.0 + 0.12 * hot) * o.scale, 8.0 * o.scale);
+            // Seven tabs leave no room for every name: only the open page shows its own.
+            let (icon, gap) = (16.0 * (1.0 + 0.12 * hot) * o.scale, 8.0 * o.scale * weight);
             let text = utf16(label);
-            let width = icon + gap + self.measure(&text, &fonts.side_text);
+            let width = icon + gap + self.measure(&text, &fonts.side_text) * weight;
             let left = centre.0 - width / 2.0;
             let rgb = Self::mix3(ds::TEXT_2, ds::TEXT, weight.max(hot));
             self.glyph(glyph, (left + icon / 2.0, centre.1), icon, Ink::new(rgb, a));
-            self.text_at(&text, &fonts.side_text, rgb, a, (left + icon + gap, centre.1 + 4.0 * o.scale), Align::Left);
+            if weight > 0.02 {
+                self.text_at(&text, &fonts.side_text, rgb, a * weight, (left + icon + gap, centre.1 + 4.0 * o.scale), Align::Left);
+            }
         }
     }
 
