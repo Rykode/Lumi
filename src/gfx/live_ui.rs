@@ -50,7 +50,8 @@ impl Gfx {
     pub(super) fn notice_card(&self, n: &crate::notifications::Notice, a: f32, (left, right, cy): (f32, f32, f32), scale: f32) {
         let (look, fonts) = (&self.look, &self.fonts);
         let p = |v: f32| v * scale;
-        self.chip_icon(icons_data::BELL, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ds::TEXT_2, a));
+        let bell = if crate::rules::important(n) { look.accent } else { ds::TEXT_2 };
+        self.chip_icon(icons_data::BELL, (p(left + 28.0), p(cy)), p(18.0), Ink::new(bell, a));
         let room = right - 22.0 - (left + 50.0);
         let app = self.fit_text(&n.app, &fonts.side_text, room, scale);
         self.text_at(&app, &fonts.side_text, look.suffix, a, (p(left + 50.0), p(cy - 3.0)), Align::Left);

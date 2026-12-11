@@ -155,6 +155,7 @@ pub enum Control {
     QuietFrom,
     QuietUntil,
     NoticeSound,
+    NoticeRules,
     TabDisplay,
 }
 
@@ -253,7 +254,7 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 91] = [
+    pub const ALL: [Control; 92] = [
         Control::TabLook,
         Control::TabDisplay,
         Control::TabBehavior,
@@ -302,6 +303,7 @@ impl Control {
         Control::QuietFrom,
         Control::QuietUntil,
         Control::NoticeSound,
+        Control::NoticeRules,
         Control::Notch,
         Control::Pill,
         Control::Celsius,
@@ -475,7 +477,7 @@ const POPUPS: &[Band] = &[&[
         "Downloads",
         &[("Show downloads", Widget::Toggle(Control::PopDownload)), ("Watched folders", Widget::Button(Control::ChooseFolders, "Choose")), ("Wavy download bar", Widget::Toggle(Control::WavyBar))],
     ),
-    ("Notifications", &[("Stays for", Widget::Slider(Control::NoticeSecs)), ("Stack shows", Widget::Slider(Control::NoticeStack)), ("Sound", Widget::Button(Control::NoticeSound, "Choose"))])],
+    ("Notifications", &[("Stays for", Widget::Slider(Control::NoticeSecs)), ("Stack shows", Widget::Slider(Control::NoticeStack)), ("Sound", Widget::Button(Control::NoticeSound, "Choose")), ("Rules", Widget::Button(Control::NoticeRules, "Edit"))])],
 ]];
 
 const WIDGETS: &[Band] = &[&[

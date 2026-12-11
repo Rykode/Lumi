@@ -35,6 +35,7 @@ mod motion;
 mod history;
 mod notes;
 mod quiet;
+mod rules;
 mod picker;
 mod notifications;
 mod settings;
@@ -350,7 +351,9 @@ fn main() -> Result<()> {
                     // Every notification goes in the history, whatever happens to its pop-up.
                     history::record(notice.clone(), now);
                     sync_hush(&mut hush, &cfg);
-                    match quiet::route(hush.hushed(hour_now(), std::time::SystemTime::now()), cfg.pop_notify) {
+                    let effect = rules::effect(&notice);
+                    let route = if effect.show { quiet::route(hush.hushed(hour_now(), std::time::SystemTime::now()), cfg.pop_notify) } else { quiet::Route::Skip };
+                    match route {
                         quiet::Route::Skip => redraw = true,
                         quiet::Route::Hold => {
                             hush.note_missed();
@@ -358,9 +361,10 @@ fn main() -> Result<()> {
                         }
                         quiet::Route::Show => {
                             notices.set_cap(usize::from(cfg.notice_stack), now);
-                            notices.push(notice, now, std::time::Duration::from_secs(u64::from(cfg.notice_secs)));
+                            let stay = u64::from(cfg.notice_secs) * if effect.important { 3 } else { 1 };
+                            notices.push(notice, now, std::time::Duration::from_secs(stay));
                             show_front_notice(hwnd, &mut live, &notices, now);
-                            if vis.shown() {
+                            if vis.shown() && effect.sound {
                                 sound::play(&sound::current());
                             }
                             redraw = true;

@@ -1182,6 +1182,15 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     TYPING_TICK.set(true);
                     return LRESULT(0);
                 }
+                if let Some(Hit::AlertRow(i)) = live_hit(x, y) {
+                    if let Some(entry) = crate::history::at(i) {
+                        end_typing_with(hwnd, false);
+                        crate::rules::choose_for_app(&entry.notice.app);
+                        SWALLOW_UP.set(GetAsyncKeyState(i32::from(VK_RBUTTON.0)) < 0);
+                        TYPING_TICK.set(true);
+                    }
+                    return LRESULT(0);
+                }
                 // On the download chip a right click sends that download away; anywhere else it pins the island.
                 if with_island(|i| !i.expanded() && i.live_downloads > 0) {
                     DL_DISMISS.set(true);

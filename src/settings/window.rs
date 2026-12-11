@@ -400,6 +400,7 @@ fn activate(hwnd: HWND, control: Control) {
         Control::EscCloses => change(|s| s.esc_closes = !s.esc_closes),
         Control::HotkeySearch => change(|s| s.hotkey_search = !s.hotkey_search),
         Control::QuietOn => change(|s| s.quiet_on = !s.quiet_on),
+        Control::NoticeRules => crate::rules::open_file(),
         Control::NoticeSound => {
             crate::sound::choose(hwnd);
         }
