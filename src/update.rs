@@ -159,6 +159,11 @@ pub fn hash_from(text: &str) -> Option<String> {
 
 /// Runs the updater in a window of its own, from a copy of this program so the installed one can be replaced.
 pub fn install_now() {
+    // Only the installed copy updates itself: from another folder the update would install beside it and leave
+    // the copy that is running as it was.
+    if !crate::setup::running_from(&crate::setup::Target::real()) {
+        return;
+    }
     if available().is_some() {
         // A name of its own each time, so one still open from before cannot be in the way.
         crate::setup::run_from_temp(&format!("lumi-updater-{}.exe", std::process::id()), "--update");

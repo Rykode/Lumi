@@ -208,13 +208,22 @@ fn is_in(path: &Path, dir: &Path) -> bool {
 pub fn stop_running(dir: &Path, own: u32) {
     unsafe {
         for _ in 0..30 {
-            let Ok(window) = FindWindowW(w!("LumiIsland"), PCWSTR::null()) else { break };
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(window, Some(&mut pid));
-            if pid == own || !image_path(pid).is_some_and(|p| is_in(&p, dir)) {
+            // Every island window there is, not only the first: a copy being developed may come before the
+            // installed one in the list.
+            let mut asked = false;
+            let mut after = None;
+            while let Ok(window) = FindWindowExW(None, after, w!("LumiIsland"), PCWSTR::null()) {
+                after = Some(window);
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(window, Some(&mut pid));
+                if pid != own && image_path(pid).is_some_and(|p| is_in(&p, dir)) {
+                    let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    asked = true;
+                }
+            }
+            if !asked {
                 break;
             }
-            let _ = PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0));
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return };
