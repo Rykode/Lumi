@@ -87,6 +87,9 @@ impl Gfx {
         let glances = Origin { top: o.top - shift, ..o };
         self.notes_widget(scene, glances, dash(&layout::notes()), pop(motion.open_date.value, bubble(layout::Target::NoteCard)));
         self.dash_cards(scene, glances, dash(&layout::dash_calendar()), pop(motion.open_date.value, 1.0));
+        if crate::kit::widget_count() > 0 {
+            self.widget_row(scene, glances, dash(&layout::widget_card(0, 1)), pop(motion.open_date.value, 1.0));
+        }
         let glance = scene.island.glance.unwrap_or(scene.island.last_glance);
         // The first row shows as soon as it is inside the body; the list under it as the body grows.
         let (first, full) = (dash(&glance.card()), dash(&scene.island.glance_card(glance)));

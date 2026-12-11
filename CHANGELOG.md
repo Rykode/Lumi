@@ -6,6 +6,7 @@ GitHub release says.
 ## [Unreleased]
 
 ### Added
+- Widgets on Home from plugins: `widget = Disk free | {disk.free} | {disk.free.pct}` puts a small card (label, value, optional bar) in a new row under the note, and Home grows by one row while there are any (up to three). Asking the chat for "a widget on the dashboard" now makes one instead of a page of its own; a plugin with only widgets has no Plugins tab. New values for it: `disk.free`, `disk.total`, `disk.free.pct`
 - The plugin maker knows what Lumi already has (clock, weather, system stats, music, calendar, alerts, clipboard, files, phone, tasks, reminders, chats) and no longer suggests rebuilding them; it only builds one when you ask for it by name
 - Removing plugins: a Remove button in the Plugins tab (press twice) and `plugins` in the search row (lists what is installed; Enter twice removes one). A removed plugin's file is only renamed to `.lumi.removed`, so renaming it back brings it back
 - A smarter plugin maker: plugins can chart a number over the last minute (`chart`), group with `title`, alert you (`when = {cpu} > 90 | notify ...`, once when it turns true) and add commands to the search row (`command = Deep work | focus 50`); there are more values (battery, volume, calendar.next, weather.high and low, tasks.overdue and others). `/plugin` now carries the plugins you already made, so asking to change one updates it by name, and `/plugin` alone suggests five plugins to build

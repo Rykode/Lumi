@@ -20,6 +20,9 @@ pub const VALUES: &[(&str, &str)] = &[
     ("cpu", "processor use, 0 to 100"),
     ("ram", "memory use, 0 to 100"),
     ("disk", "use of the first drive, 0 to 100"),
+    ("disk.free", "free space on the first drive, like 212 GB"),
+    ("disk.total", "size of the first drive, like 476 GB"),
+    ("disk.free.pct", "free space on the first drive, 0 to 100"),
     ("uptime", "how long the PC has been on, like 2d 4h"),
     ("net.down", "download speed, like 1.2 MB/s"),
     ("net.up", "upload speed"),
@@ -53,7 +56,7 @@ pub const VALUES: &[(&str, &str)] = &[
 ];
 
 /// The values that are plain numbers: the ones a chart can draw and a `when` can compare with > and <.
-pub const NUMERIC: &[&str] = &["cpu", "ram", "disk", "battery", "volume", "clipboard.count", "tasks.open", "tasks.done", "tasks.overdue", "alerts.count", "net.down.kb", "net.up.kb"];
+pub const NUMERIC: &[&str] = &["cpu", "ram", "disk", "disk.free.pct", "battery", "volume", "clipboard.count", "tasks.open", "tasks.done", "tasks.overdue", "alerts.count", "net.down.kb", "net.up.kb"];
 
 /// Lists a `list` can show: name and what it is.
 pub const LISTS: &[(&str, &str)] = &[("tasks", "open tasks, soonest first"), ("alerts", "the newest notifications"), ("events", "calendar events that have not ended"), ("pinned", "pinned clipboard texts"), ("drives", "each drive and how full it is")];
@@ -129,6 +132,9 @@ pub const MAX_TOTAL_PAGES: usize = 5;
 pub const MAX_ITEMS: usize = 16;
 pub const MAX_BUTTONS: usize = 6;
 const MAX_RULES: usize = 5;
+const MAX_WIDGETS: usize = 2;
+/// Widgets over all plugins that Home has room for.
+pub const MAX_HOME_WIDGETS: usize = 3;
 const MAX_COMMANDS: usize = 5;
 const MAX_TEXT: usize = 120;
 
@@ -149,6 +155,14 @@ pub enum Item {
     Title(String),
     /// Label and the numeric value drawn as a line over the last minute.
     Chart(String, String),
+}
+
+/// A small card on the Home page itself: a label, a value, and optionally a bar from 0 to 100.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Widget {
+    pub label: String,
+    pub value: String,
+    pub bar: Option<String>,
 }
 
 /// `when = {cpu} > 90 | notify CPU is high`: the action runs when the condition turns true.
@@ -183,6 +197,8 @@ pub struct Spec {
     pub file: String,
     pub pages: Vec<PageSpec>,
     pub rules: Vec<Rule>,
+    /// Cards for Home.
+    pub widgets: Vec<Widget>,
     /// Commands for the search row: name and action.
     pub commands: Vec<(String, String)>,
     pub theme: Theme,
@@ -281,6 +297,27 @@ pub fn parse_spec(text: &str, strict: bool) -> Result<Spec, Vec<String>> {
                     }
                     (_, Err(why)) => errors.push(format!("line {at}: {why}")),
                     _ => errors.push(format!("line {at}: `when` is written `when = {{value}} > 90 | action argument`")),
+                }
+            }
+            "widget" => {
+                if spec.widgets.len() >= MAX_WIDGETS {
+                    errors.push(format!("line {at}: at most {MAX_WIDGETS} widgets in a plugin"));
+                    continue;
+                }
+                match parts.as_slice() {
+                    [label, v] | [label, v, _] if !label.is_empty() => {
+                        check_text(label, &mut errors);
+                        check_text(v, &mut errors);
+                        let bar = parts.get(2).map(|b| (*b).to_string());
+                        if let Some(b) = &bar {
+                            match b.strip_prefix('{').and_then(|n| n.strip_suffix('}')) {
+                                Some(name) if NUMERIC.contains(&name) => {}
+                                _ => errors.push(format!("line {at}: the bar of a widget takes one number value like {{disk}}: {}", NUMERIC.join(", "))),
+                            }
+                        }
+                        spec.widgets.push(Widget { label: (*label).to_string(), value: (*v).to_string(), bar });
+                    }
+                    _ => errors.push(format!("line {at}: `widget` is written `widget = Label | {{value}}` or `widget = Label | {{value}} | {{number}}`")),
                 }
             }
             "command" => {
@@ -382,8 +419,8 @@ pub fn parse_spec(text: &str, strict: bool) -> Result<Spec, Vec<String>> {
     if spec.name.trim().is_empty() {
         errors.push("the plugin needs `name = ...`".to_string());
     }
-    if spec.pages.is_empty() && spec.theme == Theme::default() && spec.rules.is_empty() && spec.commands.is_empty() && strict {
-        errors.push("the plugin has no page, theme, `when` or `command`, so it does nothing".to_string());
+    if spec.pages.is_empty() && spec.theme == Theme::default() && spec.rules.is_empty() && spec.commands.is_empty() && spec.widgets.is_empty() && strict {
+        errors.push("the plugin has no page, widget, theme, `when` or `command`, so it does nothing".to_string());
     }
     if errors.is_empty() { Ok(spec) } else { Err(errors) }
 }
@@ -465,6 +502,10 @@ pub fn refresh(stats: &crate::system::Stats, report: &crate::weather::Report, me
     put("ram", format!("{:.0}", stats.ram * 100.0));
     put("disk", stats.drives.first().map_or("0".to_string(), |d| format!("{:.0}", d.used() * 100.0)));
     put("uptime", crate::dashboard::uptime(stats.uptime_secs));
+    let gb = |bytes: u64| if bytes >= 1_000_000_000_000 { format!("{:.1} TB", bytes as f64 / 1e12) } else { format!("{:.0} GB", bytes as f64 / 1e9) };
+    put("disk.free", stats.drives.first().map_or("-".to_string(), |d| gb(d.free)));
+    put("disk.total", stats.drives.first().map_or("-".to_string(), |d| gb(d.total)));
+    put("disk.free.pct", stats.drives.first().map_or("0".to_string(), |d| format!("{:.0}", 100.0 - d.used() * 100.0)));
     put("net.down", crate::dashboard::speed_text(stats.net_down));
     put("net.up", crate::dashboard::speed_text(stats.net_up));
     let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -626,7 +667,7 @@ pub fn reload() {
                     for page in &mut spec.pages {
                         page.file = name.clone();
                     }
-                    if !spec.pages.is_empty() || spec.theme != Theme::default() || !spec.rules.is_empty() || !spec.commands.is_empty() {
+                    if !spec.pages.is_empty() || spec.theme != Theme::default() || !spec.rules.is_empty() || !spec.commands.is_empty() || !spec.widgets.is_empty() {
                         specs.push(spec);
                     }
                 }
@@ -656,6 +697,16 @@ pub fn reload() {
         crate::instant::say_later("A plugin has a problem", &first);
     }
     PAGE.set(PAGE.get().min(pages().len().saturating_sub(1)));
+}
+
+/// The widgets for Home, in file order, as many as it has room for.
+pub fn widgets() -> Vec<Widget> {
+    SPECS.with(|s| s.borrow().iter().flat_map(|spec| spec.widgets.iter().cloned()).take(MAX_HOME_WIDGETS).collect())
+}
+
+/// How many widgets Home shows; cheap, for layout.
+pub fn widget_count() -> usize {
+    SPECS.with(|s| s.borrow().iter().map(|spec| spec.widgets.len()).sum::<usize>().min(MAX_HOME_WIDGETS))
 }
 
 /// Every page of every plugin, in file order.
@@ -996,6 +1047,7 @@ pub fn reference() -> String {
     s.push_str("- `name = ...` first. `page = Title | icon` starts a page (at most 3 pages, 16 things each, 6 buttons); the lines after it go on that page.\n");
     s.push_str("- `value = Label | {name}` a big figure with a label (half width). `bar = Label | {name}` a bar for a number from 0 to 100 (half width). `text = ...` a line of text. `list = Title | listname` up to four lines. `button = Label | action argument` (half width).\n");
     s.push_str("- `{name}` in any text is replaced by a live value. Titles and labels are short.\n");
+    s.push_str("- `widget = Label | {value}` or `widget = Label | {value} | {number}` puts a small card on the HOME page itself (the dashboard), with a thin bar for the number (0 to 100) if one is given. When the user asks for something \"on the dashboard\" or \"on home\", or for a small glanceable card, write `widget` lines and NO `page` (a plugin with only widgets gets no page of its own). At most 2 widgets per plugin and Home has room for 3 in all. Use `page` only when the user wants a whole page.\n");
     s.push_str("- `title = Heading` a heading over what follows. `chart = Label | {cpu}` a line of the last minute of a number value (only the number values below). \n");
     s.push_str("- `when = {cpu} > 90 | notify CPU is high` runs an action when the condition turns true (not while it stays true, at most once a minute); at most 5. Operators: > < >= <= == != (> < >= <= only on number values). `command = Deep work | focus 50` adds a command to the search row that runs an action; at most 5. A plugin may have only `when` or `command` lines.\n");
     s.push_str("- `title = Heading` a heading over what follows. `chart = Label | {cpu}` a line of the last minute of a number value (only the number values below).\n");
@@ -1008,6 +1060,7 @@ pub fn reference() -> String {
     }
     s.push_str("\n## How to make a good plugin\n\n");
     s.push_str("- Pick what answers the request, not everything: a few well-chosen things beat a wall of them. Use `title` to group, `bar` for a percentage, `chart` for a trend, `value` for a count or a short word, `list` for several lines, `button` for a thing to do.\n");
+    s.push_str("- Put it where the user asked: a card on Home is a `widget`, a screen of its own is a `page`, an alert is a `when`, a search-row shortcut is a `command`. Do not add a page when they asked for a widget.\n");
     s.push_str("- Choose an icon that fits the page, a short name, and labels of one or two words.\n");
     s.push_str("- If the user asks to change, add to or remove something from a plugin that is already installed (they are listed at the end of this message), answer with the WHOLE updated file under the SAME `name =`, so installing replaces it.\n");
     s.push_str("- Make something useful on its own: when a plugin would help more with a `when` alert or a `command`, add it, and say so in a sentence.\n");
@@ -1164,6 +1217,37 @@ mod tests {
     use super::*;
 
     const GOOD: &str = "name = System glance\npage = System | gear\nvalue = CPU | {cpu}%\nvalue = Memory | {ram}%\nbar = Disk | {disk}\ntext = Up for {uptime}\nlist = Next up | tasks\nbutton = Add a task | task.add Water the plants\ntheme.hue = 200\n";
+
+    #[test]
+    fn a_widget_belongs_to_home_and_gives_the_plugin_no_page() {
+        let spec = parse_spec("name = Space\nwidget = Disk | {disk}% used | {disk}\nwidget = Battery | {battery}%\n", true).unwrap();
+        assert!(spec.pages.is_empty() && spec.widgets.len() == 2);
+        assert_eq!(spec.widgets[0], Widget { label: "Disk".into(), value: "{disk}% used".into(), bar: Some("{disk}".into()) });
+        assert_eq!(spec.widgets[1].bar, None);
+        for (bad, why) in [("widget = Disk\n", "`widget` is written"), ("widget = Disk | {nope}\n", "no value called"), ("widget = D | {disk} | {weather.temp}\n", "bar of a widget takes one number"), ("widget = A | {cpu}\nwidget = B | {cpu}\nwidget = C | {cpu}\n", "at most 2 widgets")] {
+            let errors = parse_spec(&format!("name = a\n{bad}"), true).unwrap_err().join(" ");
+            assert!(errors.contains(why), "{bad:?}: {errors}");
+        }
+        // Home makes room for them, and no more than three.
+        let _guard = crate::appdata_lock();
+        let dir = std::env::temp_dir().join(format!("lumi_kit_w_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // SAFETY: tests that touch APPDATA hold the lock.
+        unsafe { std::env::set_var("APPDATA", &dir) };
+        std::fs::create_dir_all(crate::plugins::folder().unwrap()).unwrap();
+        assert_eq!((crate::dashboard::widget_row_h(), widget_count()), (0.0, 0));
+        install("name = Space\nwidget = Disk | {disk}% used | {disk}\nwidget = Battery | {battery}%\n").unwrap();
+        install("name = More\nwidget = A | {cpu}\nwidget = B | {ram}\n").unwrap();
+        assert_eq!((widget_count(), widgets().len(), crate::dashboard::widget_row_h()), (3, 3, 64.0));
+        assert!(pages().is_empty(), "and no Plugins tab for a widget");
+        let first = crate::dashboard::widget_card(0, 3);
+        let last = crate::dashboard::widget_card(2, 3);
+        assert!((first.x - -crate::dashboard::half()).abs() < 0.01 && (last.x + last.w - crate::dashboard::half()).abs() < 0.01);
+        assert!(first.y >= crate::dashboard::notes().y + crate::dashboard::notes().h);
+        assert!(crate::dashboard::glance_y() >= first.y + first.h);
+        let _ = std::fs::remove_dir_all(&dir);
+        reload();
+    }
 
     #[test]
     fn the_assistant_is_told_what_lumi_already_has() {

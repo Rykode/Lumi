@@ -46,4 +46,28 @@ impl Gfx {
         self.text_at(&self.fit_text(&sub, &fonts.side_text, room, scale), &fonts.side_text, ds::TEXT_3, a, o.at(x, alerts.y + 42.0), Align::Left);
         self.clear_pose();
     }
+
+    /// The widgets plugins put on Home: small cards under the note, drawn from the values Lumi keeps.
+    pub(super) fn widget_row(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
+        if a <= 0.0 {
+            return;
+        }
+        let widgets = crate::kit::widgets();
+        let (fonts, scale, accent) = (&self.fonts, o.scale, self.look.accent);
+        for (i, w) in widgets.iter().enumerate() {
+            let card = layout::widget_card(i, widgets.len());
+            self.begin_card(&card, o, a, pose);
+            let _ = scene;
+            let room = card.w - 28.0;
+            self.text_at(&self.fit_text(&crate::kit::fill(&w.label), &fonts.side_text, room, scale), &fonts.side_text, ds::TEXT_3, a, o.at(card.x + 14.0, card.y + 19.0), Align::Left);
+            self.text_at(&self.fit_text(&crate::kit::fill(&w.value), &fonts.date, room, scale), &fonts.date, ds::TEXT, a, o.at(card.x + 14.0, card.y + 38.0), Align::Left);
+            if let Some(bar) = &w.bar {
+                let amount = crate::kit::fill(bar).trim().trim_end_matches('%').parse::<f32>().ok().filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 100.0);
+                let track = (card.w - 28.0) * scale;
+                self.fill_round(o.at(card.x + 14.0, card.y + 46.0), (track, 3.0 * scale), 1.5 * scale, ds::SURFACE_SEL, a);
+                self.fill_round(o.at(card.x + 14.0, card.y + 46.0), (track * amount / 100.0, 3.0 * scale), 1.5 * scale, accent, a);
+            }
+        }
+        self.clear_pose();
+    }
 }

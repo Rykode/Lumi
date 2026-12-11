@@ -2,7 +2,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use crate::dashboard::{self, Card, GLANCE_Y, Glance, Page};
+use crate::dashboard::{self, Card, Glance, Page, glance_y};
 use crate::spectrum::Spectrum;
 use crate::spring::Spring;
 
@@ -675,8 +675,8 @@ impl Island {
             self.last_glance = glance;
         }
         let (w, h) = match (self.expanded(), self.glance) {
-            (true, Some(glance)) => (dashboard::open_width(), GLANCE_Y + self.glance_card(glance).h + 12.0 - self.shift()),
-            (true, None) => (expanded().0, expanded().1 - self.shift() - self.trim()),
+            (true, Some(glance)) => (dashboard::open_width(), glance_y() + self.glance_card(glance).h + 12.0 - self.shift()),
+            (true, None) => (expanded().0, expanded().1 + if self.page == Page::Dashboard { dashboard::widget_row_h() } else { 0.0 } - self.shift() - self.trim()),
             _ => self.live.unwrap_or_else(|| self.rest_size()),
         };
         self.w.target = w;
@@ -1016,7 +1016,7 @@ mod tests {
         assert_eq!(island.h.target, full - dashboard::PLAYER_SHIFT);
         island.glance = Some(Glance::Clock);
         island.retarget();
-        assert_eq!(island.h.target, GLANCE_Y + Glance::Clock.height() + 12.0 - dashboard::PLAYER_SHIFT);
+        assert_eq!(island.h.target, glance_y() + Glance::Clock.height() + 12.0 - dashboard::PLAYER_SHIFT);
         island.glance = Some(Glance::Music);
         island.retarget();
         assert_eq!(island.glance, None);

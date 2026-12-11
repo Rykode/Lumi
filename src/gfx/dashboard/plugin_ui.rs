@@ -88,7 +88,7 @@ impl Gfx {
                     if line.len() >= 2 {
                         let (lo, hi) = line.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
                         // A percentage keeps its scale; anything else fits the minute it shows.
-                        let (lo, hi) = if matches!(name, "cpu" | "ram" | "disk" | "battery" | "volume") { (0.0, 100.0) } else { (lo, hi.max(lo + 1.0)) };
+                        let (lo, hi) = if matches!(name, "cpu" | "ram" | "disk" | "disk.free.pct" | "battery" | "volume") { (0.0, 100.0) } else { (lo, hi.max(lo + 1.0)) };
                         let (left, top, width, height) = (x + 12.0, y + 28.0, w - 24.0, h - 38.0);
                         let points: Vec<(f32, f32)> = line.iter().enumerate().map(|(k, v)| o.at(left + width * k as f32 / (line.len() - 1) as f32, top + height * (1.0 - ((v - lo) / (hi - lo)).clamp(0.0, 1.0)))).collect();
                         self.stroke_path(&points, 1.5 * scale, accent, a);

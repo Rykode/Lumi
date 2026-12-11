@@ -81,7 +81,22 @@ pub fn media_text_w() -> f32 {
 /// How far the glances (and the bottom of the body) move up when the player row is not shown.
 pub const PLAYER_SHIFT: f32 = 64.0 + 8.0;
 /// Where a glance starts: under the player row.
-pub const GLANCE_Y: f32 = 298.0 + BAR + SEARCH_SHIFT;
+/// Where a glance opens: under the cards, and under the row of plugin widgets when there is one.
+pub fn glance_y() -> f32 {
+    298.0 + BAR + SEARCH_SHIFT + widget_row_h()
+}
+
+/// How much taller the dashboard is while plugins have widgets for it: one row of small cards.
+pub fn widget_row_h() -> f32 {
+    if crate::kit::widget_count() > 0 { 64.0 } else { 0.0 }
+}
+
+/// Where the row of widgets goes, under the note, and the card of the `i`th of `of` widgets in it.
+pub fn widget_card(i: usize, of: usize) -> Card {
+    let of = of.clamp(1, 3) as f32;
+    let w = (2.0 * half() - GAP * (of - 1.0)) / of;
+    Card { x: -half() + i as f32 * (w + GAP), y: 298.0 + BAR + SEARCH_SHIFT, w, h: 56.0 }
+}
 /// The note, a full-width row under the player.
 pub fn notes() -> Card {
     let pair = dash_pair_w();
@@ -138,7 +153,7 @@ impl Glance {
     }
 
     pub fn card(self) -> Card {
-        Card { x: -half(), y: GLANCE_Y, w: 2.0 * half(), h: self.height() }
+        Card { x: -half(), y: glance_y(), w: 2.0 * half(), h: self.height() }
     }
 
     /// The card that opens this glance, if any.
@@ -210,17 +225,17 @@ pub fn sources_height(rows: usize) -> f32 {
 
 /// The music app's volume, in the volume glance's first row.
 pub fn volume() -> Slider {
-    Slider { x0: -half() + 58.0, x1: half() - 144.0, y: GLANCE_Y + GLANCE_HEADER / 2.0 }
+    Slider { x0: -half() + 58.0, x1: half() - 144.0, y: glance_y() + GLANCE_HEADER / 2.0 }
 }
 
 /// One audio source's volume, in the list that opens under the first row.
 pub fn source_slider(i: usize) -> Slider {
-    Slider { x0: -half() + 130.0, x1: half() - 144.0, y: GLANCE_Y + GLANCE_HEADER + 8.0 + SOURCE_ROW * (i as f32 + 0.5) }
+    Slider { x0: -half() + 130.0, x1: half() - 144.0, y: glance_y() + GLANCE_HEADER + 8.0 + SOURCE_ROW * (i as f32 + 0.5) }
 }
 
 /// The arrow that opens the audio sources: centre and hit radius.
 pub fn arrow() -> (f32, f32, f32) {
-    (half() - 38.0, GLANCE_Y + GLANCE_HEADER / 2.0, 15.0)
+    (half() - 38.0, glance_y() + GLANCE_HEADER / 2.0, 15.0)
 }
 
 /// The city name on the weather card: clicking it changes the city.
@@ -1260,7 +1275,7 @@ mod tests {
             assert!(c.y >= 12.0 && c.y + c.h <= 302.0 + BAR + SEARCH_SHIFT - EDGE + 0.01);
         }
         assert!((notes().y - (media().y + media().h) - 8.0).abs() < 0.01);
-        assert!((GLANCE_Y - (notes().y + notes().h) - 8.0).abs() < 0.01);
+        assert!((glance_y() - (notes().y + notes().h) - 8.0).abs() < 0.01);
         for glance in [Glance::Clock, Glance::Weather, Glance::System, Glance::Music] {
             let card = glance.card();
             assert!(card.x >= -300.0 + EDGE - 0.01 && card.x + card.w <= 300.0 - EDGE + 0.01);
