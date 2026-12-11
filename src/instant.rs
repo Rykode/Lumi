@@ -388,7 +388,7 @@ fn zone_offset(name: &str, day: i64) -> Option<i32> {
 
 /// "11am", "11:30", "9 pm" as minutes into the day and whether it was written with am or pm, taking the
 /// words after it when the am or pm stands apart.
-fn parse_clock<'a>(words: &'a [&'a str]) -> Option<(i32, bool, usize)> {
+pub(crate) fn parse_clock<'a>(words: &'a [&'a str]) -> Option<(i32, bool, usize)> {
     let first = *words.first()?;
     let split = first.find(|c: char| !(c.is_ascii_digit() || c == ':')).unwrap_or(first.len());
     let (digits, mut suffix) = first.split_at(split);
@@ -417,7 +417,7 @@ fn parse_clock<'a>(words: &'a [&'a str]) -> Option<(i32, bool, usize)> {
     Some((h * 60 + m, twelve, used))
 }
 
-fn show_clock(minutes: i32, twelve: bool) -> String {
+pub(crate) fn show_clock(minutes: i32, twelve: bool) -> String {
     let (h, m) = (minutes / 60, minutes % 60);
     if twelve {
         format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
@@ -433,7 +433,7 @@ pub fn convert_time(text: &str) -> Option<(String, String)> {
 }
 
 /// Your offset from UTC now, in minutes.
-fn local_offset() -> i32 {
+pub(crate) fn local_offset() -> i32 {
     use windows::Win32::System::Time::GetTimeZoneInformation;
     let mut info = Default::default();
     let id = unsafe { GetTimeZoneInformation(&mut info) };
@@ -611,6 +611,10 @@ pub fn parse_timer(text: &str) -> Option<TimerAsk> {
     }
     if t == "pomodoro" || t == "focus" {
         return Some(TimerAsk::Start { secs: 25 * 60, label: "Focus".to_string() });
+    }
+    // "focus 45", "pomodoro 1h": a focus of the length asked.
+    if let Some(length) = t.strip_prefix("focus ").or_else(|| t.strip_prefix("pomodoro ")) {
+        return parse_length(length).filter(|s| *s >= 60).map(|secs| TimerAsk::Start { secs, label: "Focus".to_string() });
     }
     let t = t.strip_prefix("set ").unwrap_or(&t);
     let length = t.strip_prefix("timer").or_else(|| t.strip_suffix("timer")).map(str::trim)?;
@@ -823,11 +827,32 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
             let (secs, label) = payload.split_once('\u{2}').unwrap_or((payload, ""));
             if let Ok(secs) = secs.parse() {
                 start_timer(secs, label, at);
-                say("Timer set", &length_words(secs), false);
+                if label == "Focus" {
+                    crate::window::SNOOZE.set(Some(crate::quiet::Snooze::Minutes(secs.div_ceil(60) as u32)));
+                    say("Focus on", &format!("{} without interruptions", length_words(secs)), false);
+                } else {
+                    say("Timer set", &length_words(secs), false);
+                }
+            }
+        }
+        "remind" => {
+            let (at, what) = payload.split_once('\u{2}').unwrap_or((payload, ""));
+            if let Ok(at) = at.parse::<u64>() {
+                crate::schedule::add(at, what);
+                say("Reminder set", &when_text(at), false);
+            }
+        }
+        "unremind" => {
+            if let Ok(id) = payload.parse() {
+                crate::schedule::cancel(id);
+                say("Reminder removed", "", false);
             }
         }
         "cancel" => {
             if let Ok(id) = payload.parse() {
+                if TIMERS.with(|t| t.borrow().iter().any(|x| x.id == id && x.label == "Focus")) {
+                    crate::window::SNOOZE.set(Some(crate::quiet::Snooze::Stop));
+                }
                 cancel_timer(id);
                 say("Timer cancelled", "", false);
             }
@@ -851,11 +876,36 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
     true
 }
 
+/// When a reminder goes off, as a sentence: "today at 5:00 PM", "in 12 min".
+fn when_text(at: u64) -> String {
+    let now = crate::schedule::now();
+    if at <= now + 3600 {
+        return format!("in {}", length_words(at.saturating_sub(now).max(1)));
+    }
+    let off = i64::from(local_offset());
+    let (day_of, today) = ((at as i64 + off * 60).div_euclid(86_400), (now as i64 + off * 60).div_euclid(86_400));
+    let minutes = ((at as i64 + off * 60).rem_euclid(86_400) / 60) as i32;
+    let when = match day_of - today {
+        0 => "today".to_string(),
+        1 => "tomorrow".to_string(),
+        d => format!("in {d} days"),
+    };
+    format!("{when} at {}", show_clock(minutes, true))
+}
+
 /// The timers that have run out: each is said on the island, and a sound plays.
 pub fn finish_timers(at: Instant) {
+    for (reminder, late) in crate::schedule::due(crate::schedule::now()) {
+        say(&reminder.text, if late { "Reminder (while Lumi was closed)" } else { "Reminder" }, true);
+        crate::sound::play(&crate::sound::Sound::Windows("Notification.Reminder"));
+    }
     for timer in due(at) {
-        let title = if timer.label.is_empty() { "Timer done" } else { &timer.label };
-        say(title, &length_words(timer.secs), true);
+        if timer.label == "Focus" {
+            say("Focus done", "Notifications are back. Take a break", true);
+        } else {
+            let title = if timer.label.is_empty() { "Timer done" } else { &timer.label };
+            say(title, &length_words(timer.secs), true);
+        }
         crate::sound::play(&crate::sound::Sound::Windows("Notification.Reminder"));
     }
 }
@@ -879,10 +929,22 @@ pub fn answers(text: &str, at: Instant) -> Vec<Entry> {
     } else if let Some((answer, was)) = convert_money(text) {
         out.push(row("calc", answer.clone(), &answer, &format!("{was} \u{b7} Enter copies")));
     }
+    if text.eq_ignore_ascii_case("reminders") {
+        let list = crate::schedule::pending();
+        if list.is_empty() {
+            out.push(row("none", "No reminders".to_string(), "", "Type remind 15m call mom"));
+        }
+        for r in list.into_iter().take(crate::dashboard::LAUNCH_ROWS) {
+            out.push(row("unremind", r.text.clone(), &r.id.to_string(), &format!("{} \u{b7} Enter removes it", when_text(r.at))));
+        }
+    } else if let Some((at, what, label)) = crate::schedule::parse_ask(text, crate::schedule::now(), local_offset()) {
+        out.push(row("remind", format!("Remind {label}: {what}"), &format!("{at}\u{2}{what}"), "Enter sets it"));
+    }
     match parse_timer(text) {
         Some(TimerAsk::Start { secs, label }) => {
             let name = if label.is_empty() { format!("Timer for {}", length_words(secs)) } else { format!("{label}: {}", length_words(secs)) };
-            out.push(row("timer", name, &format!("{secs}\u{2}{label}"), "Enter starts it"));
+            let detail = if label == "Focus" { "Enter starts it and holds notifications" } else { "Enter starts it" };
+            out.push(row("timer", name, &format!("{secs}\u{2}{label}"), detail));
         }
         Some(TimerAsk::List) => {
             let list = running(at);
@@ -931,7 +993,7 @@ mod tests {
             "84", "12*(3+4)", "2^10", "sqrt(144)", "50%*200", "5 km to mi", "100 f to c", "255 in hex", "0xff in dec", "20% of 85",
             "tip 18% 64", "split 120 by 4", "11 am pst in pkt", "11am pst", "14:30 est to utc", "days until dec 25", "today + 90 days",
             "what day is 2027-03-14", "#ff8800", "rgb(1,2,3)", ":fire", "timer 10m", "pomodoro", "25m", "1h30m", "12 in to cm",
-            "git", "snap", "focus", "word", "chrome", "notepad", "settings", "5", "10", "20%", "uuid", "password", "g cats", "upper",
+            "git", "snap", "focus", "focus 45", "remind 15m call mom", "reminders", "word", "chrome", "notepad", "settings", "5", "10", "20%", "uuid", "password", "g cats", "upper",
         ];
         for text in corpus {
             let who = claims(text);
@@ -1046,6 +1108,9 @@ mod tests {
         assert_eq!(parse_timer("10 min timer"), Some(TimerAsk::Start { secs: 600, label: String::new() }));
         assert_eq!(parse_timer("set timer 1h"), Some(TimerAsk::Start { secs: 3600, label: String::new() }));
         assert_eq!(parse_timer("pomodoro"), Some(TimerAsk::Start { secs: 1500, label: "Focus".into() }));
+        assert_eq!(parse_timer("focus 45"), Some(TimerAsk::Start { secs: 2700, label: "Focus".into() }));
+        assert_eq!(parse_timer("pomodoro 1h"), Some(TimerAsk::Start { secs: 3600, label: "Focus".into() }));
+        assert_eq!(parse_timer("focus 5s"), None);
         assert_eq!(parse_timer("timers"), Some(TimerAsk::List));
         assert_eq!(parse_timer("timer"), None);
         assert_eq!(parse_timer("timer abc"), None);

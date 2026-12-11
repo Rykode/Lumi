@@ -40,6 +40,7 @@ mod instant;
 mod notes;
 mod qr;
 mod quick;
+mod schedule;
 mod quiet;
 mod rules;
 mod phone;
