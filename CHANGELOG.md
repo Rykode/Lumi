@@ -5,6 +5,8 @@ GitHub release says.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-11
+
 ### Added
 - Plugins: `.lumi` files in `%APPDATA%\Lumi\plugins` add commands to the search row and, with `every`, watchers that tell you on the island when their output changes
 - Phone link: a Phone button on the Files page shows a QR code for a page Lumi serves on the local network, to send files and text between the PC and a phone in either direction. Off until turned on, private networks only, protected by a token that keeps the pairing across restarts (New code unpairs)
@@ -109,7 +111,8 @@ The first release.
   island; it downloads the installer, checks it against its published SHA-256, closes Lumi, installs it
   and opens it again
 
-[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/Rykode/Lumi/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/Rykode/Lumi/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Rykode/Lumi/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Rykode/Lumi/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Rykode/Lumi/compare/v1.0.0...v1.1.0
