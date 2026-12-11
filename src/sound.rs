@@ -1,5 +1,5 @@
 //! The sound Lumi may play for a notification: nothing (the default), one of Windows' own notification sounds
-//! or a .wav file of the user's.
+//! or a .wav or .mp3 file of the user's.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -143,7 +143,7 @@ pub fn choose(owner: HWND) -> bool {
     true
 }
 
-/// Asks for a .wav file.
+/// Asks for a .wav or .mp3 file.
 fn browse(owner: HWND) -> Option<PathBuf> {
     use windows::{
         Win32::{
@@ -154,7 +154,7 @@ fn browse(owner: HWND) -> Option<PathBuf> {
     };
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Sound files (.wav)"), pszSpec: w!("*.wav") }]).ok()?;
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Sound files (.wav, .mp3)"), pszSpec: w!("*.wav;*.mp3") }]).ok()?;
         dialog.SetOptions(dialog.GetOptions().ok()? | FOS_FILEMUSTEXIST).ok()?;
         dialog.Show(Some(owner)).ok()?;
         let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
@@ -178,6 +178,22 @@ fn windows_file(alias: &str) -> Option<PathBuf> {
     Some(std::path::Path::new(&std::env::var_os("SystemRoot")?).join("Media").join(name))
 }
 
+/// Plays an .mp3 (or similar) through the system's media control interface, without waiting. A new sound
+/// stops the one before it.
+fn play_media(path: &std::path::Path) {
+    use windows::{Win32::Media::Multimedia::mciSendStringW, core::HSTRING};
+    let send = |command: String| unsafe {
+        let _ = mciSendStringW(&HSTRING::from(command), None, None);
+    };
+    send("close lumisound".to_string());
+    send(format!("open \"{}\" type mpegvideo alias lumisound", path.display()));
+    send("play lumisound".to_string());
+}
+
+fn is_wav(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+}
+
 /// Plays it without waiting. A missing or unreadable file makes no sound at all (not the system beep).
 pub fn play(sound: &Sound) {
     use windows::{
@@ -193,6 +209,7 @@ pub fn play(sound: &Sound) {
             Some(file) => (HSTRING::from(file.as_os_str()), SND_FILENAME | SND_ASYNC | SND_NODEFAULT),
             None => (HSTRING::from(*alias), SND_ALIAS | SND_ASYNC | SND_NODEFAULT),
         },
+        Sound::File(path) if path.is_file() && !is_wav(path) => return play_media(path),
         Sound::File(path) if path.is_file() => (HSTRING::from(path.as_os_str()), SND_FILENAME | SND_ASYNC | SND_NODEFAULT),
         Sound::File(_) => return,
     };
@@ -259,6 +276,13 @@ mod tests {
     }
 
     #[test]
+    fn only_wav_files_go_through_the_wave_player() {
+        assert!(is_wav(std::path::Path::new(r"C:\a\Ping.WAV")));
+        assert!(!is_wav(std::path::Path::new(r"C:\a\ping.mp3")));
+        assert!(!is_wav(std::path::Path::new(r"C:\a\ping")));
+    }
+
+    #[test]
     fn labels_read_like_the_choices() {
         assert_eq!(Sound::Off.label(), "Off");
         assert_eq!(Sound::Windows("Notification.Reminder").label(), "Reminder");
@@ -270,5 +294,6 @@ mod tests {
         play(&Sound::Off);
         play(&Sound::File(PathBuf::from("C:\\no\\such\\ping.wav")));
         play(&Sound::File(PathBuf::new()));
+        play(&Sound::File(PathBuf::from(r"C:\no\such\ping.mp3")));
     }
 }
