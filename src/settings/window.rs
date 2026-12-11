@@ -360,12 +360,43 @@ fn drag_slider(control: Control, lparam: LPARAM) {
             s.hue = value;
             s.theme = 8;
         }
+        Control::MascotSize => edit_mascot(s, |c| c.size = value.clamp(70, 140) as u8),
+        // Moving the hue picks a colour of its own for the eyes.
+        Control::MascotHue => edit_mascot(s, |c| c.hue = Some(value.min(359))),
         _ => {}
     });
 }
 
+/// Changes the mascot's choices, which Settings keeps packed in one number.
+fn edit_mascot(s: &mut super::Settings, change: impl FnOnce(&mut crate::mascot::Config)) {
+    let mut config = crate::mascot::Config::unpack(s.mascot);
+    change(&mut config);
+    s.mascot = config.pack();
+}
+
+thread_local! {
+    /// The look the Try button is on.
+    static TRY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn activate(hwnd: HWND, control: Control) {
     match control {
+        Control::MascotOn => change(|s| edit_mascot(s, |c| c.on = !c.on)),
+        Control::MascotFollow => change(|s| edit_mascot(s, |c| c.hue = if c.hue.is_some() { None } else { Some(200) })),
+        Control::MascotSoft => change(|s| edit_mascot(s, |c| c.shape = 0)),
+        Control::MascotSquare => change(|s| edit_mascot(s, |c| c.shape = 1)),
+        Control::MascotEyes => change(|s| edit_mascot(s, |c| c.eyes = (c.eyes + 1) % crate::mascot::EYES.len() as u8)),
+        Control::MascotAccessory => change(|s| edit_mascot(s, |c| c.accessory = (c.accessory + 1) % crate::mascot::ACCESSORIES.len() as u8)),
+        Control::MascotTry => {
+            // Shows the next look in the preview, whatever is going on; it lets go when the window closes.
+            let next = (TRY.get() + 1) % (crate::mascot::Expression::ALL.len() + 1);
+            TRY.set(next);
+            crate::mascot::force(crate::mascot::Expression::ALL.get(next).copied());
+        }
+        c if Control::REACTS.contains(&c) => {
+            let bit = Control::REACTS.iter().position(|r| *r == c).unwrap_or(0);
+            change(|s| edit_mascot(s, |m| m.reactions ^= 1 << bit));
+        }
         Control::Notch => change(|s| s.style = Style::Notch),
         Control::Pill => change(|s| s.style = Style::Pill),
         Control::Celsius => change(|s| s.fahrenheit = false),
@@ -682,6 +713,8 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 LRESULT(0)
             }
             WM_DESTROY => {
+                // A look tried with the Try button does not stay.
+                crate::mascot::force(None);
                 let _ = KillTimer(Some(hwnd), TIMER);
                 // Take the drawing state out first, so nothing re-enters while it is dropped.
                 let ui = UI.with(|ui| ui.try_borrow_mut().ok().and_then(|mut ui| ui.take()));

@@ -2144,7 +2144,28 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report, stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: None, sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.4 })
     }
 
-    /// Draws whatever this PC is playing, with its real cover: `LUMI_PREVIEW_DIR=<dir> cargo test live_music -- --ignored`.
+    /// Every face at the size of the real notch, for looking at: `LUMI_PREVIEW_DIR=... cargo test write_faces -- --ignored`.
+    #[test]
+    #[ignore = "writes pictures"]
+    fn write_faces() {
+        let Some(dir) = std::env::var_os("LUMI_PREVIEW_DIR") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        for e in crate::mascot::Expression::ALL {
+            crate::mascot::force(Some(e));
+            let (w, h, data) = render_look(false, 4.0, crate::island::Appearance { notch: (180.0, 45.0), ..Default::default() });
+            let (x0, cw, ch) = ((w as usize / 2).saturating_sub(400), 800usize.min(w as usize), 200usize.min(h as usize));
+            let mut out = Vec::with_capacity(cw * ch * 4);
+            for row in 0..ch {
+                let start = (row * w as usize + x0) * 4;
+                out.extend_from_slice(&data[start..start + cw * 4]);
+            }
+            let _ = std::fs::write(dir.join(format!("face_{:02}_{}_{cw}x{ch}.bgra", crate::mascot::Expression::ALL.iter().position(|x| *x == e).unwrap(), e.label())), out);
+        }
+        crate::mascot::force(None);
+    }
+
     #[test]
     #[ignore]
     fn live_music() {
@@ -2259,7 +2280,7 @@ mod preview {
             (failed.screen, failed.message) = (Screen::Failed, "could not copy the program: access is denied".into());
             shots.push(("setup_failed", render_setup(2.0, &failed, None)));
         }
-        for (name, tab, theme) in [("settings_look", crate::settings::ui::Tab::Look, 0), ("settings_look_sunset", crate::settings::ui::Tab::Look, 3), ("settings_behavior", crate::settings::ui::Tab::Behavior, 0), ("settings_popups", crate::settings::ui::Tab::Popups, 5), ("settings_widgets", crate::settings::ui::Tab::Widgets, 0)] {
+        for (name, tab, theme) in [("settings_look", crate::settings::ui::Tab::Look, 0), ("settings_look_sunset", crate::settings::ui::Tab::Look, 3), ("settings_behavior", crate::settings::ui::Tab::Behavior, 0), ("settings_popups", crate::settings::ui::Tab::Popups, 5), ("settings_widgets", crate::settings::ui::Tab::Widgets, 0), ("settings_mascot", crate::settings::ui::Tab::Mascot, 0)] {
             shots.push((name, render_settings_tab(2.0, None, tab, theme)));
         }
         shots.push(("settings_pill", render_settings_with(2.0, None, crate::settings::ui::Tab::Look, crate::settings::Settings { style: Style::Pill, ..Default::default() })));

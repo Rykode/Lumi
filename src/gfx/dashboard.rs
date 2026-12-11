@@ -3,6 +3,7 @@ mod agents_ui;
 mod calendar_ui;
 mod files_ui;
 mod phone_ui;
+pub(super) mod mascot_ui;
 mod plugin_ui;
 mod dash_ui;
 mod tasks_ui;

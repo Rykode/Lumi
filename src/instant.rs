@@ -969,6 +969,7 @@ pub fn finish_timers(at: Instant, hwnd: windows::Win32::Foundation::HWND) {
         crate::sound::play(&crate::sound::Sound::Windows("Notification.Reminder"));
     }
     for timer in due(at) {
+        crate::mascot::cheer();
         if timer.label == "Focus" {
             say("Focus done", "Notifications are back. Take a break", true);
         } else {

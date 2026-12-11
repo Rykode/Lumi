@@ -189,6 +189,30 @@ pub struct Theme {
     pub hue: Option<u16>,
     pub corner: Option<u16>,
     pub bounce: Option<u16>,
+    pub mascot: MascotLook,
+}
+
+/// What a plugin may ask of the mascot.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MascotLook {
+    pub on: Option<bool>,
+    pub hue: Option<u16>,
+    pub accessory: Option<u8>,
+    pub eyes: Option<u8>,
+    pub shape: Option<u8>,
+    pub size: Option<u8>,
+}
+
+impl Theme {
+    /// This theme with `other` over it: what `other` names wins.
+    fn over(self, other: Theme) -> Theme {
+        Theme {
+            hue: other.hue.or(self.hue),
+            corner: other.corner.or(self.corner),
+            bounce: other.bounce.or(self.bounce),
+            mascot: MascotLook { on: other.mascot.on.or(self.mascot.on), hue: other.mascot.hue.or(self.mascot.hue), accessory: other.mascot.accessory.or(self.mascot.accessory), eyes: other.mascot.eyes.or(self.mascot.eyes), shape: other.mascot.shape.or(self.mascot.shape), size: other.mascot.size.or(self.mascot.size) },
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -391,6 +415,31 @@ pub fn parse_spec(text: &str, strict: bool) -> Result<Spec, Vec<String>> {
                     }
                 };
                 page.items.push(item);
+            }
+            "mascot.on" | "mascot.hue" | "mascot.accessory" | "mascot.eyes" | "mascot.corners" | "mascot.size" => {
+                let pick = |names: &[&str]| names.iter().position(|n| n.eq_ignore_ascii_case(value)).map(|i| i as u8);
+                let m = &mut spec.theme.mascot;
+                let ok = match key.as_str() {
+                    "mascot.on" => match value.to_lowercase().as_str() {
+                        "yes" | "on" | "true" => {
+                            m.on = Some(true);
+                            true
+                        }
+                        "no" | "off" | "false" => {
+                            m.on = Some(false);
+                            true
+                        }
+                        _ => false,
+                    },
+                    "mascot.hue" => value.parse::<u16>().ok().filter(|h| *h <= 359).map(|h| m.hue = Some(h)).is_some(),
+                    "mascot.size" => value.parse::<u8>().ok().filter(|s| (70..=140).contains(s)).map(|s| m.size = Some(s)).is_some(),
+                    "mascot.accessory" => pick(crate::mascot::ACCESSORIES).map(|i| m.accessory = Some(i)).is_some(),
+                    "mascot.eyes" => pick(crate::mascot::EYES).map(|i| m.eyes = Some(i)).is_some(),
+                    _ => pick(crate::mascot::SHAPES).map(|i| m.shape = Some(i)).is_some(),
+                };
+                if !ok {
+                    errors.push(format!("line {at}: {key} does not take `{value}` (hue 0-359, size 70-140, accessory {}, eyes {}, corners {}, on yes/no)", crate::mascot::ACCESSORIES.join("/").to_lowercase(), crate::mascot::EYES.join("/").to_lowercase(), crate::mascot::SHAPES.join("/").to_lowercase()));
+                }
             }
             "theme.hue" | "theme.corner" | "theme.bounce" => match value.parse::<u16>() {
                 Ok(v) => match key.as_str() {
@@ -640,6 +689,11 @@ pub fn series(name: &str) -> Vec<f32> {
     HISTORY.with(|h| h.borrow().get(name).map(|d| d.iter().copied().collect()).unwrap_or_default())
 }
 
+/// A live value as it is now, if there is one.
+pub fn peek(name: &str) -> Option<String> {
+    VALUE_CACHE.with(|c| c.borrow().get(name).cloned())
+}
+
 /// `text` with every `{name}` replaced by its value now.
 pub fn fill(text: &str) -> String {
     let mut out = String::new();
@@ -771,9 +825,7 @@ pub fn set_page(i: usize) {
 
 /// The look the installed plugins ask for; the last one to say a thing wins.
 pub fn theme() -> Theme {
-    SPECS.with(|s| {
-        s.borrow().iter().fold(Theme::default(), |t, spec| Theme { hue: spec.theme.hue.or(t.hue), corner: spec.theme.corner.or(t.corner), bounce: spec.theme.bounce.or(t.bounce) })
-    })
+    SPECS.with(|s| s.borrow().iter().fold(Theme::default(), |t, spec| t.over(spec.theme)))
 }
 
 // ---- Laying a page out ------------------------------------------------------------------------
@@ -1084,6 +1136,7 @@ pub fn reference() -> String {
     s.push_str("- `widget = Label | {value}` or `widget = Label | {value} | {number}` puts a small card on the HOME page itself (the dashboard), with a thin bar for the number (0 to 100) if one is given. When the user asks for something \"on the dashboard\" or \"on home\", or for a small glanceable card, write `widget` lines and NO `page` (a plugin with only widgets gets no page of its own). At most 2 widgets per plugin and Home has room for 3 in all. Use `page` only when the user wants a whole page.\n");
     s.push_str("- `title = Heading` a heading over what follows. `chart = Label | {cpu}` a line of the last minute of a number value (only the number values below).\n");
     s.push_str("- `when = {cpu} > 90 | notify CPU is high` runs an action when the condition turns true (not while it stays true, at most once a minute); at most 5. Operators: > < >= <= == != (> < >= <= only on number values). `command = Deep work | focus 50` adds a command to the search row that runs an action; at most 5. A plugin may have only `when` or `command` lines.\n");
+    s.push_str("- `mascot.accessory = glasses` (none, glasses, shades, headphones, party hat), `mascot.hue = 0-359` (colour of its eyes), `mascot.eyes = pills|tall|round`, `mascot.corners = soft|square`, `mascot.size = 70-140`, `mascot.on = yes|no` dress up or restyle the pair of animated eyes beside the clock on the closed island. It already reacts by itself to notifications, music, focus, battery, CPU and idleness; a plugin only changes how it looks.\n");
     s.push_str("- `theme.hue = 0-360` sets the accent colour, `theme.corner = 50-300` the roundness in percent, `theme.bounce = 0-100`. A plugin may have only a theme.\n\n");
     s.push_str("## Already in Lumi\n\n");
     s.push_str("Lumi already has all of these. Do NOT suggest them as new plugins and do not rebuild them; suggest only things that add something Lumi lacks. Build one of them only when the user asks for it by name (a different arrangement of the same values is fine then).\n\n");
@@ -1249,6 +1302,19 @@ mod tests {
     use super::*;
 
     const GOOD: &str = "name = System glance\npage = System | gear\nvalue = CPU | {cpu}%\nvalue = Memory | {ram}%\nbar = Disk | {disk}\ntext = Up for {uptime}\nlist = Next up | tasks\nbutton = Add a task | task.add Water the plants\ntheme.hue = 200\n";
+
+    #[test]
+    fn a_plugin_can_dress_the_mascot_and_nothing_else_about_it() {
+        let spec = parse_spec("name = Dressed\nmascot.accessory = Glasses\nmascot.hue = 280\nmascot.eyes = tall\nmascot.corners = square\nmascot.size = 120\nmascot.on = yes\n", true).unwrap();
+        let m = spec.theme.mascot;
+        assert_eq!((m.accessory, m.hue, m.eyes, m.shape, m.size, m.on), (Some(1), Some(280), Some(1), Some(1), Some(120), Some(true)));
+        for bad in ["mascot.accessory = cape", "mascot.hue = 400", "mascot.size = 10", "mascot.eyes = laser", "mascot.on = maybe", "mascot.mouth = big"] {
+            assert!(parse_spec(&format!("name = a\n{bad}\n"), true).is_err(), "{bad}");
+        }
+        let themed = crate::settings::Settings { mascot: crate::mascot::Config::default().pack(), ..Default::default() };
+        let c = crate::mascot::Config::unpack(crate::settings::with_theme_for_tests(themed, spec.theme).mascot);
+        assert_eq!((c.accessory, c.hue, c.eyes, c.shape, c.size), (1, Some(280), 1, 1, 120));
+    }
 
     #[test]
     fn a_when_can_only_do_what_is_safe_unattended() {

@@ -692,6 +692,11 @@ impl Island {
         }
     }
 
+    /// Whether the mascot has no place now: while a chip or the open body has the island.
+    pub fn mascot_hidden(&self) -> bool {
+        self.live.is_some() || self.expanded()
+    }
+
     pub fn animating(&self) -> bool {
         !(self.w.at_rest() && self.h.at_rest())
     }

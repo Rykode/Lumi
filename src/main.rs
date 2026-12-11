@@ -29,6 +29,7 @@ mod island;
 mod json;
 mod live;
 mod privacy;
+mod mascot;
 mod media;
 mod installer;
 mod screens;
@@ -240,6 +241,18 @@ fn main() -> Result<()> {
             let mut reshape = first;
             first = false;
 
+            // The mascot blinks and eases by itself: it asks for frames only while it shows and moves, and otherwise
+            // for one at its next blink.
+            if settings::get().mascot & 1 == 1 && vis.shown() && with_island(|i| !i.mascot_hidden()) {
+                let now = Instant::now();
+                if mascot::busy(now) {
+                    redraw = true;
+                    window::arm_mascot_timer(hwnd, 33);
+                } else {
+                    window::arm_mascot_timer(hwnd, mascot::next_wake(now).as_millis().min(60_000) as u32);
+                }
+            }
+
             if MEDIA_TICK.replace(false) {
                 media = media::current();
                 // A closed notch redraws on the music timer and spring, so only an open one needs this.
@@ -445,6 +458,7 @@ fn main() -> Result<()> {
                     let (cfg, now) = (settings::get(), Instant::now());
                     // Every notification goes in the history, whatever happens to its pop-up.
                     history::record(notice.clone(), now);
+                    mascot::notice();
                     sync_hush(&mut hush, &cfg);
                     let effect = rules::effect(&notice);
                     let route = if effect.show { quiet::route(hush.hushed(hour_now(), std::time::SystemTime::now()), cfg.pop_notify) } else { quiet::Route::Skip };

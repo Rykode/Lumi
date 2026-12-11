@@ -37,6 +37,7 @@ pub mod range {
     pub const THEME: (u16, u16) = (0, 8);
     /// The hue of the custom colour, in degrees.
     pub const HUE: (u16, u16) = (0, 359);
+    pub const MASCOT_SIZE: (u16, u16) = (70, 140);
     /// Percent of the normal animation speed.
     pub const SPEED: (u16, u16) = (50, 200);
     /// How long a notification stays on the island, in seconds.
@@ -137,6 +138,8 @@ pub struct Settings {
     pub quiet_on: bool,
     pub quiet_from: u16,
     pub quiet_until: u16,
+    /// The mascot's choices, packed (see `mascot::Config`).
+    pub mascot: u64,
 }
 
 impl Default for Settings {
@@ -197,6 +200,7 @@ impl Default for Settings {
             quiet_on: false,
             quiet_from: 22,
             quiet_until: 7,
+            mascot: crate::mascot::Config { on: true, shape: 0, accessory: 0, size: 100, hue: None, reactions: 0xFF, eyes: 0 }.pack(),
         }
     }
 }
@@ -278,6 +282,8 @@ impl Settings {
                 "quiet_on" => s.quiet_on = on(value),
                 "quiet_from" => s.quiet_from = number(range::QUIET_HOUR, s.quiet_from),
                 "quiet_until" => s.quiet_until = number(range::QUIET_HOUR, s.quiet_until),
+                // Held to range by `Config::unpack` wherever it is read.
+                "mascot" => s.mascot = value.trim().parse().unwrap_or(s.mascot),
                 "look" => look = number((0, 99), 0),
                 _ => {}
             }
@@ -296,7 +302,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let style = if self.style == Style::Pill { "pill" } else { "notch" };
         format!(
-            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_search={}\nlauncher_files={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\nnotice_secs={}\nnotice_stack={}\nnotice_pulse={}\nclear_private={}\nquiet_on={}\nquiet_from={}\nquiet_until={}\n",
+            "look={LOOK_VERSION}\nstyle={style}\nfahrenheit={}\nflanks={}\nmusic={}\nclipboard={}\npop_volume={}\npop_copy={}\npop_caps={}\npop_privacy={}\npop_insert={}\npop_notify={}\npop_download={}\npop_event={}\npop_rain={}\npop_limits={}\npaste_click={}\nhotkey={}\nmonitor={}\nall_monitors={}\nesc_closes={}\nhotkey_search={}\nlauncher_files={}\nhotkey_combo={}\ncheck_updates={}\nwavy_download={}\nagent_glow={}\nagent_claude={}\nagent_opencode={}\nagent_codex={}\nagent_antigravity={}\nclaude_limits={}\nhide_fullscreen={}\nautohide={}\nnotch_w={}\nnotch_h={}\nopen_w={}\npill_w={}\npill_h={}\npill_margin={}\ncorner={}\nbounce={}\nwave={}\ntheme={}\nhue={}\nhour24={}\nshow_date={}\naccent_time={}\nspeed={}\nnotice_secs={}\nnotice_stack={}\nnotice_pulse={}\nclear_private={}\nquiet_on={}\nquiet_from={}\nquiet_until={}\nmascot={}\n",
             self.fahrenheit,
             self.flanks,
             self.music,
@@ -350,7 +356,8 @@ impl Settings {
             self.clear_private,
             self.quiet_on,
             self.quiet_from,
-            self.quiet_until
+            self.quiet_until,
+            self.mascot
         )
     }
 
@@ -435,6 +442,11 @@ pub fn raw() -> Settings {
     })
 }
 
+#[cfg(test)]
+pub fn with_theme_for_tests(s: Settings, theme: crate::kit::Theme) -> Settings {
+    with_theme(s, theme)
+}
+
 /// `s` with the look a theme plugin asks for laid over it. Only what it names changes, and nothing is saved.
 fn with_theme(mut s: Settings, theme: crate::kit::Theme) -> Settings {
     if let Some(hue) = theme.hue {
@@ -446,6 +458,17 @@ fn with_theme(mut s: Settings, theme: crate::kit::Theme) -> Settings {
     }
     if let Some(bounce) = theme.bounce {
         s.bounce = bounce.clamp(range::BOUNCE.0, range::BOUNCE.1);
+    }
+    let m = theme.mascot;
+    if m != crate::kit::MascotLook::default() {
+        let mut c = crate::mascot::Config::unpack(s.mascot);
+        c.on = m.on.unwrap_or(c.on);
+        c.hue = m.hue.or(c.hue);
+        c.accessory = m.accessory.unwrap_or(c.accessory);
+        c.eyes = m.eyes.unwrap_or(c.eyes);
+        c.shape = m.shape.unwrap_or(c.shape);
+        c.size = m.size.unwrap_or(c.size);
+        s.mascot = c.pack();
     }
     s
 }
@@ -504,7 +527,7 @@ mod tests {
 
     #[test]
     fn a_theme_plugin_changes_what_is_read_but_never_what_is_saved() {
-        let theme = crate::kit::Theme { hue: Some(280), corner: Some(150), bounce: None };
+        let theme = crate::kit::Theme { hue: Some(280), corner: Some(150), ..Default::default() };
         let base = Settings::default();
         let themed = with_theme(base, theme);
         assert_eq!((themed.theme, themed.hue, themed.corner, themed.bounce), (8, 280, 150, base.bounce));
@@ -628,6 +651,7 @@ wavy_download=true");
             quiet_on: true,
             quiet_from: 21,
             quiet_until: 8,
+            mascot: 12345,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(&Settings::default().to_text()), Settings::default());

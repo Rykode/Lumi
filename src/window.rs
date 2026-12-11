@@ -108,6 +108,7 @@ const LIVE_TIMER: usize = 5;
 const FULLSCREEN_TIMER: usize = 6;
 const PEEK_TIMER: usize = 7;
 const TYPING_TIMER: usize = 8;
+const MASCOT_TIMER: usize = 9;
 const PBT_APMRESUMESUSPEND: usize = 7;
 const PBT_APMRESUMEAUTOMATIC: usize = 18;
 
@@ -497,6 +498,13 @@ fn tray_command(hwnd: HWND, command: crate::tray::Command) {
 }
 
 /// One-shot timer for when the live activity ends.
+/// Wakes the loop in `ms` to draw the mascot's next frame (it blinks and eases on its own).
+pub fn arm_mascot_timer(hwnd: HWND, ms: u32) {
+    unsafe {
+        SetTimer(Some(hwnd), MASCOT_TIMER, ms.max(16), None);
+    }
+}
+
 pub fn arm_live_timer(hwnd: HWND, ms: u32) {
     unsafe {
         SetTimer(Some(hwnd), LIVE_TIMER, ms.max(10), None);
@@ -1737,6 +1745,10 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
             }
             m if m == crate::tray::taskbar_created() && ACTIVE.get().is_none() => {
                 crate::tray::add(hwnd);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == MASCOT_TIMER => {
+                let _ = KillTimer(Some(hwnd), MASCOT_TIMER);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == LIVE_TIMER => {

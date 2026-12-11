@@ -56,6 +56,26 @@ impl Gfx {
     }
 
     /// The same turned `angle` radians clockwise about its middle.
+    /// Fills a polygon given in pixels of the current transform.
+    pub(in crate::gfx) fn fill_poly(&self, points: &[(f32, f32)], rgb: (f32, f32, f32), alpha: f32) {
+        if alpha <= 0.0 || points.len() < 3 {
+            return;
+        }
+        unsafe {
+            let Ok(path) = self.factory.CreatePathGeometry() else { return };
+            let Ok(sink) = path.Open() else { return };
+            sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            sink.BeginFigure(Vector2 { x: points[0].0, y: points[0].1 }, D2D1_FIGURE_BEGIN_FILLED);
+            let rest: Vec<Vector2> = points[1..].iter().map(|&(x, y)| Vector2 { x, y }).collect();
+            sink.AddLines(&rest);
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if sink.Close().is_ok() {
+                self.color(rgb, alpha);
+                self.ctx.FillGeometry(&path, &self.brush, None);
+            }
+        }
+    }
+
     pub(super) fn glyph_turned(&self, icon: icons_data::Icon, (cx, cy): (f32, f32), size: f32, ink: Ink, angle: f32) {
         if ink.alpha <= 0.0 {
             return;

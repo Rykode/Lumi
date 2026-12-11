@@ -1,7 +1,7 @@
-//! The mascot: a small character beside the clock in the closed notch that reacts to what is going on. A face is a
-//! handful of numbers (how open the eyes are, the brows, the curve of the mouth, an extra such as a sweat drop),
-//! each expression is one set of them, and the face eases from one set to the next. `pick` chooses the expression
-//! from the values Lumi keeps, by a fixed order of what matters most.
+//! The mascot: a pair of eyes beside the clock in the closed notch that react to what is going on. A look is a handful
+//! of numbers (how open the eyes are, how far the lids cover them from above and below, where they look, an extra
+//! such as a sweat drop), each expression is one set of them, and the eyes ease from one set to the next. `pick`
+//! chooses the expression from the values Lumi keeps, by a fixed order of what matters most.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -12,13 +12,13 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Config {
     pub on: bool,
-    /// 0 round, 1 soft square.
+    /// 0 soft corners, 1 square ones.
     pub shape: u8,
     /// An index into `ACCESSORIES`.
     pub accessory: u8,
     /// 70 to 140, in percent.
     pub size: u8,
-    /// The colour of the body: a hue, or the island's accent when None.
+    /// The colour of the eyes: a hue, or the island's accent when None.
     pub hue: Option<u16>,
     /// Which things it reacts to, a bit for each of `REACTIONS`.
     pub reactions: u8,
@@ -26,11 +26,9 @@ pub struct Config {
     pub eyes: u8,
 }
 
-pub const ACCESSORIES: &[&str] = &["None", "Glasses", "Shades", "Headphones", "Party hat", "Cat ears", "Antenna"];
-pub const EYES: &[&str] = &["Dots", "Tall", "Round"];
-pub const SHAPES: &[&str] = &["Round", "Soft square"];
-/// What it can react to, in the order of the bits.
-pub const REACTIONS: &[&str] = &["Notifications", "Finishing things", "Low battery", "Heavy CPU", "Focus", "Music", "Sleeping when idle", "Camera and microphone"];
+pub const ACCESSORIES: &[&str] = &["None", "Glasses", "Shades", "Headphones", "Party hat"];
+pub const EYES: &[&str] = &["Pills", "Tall", "Round"];
+pub const SHAPES: &[&str] = &["Soft", "Square"];
 
 impl Default for Config {
     fn default() -> Self {
@@ -88,25 +86,23 @@ pub enum EyeKind {
     Line,
 }
 
-/// A face as numbers. The ones that are plain numbers ease from one expression to the next.
+/// A look as numbers. The ones that are plain numbers ease from one expression to the next.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Face {
-    /// 0 shut to 1 wide open.
+    /// How tall the eyes are: 0 shut, 1 as drawn, a little over 1 wide with surprise.
     pub eye_open: f32,
+    /// How wide they are, 1 as drawn.
+    pub eye_w: f32,
+    /// How much of the eye the upper lid covers at the end near the nose and at the far end (0 to 0.7): the first
+    /// higher than the second is cross, the other way worried or sad.
+    pub lid_in: f32,
+    pub lid_out: f32,
+    /// How much the lower lid pushes up: a smile in the eyes.
+    pub squint: f32,
     pub look_x: f32,
     pub look_y: f32,
-    /// -1 lowered to 1 raised.
-    pub brow_lift: f32,
-    /// -1 worried (inner ends up) to 1 cross (inner ends down).
-    pub brow_tilt: f32,
-    /// -1 frown to 1 smile.
-    pub mouth_curve: f32,
-    /// 0 a line to 1 a wide open mouth.
-    pub mouth_open: f32,
-    /// 0.3 narrow to 1 wide.
-    pub mouth_w: f32,
     pub blush: f32,
-    /// The face's bounce, in radii (up is negative).
+    /// The bounce, in radii (up is negative).
     pub bob: f32,
     pub kind: EyeKind,
     pub extra: Extra,
@@ -115,18 +111,17 @@ pub struct Face {
 }
 
 impl Face {
-    const BASE: Face = Face { eye_open: 1.0, look_x: 0.0, look_y: 0.0, brow_lift: 0.0, brow_tilt: 0.0, mouth_curve: 0.3, mouth_open: 0.0, mouth_w: 0.6, blush: 0.0, bob: 0.0, kind: EyeKind::Dot, extra: Extra::None, shades: false };
+    const BASE: Face = Face { eye_open: 1.0, eye_w: 1.0, lid_in: 0.0, lid_out: 0.0, squint: 0.0, look_x: 0.0, look_y: 0.0, blush: 0.0, bob: 0.0, kind: EyeKind::Dot, extra: Extra::None, shades: false };
 
     fn ease(&mut self, to: &Face, k: f32) {
         let mix = |a: &mut f32, b: f32| *a += (b - *a) * k;
         mix(&mut self.eye_open, to.eye_open);
+        mix(&mut self.eye_w, to.eye_w);
+        mix(&mut self.lid_in, to.lid_in);
+        mix(&mut self.lid_out, to.lid_out);
+        mix(&mut self.squint, to.squint);
         mix(&mut self.look_x, to.look_x);
         mix(&mut self.look_y, to.look_y);
-        mix(&mut self.brow_lift, to.brow_lift);
-        mix(&mut self.brow_tilt, to.brow_tilt);
-        mix(&mut self.mouth_curve, to.mouth_curve);
-        mix(&mut self.mouth_open, to.mouth_open);
-        mix(&mut self.mouth_w, to.mouth_w);
         mix(&mut self.blush, to.blush);
         mix(&mut self.bob, to.bob);
         self.kind = to.kind;
@@ -137,7 +132,7 @@ impl Face {
     /// Whether easing toward `to` has more to do.
     fn differs(&self, to: &Face) -> bool {
         let d = |a: f32, b: f32| (a - b).abs() > 0.01;
-        d(self.eye_open, to.eye_open) || d(self.look_x, to.look_x) || d(self.look_y, to.look_y) || d(self.brow_lift, to.brow_lift) || d(self.brow_tilt, to.brow_tilt) || d(self.mouth_curve, to.mouth_curve) || d(self.mouth_open, to.mouth_open) || d(self.mouth_w, to.mouth_w) || d(self.blush, to.blush)
+        d(self.eye_open, to.eye_open) || d(self.eye_w, to.eye_w) || d(self.lid_in, to.lid_in) || d(self.lid_out, to.lid_out) || d(self.squint, to.squint) || d(self.look_x, to.look_x) || d(self.look_y, to.look_y) || d(self.blush, to.blush)
     }
 }
 
@@ -208,30 +203,30 @@ impl Expression {
     pub fn face(self) -> Face {
         let b = Face::BASE;
         match self {
-            Expression::Neutral => Face { mouth_curve: 0.0, mouth_w: 0.45, ..b },
-            Expression::Happy => Face { mouth_curve: 0.7, mouth_w: 0.65, blush: 0.3, ..b },
-            Expression::Joy => Face { kind: EyeKind::Arc, mouth_curve: 1.0, mouth_open: 0.55, mouth_w: 0.75, blush: 0.6, brow_lift: 0.4, ..b },
-            Expression::Wink => Face { kind: EyeKind::Line, eye_open: 0.1, mouth_curve: 0.9, mouth_w: 0.65, blush: 0.4, ..b },
-            Expression::Love => Face { kind: EyeKind::Heart, mouth_curve: 0.9, mouth_w: 0.55, blush: 0.9, extra: Extra::Heart, ..b },
-            Expression::Excited => Face { kind: EyeKind::Star, mouth_curve: 1.0, mouth_open: 0.8, mouth_w: 0.7, blush: 0.5, brow_lift: 0.8, extra: Extra::Spark, bob: -0.12, ..b },
-            Expression::Proud => Face { eye_open: 0.7, look_y: -0.2, mouth_curve: 0.8, mouth_w: 0.5, brow_lift: 0.5, blush: 0.2, ..b },
-            Expression::Cool => Face { eye_open: 0.9, mouth_curve: 0.55, mouth_w: 0.5, shades: true, ..b },
-            Expression::Sleepy => Face { eye_open: 0.3, brow_lift: -0.2, mouth_curve: -0.1, mouth_open: 0.2, mouth_w: 0.4, look_y: 0.3, ..b },
-            Expression::Asleep => Face { kind: EyeKind::Line, eye_open: 0.05, mouth_curve: 0.1, mouth_open: 0.25, mouth_w: 0.35, extra: Extra::Zzz, ..b },
-            Expression::Tired => Face { eye_open: 0.45, brow_lift: -0.5, brow_tilt: -0.3, mouth_curve: -0.25, mouth_w: 0.5, look_y: 0.25, ..b },
-            Expression::Focused => Face { eye_open: 0.65, brow_lift: -0.3, brow_tilt: 0.7, mouth_curve: -0.05, mouth_w: 0.4, look_x: 0.0, ..b },
-            Expression::Thinking => Face { eye_open: 0.9, look_x: 0.7, look_y: -0.5, brow_lift: 0.6, brow_tilt: -0.2, mouth_curve: -0.1, mouth_w: 0.35, extra: Extra::Question, ..b },
-            Expression::Surprised => Face { eye_open: 1.0, brow_lift: 1.0, mouth_curve: 0.0, mouth_open: 0.9, mouth_w: 0.35, ..b },
-            Expression::Alarmed => Face { eye_open: 1.0, brow_lift: 0.9, brow_tilt: -0.4, mouth_curve: -0.3, mouth_open: 0.6, mouth_w: 0.45, extra: Extra::Bang, bob: -0.1, ..b },
-            Expression::Worried => Face { eye_open: 0.95, brow_lift: 0.5, brow_tilt: -0.9, mouth_curve: -0.6, mouth_w: 0.5, look_y: 0.1, extra: Extra::Sweat, ..b },
-            Expression::Sad => Face { eye_open: 0.7, brow_lift: 0.1, brow_tilt: -0.8, mouth_curve: -0.9, mouth_w: 0.45, look_y: 0.4, extra: Extra::Tear, ..b },
-            Expression::Sweating => Face { eye_open: 0.85, brow_tilt: -0.5, brow_lift: 0.2, mouth_curve: -0.35, mouth_open: 0.3, mouth_w: 0.55, extra: Extra::Sweat, ..b },
-            Expression::Hot => Face { eye_open: 0.6, brow_tilt: 0.3, mouth_curve: -0.2, mouth_open: 0.7, mouth_w: 0.6, blush: 1.0, extra: Extra::Steam, ..b },
-            Expression::Bored => Face { eye_open: 0.5, look_x: -0.6, brow_lift: -0.4, mouth_curve: -0.15, mouth_w: 0.4, ..b },
-            Expression::Dancing => Face { kind: EyeKind::Arc, mouth_curve: 1.0, mouth_open: 0.5, mouth_w: 0.7, blush: 0.5, extra: Extra::Note, bob: -0.18, ..b },
-            Expression::Celebrating => Face { kind: EyeKind::Arc, mouth_curve: 1.0, mouth_open: 0.9, mouth_w: 0.8, blush: 0.7, brow_lift: 0.9, extra: Extra::Spark, bob: -0.2, ..b },
-            Expression::Mischief => Face { eye_open: 0.7, brow_tilt: 0.6, brow_lift: 0.3, mouth_curve: 0.8, mouth_w: 0.7, look_x: 0.5, ..b },
-            Expression::Confused => Face { eye_open: 0.9, look_x: -0.4, look_y: -0.2, brow_lift: 0.5, brow_tilt: -0.5, mouth_curve: -0.3, mouth_w: 0.35, extra: Extra::Question, ..b },
+            Expression::Neutral => b,
+            Expression::Happy => Face { squint: 0.3, blush: 0.35, ..b },
+            Expression::Joy => Face { kind: EyeKind::Arc, blush: 0.6, ..b },
+            Expression::Wink => Face { squint: 0.3, blush: 0.4, ..b },
+            Expression::Love => Face { kind: EyeKind::Heart, blush: 0.9, extra: Extra::Heart, ..b },
+            Expression::Excited => Face { kind: EyeKind::Star, blush: 0.5, extra: Extra::Spark, bob: -0.12, ..b },
+            Expression::Proud => Face { eye_open: 0.85, lid_in: 0.15, lid_out: 0.15, squint: 0.15, look_y: -0.3, blush: 0.2, ..b },
+            Expression::Cool => Face { shades: true, ..b },
+            Expression::Sleepy => Face { eye_open: 0.9, lid_in: 0.5, lid_out: 0.5, look_y: 0.35, ..b },
+            Expression::Asleep => Face { kind: EyeKind::Line, eye_open: 0.05, extra: Extra::Zzz, ..b },
+            Expression::Tired => Face { lid_in: 0.2, lid_out: 0.5, look_y: 0.3, ..b },
+            Expression::Focused => Face { eye_open: 0.9, lid_in: 0.5, lid_out: 0.1, ..b },
+            Expression::Thinking => Face { look_x: 0.8, look_y: -0.6, lid_out: 0.15, extra: Extra::Question, ..b },
+            Expression::Surprised => Face { eye_open: 1.3, eye_w: 1.15, ..b },
+            Expression::Alarmed => Face { eye_open: 1.3, eye_w: 1.1, extra: Extra::Bang, bob: -0.1, ..b },
+            Expression::Worried => Face { lid_in: 0.0, lid_out: 0.5, look_y: 0.15, extra: Extra::Sweat, ..b },
+            Expression::Sad => Face { lid_in: 0.0, lid_out: 0.65, look_y: 0.45, extra: Extra::Tear, ..b },
+            Expression::Sweating => Face { eye_open: 0.9, lid_in: 0.3, lid_out: 0.25, extra: Extra::Sweat, ..b },
+            Expression::Hot => Face { eye_open: 0.8, lid_in: 0.35, lid_out: 0.35, blush: 1.0, extra: Extra::Steam, ..b },
+            Expression::Bored => Face { eye_open: 0.9, lid_in: 0.5, lid_out: 0.5, look_x: -0.7, ..b },
+            Expression::Dancing => Face { kind: EyeKind::Arc, blush: 0.5, extra: Extra::Note, bob: -0.18, ..b },
+            Expression::Celebrating => Face { kind: EyeKind::Arc, eye_w: 1.15, blush: 0.7, extra: Extra::Spark, bob: -0.2, ..b },
+            Expression::Mischief => Face { lid_in: 0.45, lid_out: 0.05, squint: 0.2, look_x: 0.7, ..b },
+            Expression::Confused => Face { look_x: -0.5, look_y: -0.3, lid_in: 0.1, lid_out: 0.3, extra: Extra::Question, ..b },
         }
     }
 }
@@ -314,7 +309,19 @@ struct Live {
 }
 
 thread_local! {
+    /// An expression shown whatever is going on: for previews and for trying faces in Settings.
+    static FORCED: std::cell::Cell<Option<Expression>> = const { std::cell::Cell::new(None) };
     static LIVE: RefCell<Live> = RefCell::new(Live { face: Expression::Happy.face(), to: Expression::Happy, at: Instant::now(), since_notice: None, since_done: None, blink_at: Instant::now() + Duration::from_secs(3) });
+}
+
+/// Shows one expression whatever is going on (None goes back to choosing).
+pub fn force(e: Option<Expression>) {
+    FORCED.set(e);
+}
+
+/// The look being shown by hand, if any.
+pub fn forced() -> Option<Expression> {
+    FORCED.get()
 }
 
 /// A notification came in.
@@ -342,12 +349,14 @@ pub fn frame(mood: &Mood, cfg: &Config, now: Instant) -> (Expression, Face) {
         let mut mood = *mood;
         mood.since_notice = l.since_notice.map(|t| now.duration_since(t).as_secs_f32());
         mood.since_done = l.since_done.map(|t| now.duration_since(t).as_secs_f32());
-        let to = pick(&mood, cfg);
+        let to = FORCED.get().unwrap_or_else(|| pick(&mood, cfg));
         let dt = now.duration_since(l.at).as_secs_f32().min(0.2);
         l.at = now;
         l.to = to;
         let target = to.face();
-        l.face.ease(&target, 1.0 - (-dt * 12.0).exp());
+        // A look picked by hand (a preview, the Settings buttons) is shown at once.
+        let k = if FORCED.get().is_some() { 1.0 } else { 1.0 - (-dt * 12.0).exp() };
+        l.face.ease(&target, k);
         let mut face = l.face;
         if now >= l.blink_at {
             let into = now.duration_since(l.blink_at);
@@ -391,7 +400,7 @@ mod tests {
 
     #[test]
     fn a_config_survives_packing_and_unknown_numbers_are_held_to_range() {
-        let c = Config { on: true, shape: 1, accessory: 5, size: 120, hue: Some(280), reactions: 0b1010_0110, eyes: 2 };
+        let c = Config { on: true, shape: 1, accessory: 4, size: 120, hue: Some(280), reactions: 0b1010_0110, eyes: 2 };
         assert_eq!(Config::unpack(c.pack()), c);
         assert_eq!(Config::unpack(Config::default().pack()), Config::default());
         let wild = Config::unpack(u64::MAX);
@@ -404,7 +413,7 @@ mod tests {
         assert_eq!(Expression::ALL.len(), 24);
         for e in Expression::ALL {
             let f = e.face();
-            assert!((0.0..=1.0).contains(&f.eye_open) && (-1.0..=1.0).contains(&f.brow_lift) && (-1.0..=1.0).contains(&f.brow_tilt) && (-1.0..=1.0).contains(&f.mouth_curve) && (0.0..=1.0).contains(&f.mouth_open) && (0.3..=1.0).contains(&f.mouth_w) && (0.0..=1.0).contains(&f.blush) && (-0.3..=0.1).contains(&f.bob), "{e:?}");
+            assert!((0.0..=1.4).contains(&f.eye_open) && (0.8..=1.3).contains(&f.eye_w) && (0.0..=0.7).contains(&f.lid_in) && (0.0..=0.7).contains(&f.lid_out) && (0.0..=0.6).contains(&f.squint) && (-1.0..=1.0).contains(&f.look_x) && (-1.0..=1.0).contains(&f.look_y) && (0.0..=1.0).contains(&f.blush) && (-0.3..=0.1).contains(&f.bob), "{e:?}");
             assert!(!e.label().is_empty());
         }
         for (i, a) in Expression::ALL.iter().enumerate() {
@@ -449,14 +458,14 @@ mod tests {
         let (e, first) = frame(&m, &cfg, start);
         assert_eq!(e, Expression::Hot);
         let target = Expression::Hot.face();
-        assert!((first.blush - target.blush).abs() > 0.05, "it has not arrived at once");
+        assert!((first.lid_in - target.lid_in).abs() > 0.05, "it has not arrived at once");
         let mut now = start;
         let mut last = first;
         for _ in 0..60 {
             now += Duration::from_millis(33);
             last = frame(&m, &cfg, now).1;
         }
-        assert!((last.blush - target.blush).abs() < 0.02 && (last.mouth_open - target.mouth_open).abs() < 0.03);
+        assert!((last.lid_in - target.lid_in).abs() < 0.02 && (last.eye_open - target.eye_open).abs() < 0.03);
         assert!(!LIVE.with(|l| l.borrow().face.differs(&target)), "settled");
     }
 }

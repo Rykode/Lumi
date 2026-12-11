@@ -195,8 +195,7 @@ impl Gfx {
         }
         let selected = Rect { y: first.y + (second.y - first.y) * t, ..first };
         self.fill_round(at(selected.x, selected.y), size(&selected), p(ds::R_CONTROL), ds::SURFACE_SEL, 1.0);
-        let icons = [icons_data::PALETTE, icons_data::EYE, icons_data::BELL, icons_data::GRID, icons_data::ROBOT, icons_data::REFRESH];
-        let icons = [icons[0], icons_data::CLOCK, icons[1], icons[2], icons[3], icons[4], icons[5]];
+        let icons = [icons_data::PALETTE, icons_data::CLOCK, icons_data::GEAR, icons_data::BELL, icons_data::GRID, icons_data::ROBOT, icons_data::EYE, icons_data::REFRESH];
         for (i, tab) in crate::settings::ui::Tab::ALL.into_iter().enumerate() {
             let near = (1.0 - (t - i as f32).abs()).clamp(0.0, 1.0);
             let r = layout.tabs[i];
@@ -287,7 +286,12 @@ impl Gfx {
                         }
                     }
                     Widget::Segmented(left, left_text, _, right_text) => {
-                        let t = if left == Control::Notch { motion.style.value } else { motion.unit.value }.clamp(0.0, 1.0);
+                        let t = match left {
+                            Control::Notch => motion.style.value,
+                            Control::MascotSoft => 1.0 - motion.toggle(left),
+                            _ => motion.unit.value,
+                        }
+                        .clamp(0.0, 1.0);
                         self.fill_round(at(wr.x, wr.y), size(&wr), p(ds::R_CONTROL), ds::BG, 1.0);
                         let half = wr.w / 2.0;
                         self.fill_round(at(wr.x + 2.0 + t * (half - 2.0), wr.y + 2.0), (p(half - 2.0), p(wr.h - 4.0)), p(ds::R_CONTROL - 2.0), ds::SURFACE_SEL, 1.0);
@@ -303,6 +307,15 @@ impl Gfx {
                             let value = view.city.as_deref().unwrap_or("Not set");
                             let fitted = self.fit_text(value, &fonts.label, 118.0, scale);
                             self.text_at(&fitted, &fonts.label, ds::TEXT_2, 1.0, at(wr.x - 12.0, r.y + r.h / 2.0 + 4.0), Align::Right);
+                        }
+                        if matches!(control, Control::MascotEyes | Control::MascotAccessory | Control::MascotTry) {
+                            let cfg = crate::mascot::Config::unpack(view.settings.mascot);
+                            let value = match control {
+                                Control::MascotEyes => crate::mascot::EYES[usize::from(cfg.eyes)].to_string(),
+                                Control::MascotAccessory => crate::mascot::ACCESSORIES[usize::from(cfg.accessory)].to_string(),
+                                _ => crate::mascot::forced().map_or("Automatic".to_string(), |e| e.label().to_string()),
+                            };
+                            beside(&value, ds::TEXT_2);
                         }
                         if control == Control::Monitor {
                             let screen = usize::from(view.settings.monitor);

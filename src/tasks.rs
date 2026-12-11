@@ -100,6 +100,8 @@ pub fn toggle(id: u64) {
             // One that is ticked off and then reopened tells again when its time comes.
             if !t.done {
                 t.told = false;
+            } else {
+                crate::mascot::cheer();
             }
         }
         save(list);

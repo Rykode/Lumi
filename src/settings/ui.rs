@@ -161,6 +161,25 @@ pub enum Control {
     NoticeSound,
     NoticeRules,
     TabDisplay,
+    TabMascot,
+    MascotOn,
+    MascotSize,
+    MascotHue,
+    MascotFollow,
+    MascotSoft,
+    MascotSquare,
+    /// Step through the accessories, the eye styles, and the looks to try.
+    MascotAccessory,
+    MascotEyes,
+    MascotTry,
+    MascotReact0,
+    MascotReact1,
+    MascotReact2,
+    MascotReact3,
+    MascotReact4,
+    MascotReact5,
+    MascotReact6,
+    MascotReact7,
 }
 
 /// A slider's range and how its value is written.
@@ -179,11 +198,12 @@ pub enum Tab {
     Popups,
     Widgets,
     Agents,
+    Mascot,
     About,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [Tab::Look, Tab::Display, Tab::Behavior, Tab::Popups, Tab::Widgets, Tab::Agents, Tab::About];
+    pub const ALL: [Tab; 8] = [Tab::Look, Tab::Display, Tab::Behavior, Tab::Popups, Tab::Widgets, Tab::Agents, Tab::Mascot, Tab::About];
 
     pub fn control(self) -> Control {
         match self {
@@ -193,6 +213,7 @@ impl Tab {
             Tab::Popups => Control::TabPopups,
             Tab::Widgets => Control::TabWidgets,
             Tab::Agents => Control::TabAgents,
+            Tab::Mascot => Control::TabMascot,
             Tab::About => Control::TabAbout,
         }
     }
@@ -205,6 +226,7 @@ impl Tab {
             Tab::Popups => "Pop-ups",
             Tab::Widgets => "Widgets",
             Tab::Agents => "Agents",
+            Tab::Mascot => "Mascot",
             Tab::About => "About",
         }
     }
@@ -250,6 +272,8 @@ impl Control {
             Control::Wave => (r::WAVE, "%"),
             Control::Hue => (r::HUE, "°"),
             Control::Speed => (r::SPEED, "%"),
+            Control::MascotSize => (r::MASCOT_SIZE, "%"),
+            Control::MascotHue => (r::HUE, "\u{b0}"),
             Control::NoticeSecs => (r::NOTICE_SECS, " s"),
             Control::NoticeStack => (r::NOTICE_STACK, ""),
             Control::NoticePulse => (r::NOTICE_PULSE, "%"),
@@ -260,7 +284,9 @@ impl Control {
         Some(SliderSpec { min: range.0, max: range.1, unit })
     }
 
-    pub const ALL: [Control; 96] = [
+    pub const REACTS: [Control; 8] = [Control::MascotReact0, Control::MascotReact1, Control::MascotReact2, Control::MascotReact3, Control::MascotReact4, Control::MascotReact5, Control::MascotReact6, Control::MascotReact7];
+
+    pub const ALL: [Control; 114] = [
         Control::TabLook,
         Control::TabDisplay,
         Control::TabBehavior,
@@ -268,6 +294,24 @@ impl Control {
         Control::TabWidgets,
         Control::TabAgents,
         Control::TabAbout,
+        Control::TabMascot,
+        Control::MascotOn,
+        Control::MascotSize,
+        Control::MascotHue,
+        Control::MascotFollow,
+        Control::MascotSoft,
+        Control::MascotSquare,
+        Control::MascotAccessory,
+        Control::MascotEyes,
+        Control::MascotTry,
+        Control::MascotReact0,
+        Control::MascotReact1,
+        Control::MascotReact2,
+        Control::MascotReact3,
+        Control::MascotReact4,
+        Control::MascotReact5,
+        Control::MascotReact6,
+        Control::MascotReact7,
         Control::CheckUpdates,
         Control::CheckNow,
         Control::InstallUpdate,
@@ -366,7 +410,7 @@ impl Control {
     /// How much the control scales when pressed (nothing on hover).
     fn swell(self) -> (f32, f32) {
         match self {
-            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave | Control::Hue | Control::Speed | Control::NoticeSecs | Control::NoticeStack | Control::NoticePulse | Control::ClearPrivate | Control::QuietFrom | Control::QuietUntil => (0.0, 0.0),
+            Control::NotchW | Control::NotchH | Control::OpenW | Control::PillW | Control::PillH | Control::Margin | Control::Corner | Control::Bounce | Control::Wave | Control::Hue | Control::MascotSize | Control::MascotHue | Control::Speed | Control::NoticeSecs | Control::NoticeStack | Control::NoticePulse | Control::ClearPrivate | Control::QuietFrom | Control::QuietUntil => (0.0, 0.0),
             // A hair above rest: not a size change, a level the drawing reads as how much the pointer is on it.
             _ => (0.001, -0.03),
         }
@@ -523,6 +567,36 @@ const AGENTS: &[Band] = &[&[&[
     ),
 ]]];
 
+const MASCOT: &[Band] = &[&[
+    &[
+        (
+            "Eyes",
+            &[
+                ("Show the mascot", Widget::Toggle(Control::MascotOn)),
+                ("Size", Widget::Slider(Control::MascotSize)),
+                ("Corners", Widget::Segmented(Control::MascotSoft, "Soft", Control::MascotSquare, "Square")),
+                ("Style", Widget::Button(Control::MascotEyes, "Change")),
+                ("Accessory", Widget::Button(Control::MascotAccessory, "Change")),
+                ("Try a look", Widget::Button(Control::MascotTry, "Next")),
+            ],
+        ),
+        ("Colour", &[("Follow the accent", Widget::Toggle(Control::MascotFollow)), ("Hue", Widget::Slider(Control::MascotHue))]),
+    ],
+    &[(
+        "Reacts to",
+        &[
+            ("Notifications", Widget::Toggle(Control::MascotReact0)),
+            ("Finishing things", Widget::Toggle(Control::MascotReact1)),
+            ("Low battery", Widget::Toggle(Control::MascotReact2)),
+            ("Heavy CPU", Widget::Toggle(Control::MascotReact3)),
+            ("Focus", Widget::Toggle(Control::MascotReact4)),
+            ("Music", Widget::Toggle(Control::MascotReact5)),
+            ("Idle and night", Widget::Toggle(Control::MascotReact6)),
+            ("Camera and mic", Widget::Toggle(Control::MascotReact7)),
+        ],
+    )],
+]];
+
 const ABOUT: &[Band] = &[&[&[
     (
         "Updates",
@@ -540,6 +614,7 @@ fn bands_of(tab: Tab) -> &'static [Band] {
         Tab::Popups => POPUPS,
         Tab::Widgets => WIDGETS,
         Tab::Agents => AGENTS,
+        Tab::Mascot => MASCOT,
         Tab::About => ABOUT,
     }
 }
@@ -781,6 +856,8 @@ impl View {
             Control::ClearPrivate => s.clear_private,
             Control::QuietFrom => s.quiet_from,
             Control::QuietUntil => s.quiet_until,
+            Control::MascotSize => u16::from(crate::mascot::Config::unpack(s.mascot).size),
+            Control::MascotHue => crate::mascot::Config::unpack(s.mascot).hue.unwrap_or(0),
             _ => 0,
         }
     }
@@ -788,6 +865,11 @@ impl View {
     pub fn is_on(&self, control: Control) -> bool {
         let s = &self.settings;
         match control {
+            Control::MascotOn => crate::mascot::Config::unpack(s.mascot).on,
+            Control::MascotFollow => crate::mascot::Config::unpack(s.mascot).hue.is_none(),
+            Control::MascotSoft => crate::mascot::Config::unpack(s.mascot).shape == 0,
+            Control::MascotSquare => crate::mascot::Config::unpack(s.mascot).shape == 1,
+            c if Control::REACTS.contains(&c) => crate::mascot::Config::unpack(s.mascot).reacts(Control::REACTS.iter().position(|r| *r == c).unwrap_or(0)),
             Control::Notch => s.style == Style::Notch,
             Control::Pill => s.style == Style::Pill,
             Control::Celsius => !s.fahrenheit,
@@ -844,7 +926,19 @@ pub struct Motion {
     swells: [Spring; Control::ALL.len()],
 }
 
-const TOGGLES: [Control; 34] = [
+const TOGGLES: [Control; 46] = [
+    Control::MascotOn,
+    Control::MascotFollow,
+    Control::MascotSoft,
+    Control::MascotSquare,
+    Control::MascotReact0,
+    Control::MascotReact1,
+    Control::MascotReact2,
+    Control::MascotReact3,
+    Control::MascotReact4,
+    Control::MascotReact5,
+    Control::MascotReact6,
+    Control::MascotReact7,
     Control::QuietOn,
     Control::LauncherFiles,
     Control::HotkeySearch,
@@ -1159,7 +1253,7 @@ mod tests {
             top = top.max(m.tab.value).max(m.toggle(Control::Music));
             low = low.min(m.scale(Control::Quit));
         }
-        assert!(top <= 6.0 + 1e-3, "{top}");
+        assert!(top <= 7.0 + 1e-3, "{top}");
         assert!(low >= 0.97 - 1e-3, "{low}");
     }
 }

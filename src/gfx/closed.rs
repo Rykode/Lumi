@@ -12,6 +12,8 @@ const ICON_GAP: f32 = 4.0;
 const LINE_GAP: f32 = 3.0;
 /// The room under the block, at the size the notch is designed for; the top gets what is left.
 const BOTTOM_MARGIN: f32 = 9.0;
+/// The mascot's radius at its normal size.
+const MASCOT_R: f32 = 14.0;
 
 impl Gfx {
     /// `mid` and `top` are the notch's middle and top edge in DIPs, `pose` the clock's appear animation.
@@ -56,10 +58,18 @@ impl Gfx {
         };
 
         // The groups close together in a row in the middle, drawn at one size and scaled to fit the notch.
-        let total = block_w + weather.as_ref().map_or(0.0, |w| GAP + w.2);
+        // The mascot stands at the left, as wide as its face.
+        let mascot_cfg = crate::mascot::Config::unpack(settings.mascot);
+        let mascot = (mascot_cfg.on && !scene.island.mascot_hidden()).then(|| {
+            let mood = super::dashboard::mascot_ui::current_mood(scene.sensors.len());
+            let (expression, face) = crate::mascot::frame(&mood, &mascot_cfg, std::time::Instant::now());
+            (expression, face, MASCOT_R * f32::from(mascot_cfg.size) / 100.0)
+        });
+        let mascot_w = mascot.as_ref().map_or(0.0, |m| 1.7 * m.2 + GAP);
+        let total = mascot_w + block_w + weather.as_ref().map_or(0.0, |w| GAP + w.2);
         let k = (h / crate::island::CLOSED_HEIGHT).min(w / (total + 16.0));
         let pose = Pose { scale: pose.scale * k, ..pose };
-        let left = mid - total / 2.0;
+        let left = mid - total / 2.0 + mascot_w;
 
         self.set_pose_at(centre, pose);
         // The date over the time, each centred on the block, with a margin below it.
@@ -77,6 +87,10 @@ impl Gfx {
         self.text_at(&colon, time_font, time_ink, alpha, (px(start + hours_w), px(time_base)), Align::Left);
         self.text_at(&minutes, time_font, time_ink, alpha, (px(start + hours_w + colon_w), px(time_base)), Align::Left);
 
+        if let Some((expression, face, r)) = mascot {
+            let mid_y = block_top + block_h / 2.0;
+            self.mascot_face((px(left - GAP - 0.85 * r), px(mid_y)), px(r), &mascot_cfg, expression, &face, alpha);
+        }
         if let Some((report, temp, _)) = weather {
             let at = left + block_w + GAP;
             let glyph = Self::weather_glyph(weather::kind(report.code), report.is_day);
