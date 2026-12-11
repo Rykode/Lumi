@@ -1,5 +1,6 @@
 /// A card of the open notch's dashboard. `x` is measured from the notch's centre, `y` from its top.
 #[derive(Clone, Copy)]
+#[derive(Debug)]
 pub struct Card {
     pub x: f32,
     pub y: f32,
@@ -28,7 +29,14 @@ pub const DEFAULT_OPEN_W: f32 = 600.0;
 pub const OPEN_W_RANGE: (f32, f32) = (560.0, 650.0);
 // Per thread: everything that lays the island out runs on the interface thread, and tests stay apart.
 thread_local! {
+    /// Whether the plugins' tab is in the strip.
+    static PLUGIN_TAB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static OPEN_W: std::cell::Cell<f32> = const { std::cell::Cell::new(DEFAULT_OPEN_W) };
+}
+
+/// Shows or hides the plugins' tab.
+pub fn set_plugin_tab(on: bool) {
+    PLUGIN_TAB.set(on);
 }
 
 /// Sets the width of the open body (held to its range).
@@ -286,6 +294,8 @@ pub enum Hit {
     ClipAsk(usize),
     /// Copies the code in the newest answer of the chat on show.
     ChatCopy,
+    /// Installs the plugin in the newest answer.
+    ChatInstall,
     /// The Files page's Phone button, and the two buttons of its panel.
     /// The Phone page: its three views, the buttons of the pairing view, Clear, and a row with its buttons.
     PhoneView(u8),
@@ -299,6 +309,9 @@ pub enum Hit {
     /// The small cards beside the note on the dashboard: they open the calendar and the alerts.
     DashCalendar,
     DashAlerts,
+    /// A plugin page: the switch between pages in the header, and a button on the page (its place in the page).
+    PluginPage(usize),
+    PluginButton(usize),
     /// The Tasks page: the field to add one, Clear for the done ones, a row (ticks it) and its cross.
     TaskField,
     TaskClear,
@@ -368,7 +381,7 @@ const ROW_SLOTS: usize = 6;
 
 impl Target {
     const ROW_TOOLS_END: usize = 26 + ROW_SLOTS + Tool::ALL.len() + RowTool::ALL.len() * ROW_SLOTS;
-    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 7;
+    pub const COUNT: usize = Self::ROW_TOOLS_END + ROW_SLOTS + 8;
 
     pub fn index(self) -> usize {
         match self {
@@ -404,6 +417,7 @@ impl Target {
             Target::Floating(Floating::Page(Page::Chats)) => Self::ROW_TOOLS_END + ROW_SLOTS + 4,
             Target::Floating(Floating::Page(Page::Phone)) => Self::ROW_TOOLS_END + ROW_SLOTS + 5,
             Target::Floating(Floating::Page(Page::Tasks)) => Self::ROW_TOOLS_END + ROW_SLOTS + 6,
+            Target::Floating(Floating::Page(Page::Plugin)) => Self::ROW_TOOLS_END + ROW_SLOTS + 7,
         }
     }
 
@@ -502,6 +516,7 @@ impl Target {
             Hit::ChatGrip => Target::AgentCard,
             Hit::ClipAsk(i) => Target::RowTool(RowTool::Reveal, i),
             Hit::ChatCopy => Target::RowTool(RowTool::Copy, 1),
+            Hit::ChatInstall => Target::RowTool(RowTool::Reveal, 1),
             // The last slot of tools no list of rows reaches on this page, so no row lights with them.
             Hit::PhoneView(0) => Target::RowTool(RowTool::Reveal, 4),
             Hit::PhoneView(1) => Target::RowTool(RowTool::Copy, 5),
@@ -514,6 +529,8 @@ impl Target {
             Hit::PhoneReveal(i) => Target::RowTool(RowTool::Reveal, i.min(ROW_SLOTS - 1)),
             Hit::PhoneCopy(i) => Target::RowTool(RowTool::Copy, i.min(ROW_SLOTS - 1)),
             Hit::PhoneDelete(i) => Target::RowTool(RowTool::Delete, i.min(ROW_SLOTS - 1)),
+            Hit::PluginPage(i) => Target::RowTool(RowTool::Reveal, i.min(3)),
+            Hit::PluginButton(i) => Target::ClipRow(crate::kit::button_ordinal(i).min(ROW_SLOTS - 1)),
             Hit::DashCalendar => Target::RowTool(RowTool::Copy, 5),
             Hit::DashAlerts => Target::RowTool(RowTool::Pin, 5),
             Hit::TaskField => Target::AlertSearch,
@@ -539,10 +556,12 @@ pub enum Page {
     Phone,
     Chats,
     Tasks,
+    /// The pages plugins add, a tab only while some plugin has one.
+    Plugin,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [Page::Dashboard, Page::Calendar, Page::Alerts, Page::Clipboard, Page::Agents, Page::Files, Page::Phone, Page::Chats, Page::Tasks];
+    pub const ALL: [Page; 10] = [Page::Dashboard, Page::Calendar, Page::Alerts, Page::Clipboard, Page::Agents, Page::Files, Page::Phone, Page::Chats, Page::Tasks, Page::Plugin];
 
     /// The position of the page in the row of tabs, which is also where it sits while sliding.
     pub fn index(self) -> usize {
@@ -551,7 +570,13 @@ impl Page {
 
     /// The tabs in the strip, in order. Calendar and Alerts belong to Home, and Phone to Files: the cards on the
     /// dashboard and the buttons in the Files header open them.
-    pub const STRIP: [Page; 6] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Files, Page::Chats, Page::Tasks];
+    const STRIP: [Page; 6] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Files, Page::Chats, Page::Tasks];
+    const STRIP_WITH_PLUGINS: [Page; 7] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Files, Page::Chats, Page::Tasks, Page::Plugin];
+
+    /// The tabs there are now: the plugins' tab joins them while a plugin has a page.
+    pub fn strip() -> &'static [Page] {
+        if PLUGIN_TAB.get() { &Page::STRIP_WITH_PLUGINS } else { &Page::STRIP }
+    }
 
     /// Which tab of the strip lights up while this page is open.
     pub fn slot(self) -> usize {
@@ -562,6 +587,7 @@ impl Page {
             Page::Files | Page::Phone => 3,
             Page::Chats => 4,
             Page::Tasks => 5,
+            Page::Plugin => 6,
         }
     }
 
@@ -576,6 +602,7 @@ impl Page {
             Page::Chats => "Chats",
             Page::Phone => "Phone",
             Page::Tasks => "Tasks",
+            Page::Plugin => "Plugins",
         }
     }
 }
@@ -591,7 +618,7 @@ pub enum Floating {
 
 /// A page button: the tabs share the width of the top strip.
 pub fn tab(page: Page) -> Card {
-    let count = Page::STRIP.len() as f32;
+    let count = Page::strip().len() as f32;
     let gap = 4.0;
     let w = (2.0 * half() - gap * (count - 1.0)) / count;
     Card { x: -half() + page.slot() as f32 * (w + gap), y: EDGE, w, h: 36.0 }
@@ -612,11 +639,11 @@ pub fn slide() -> f32 {
 }
 
 impl Floating {
-    pub const ALL: [Floating; 8] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Files), Floating::Page(Page::Chats), Floating::Page(Page::Tasks), Floating::Settings, Floating::Update];
+    pub const ALL: [Floating; 9] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Files), Floating::Page(Page::Chats), Floating::Page(Page::Tasks), Floating::Page(Page::Plugin), Floating::Settings, Floating::Update];
 
     /// The buttons that are there: the update one only when there is an update.
     pub fn shown(update: bool) -> impl Iterator<Item = Floating> {
-        Floating::ALL.into_iter().filter(move |f| update || *f != Floating::Update)
+        Floating::ALL.into_iter().filter(move |f| (update || *f != Floating::Update) && (*f != Floating::Page(Page::Plugin) || Page::strip().contains(&Page::Plugin)))
     }
 
     /// Centre and radius, in DIPs from the notch's centre.
@@ -744,6 +771,11 @@ pub fn chat_copy() -> Card {
     let s = chat_status();
     Card { x: s.x + s.w - 130.0 - 8.0 - 76.0, y: s.y - 1.0, w: 76.0, h: 20.0 }
 }
+/// The Install button, left of Copy code, while the answer holds a plugin.
+pub fn chat_install() -> Card {
+    let c = chat_copy();
+    Card { x: c.x - 8.0 - 64.0, y: c.y, w: 64.0, h: c.h }
+}
 pub fn chat_input() -> Card {
     Card { x: -half() + 12.0, y: 14.0 + BAR + 172.0 + chat_extra(), w: 2.0 * half() - 24.0, h: 32.0 }
 }
@@ -798,6 +830,11 @@ pub fn phone_view_button(v: u8) -> Card {
     let x: f32 = WIDTHS.iter().take(v as usize).map(|w| w + 4.0).sum();
     Card { x: -half() + 86.0 + x, y: 14.0 + BAR + 8.0, w: WIDTHS[v as usize % 4], h: 28.0 }
 }
+/// The plugins' tab: one button per page in the header.
+pub fn plugin_switch(i: usize) -> Card {
+    Card { x: -half() + 96.0 + i as f32 * 94.0, y: 14.0 + BAR + 8.0, w: 90.0, h: 28.0 }
+}
+
 /// The Tasks page: the field that adds one sits between the title and Clear.
 pub fn task_field() -> Card {
     Card { x: -half() + 84.0, y: 14.0 + BAR + 8.0, w: 2.0 * half() - 84.0 - 94.0, h: 28.0 }
@@ -855,11 +892,14 @@ pub struct Shown {
     pub task_rows: usize,
     /// Whether a task is ticked, which is when Clear is drawn.
     pub task_done: bool,
+    /// How many plugin pages there are, while the plugins' page is open.
+    pub plugin_pages: usize,
     pub phone_on: bool,
     /// How many chats there are, for the chips of the Chats page.
     pub chats: usize,
     /// Whether the newest answer on the Chats page has code in it.
     pub chat_code: bool,
+    pub chat_plugin: bool,
     /// How many parked items are drawn.
     pub shelf_rows: usize,
     /// Whether the calendar page shows its connect buttons.
@@ -963,6 +1003,14 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
             }
         });
     }
+    if shown.page == Page::Plugin {
+        for i in 0..shown.plugin_pages.min(crate::kit::MAX_PAGES) {
+            if plugin_switch(i).contains(dx, dy) {
+                return Some(Hit::PluginPage(i));
+            }
+        }
+        return crate::kit::button_at(dx, dy).map(Hit::PluginButton);
+    }
     if shown.page == Page::Tasks {
         if task_field().contains(dx, dy) {
             return Some(Hit::TaskField);
@@ -982,6 +1030,9 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         });
     }
     if shown.page == Page::Chats {
+        if shown.chat_plugin && chat_install().contains(dx, dy) {
+            return Some(Hit::ChatInstall);
+        }
         if shown.chat_code && chat_copy().contains(dx, dy) {
             return Some(Hit::ChatCopy);
         }
@@ -1236,8 +1287,10 @@ mod tests {
         phone_rows: 0,
         task_rows: 0,
         task_done: false,
+        plugin_pages: 0,
         phone_on: false,
         chat_code: false,
+        chat_plugin: false,
         agent_reload: true,
         shelf_rows: 0,
         calendar_connect: false,
@@ -1324,8 +1377,8 @@ mod tests {
 
     #[test]
     fn six_tabs_share_the_strip_and_each_is_hit_where_it_is_drawn() {
-        assert_eq!(Page::ALL.len(), 9);
-        assert_eq!(Page::STRIP.len(), 6);
+        assert_eq!(Page::ALL.len(), 10);
+        assert_eq!(Page::strip().len(), 6);
         assert_eq!(Page::Alerts.label(), "Alerts");
         assert_eq!(Page::ALL[6], Page::Phone);
         assert_eq!(Page::ALL[8], Page::Tasks);
@@ -1333,13 +1386,13 @@ mod tests {
         // The calendar and the alerts light Home, the phone lights Files.
         assert_eq!((Page::Calendar.slot(), Page::Alerts.slot(), Page::Phone.slot()), (0, 0, Page::Files.slot()));
         assert_eq!(tab(Page::Calendar).x, tab(Page::Dashboard).x);
-        for pair in Page::STRIP.windows(2) {
+        for pair in Page::strip().windows(2) {
             let (a, b) = (tab(pair[0]), tab(pair[1]));
             assert!(a.x + a.w < b.x, "{:?} and {:?} do not overlap", pair[0], pair[1]);
         }
         let (first, last) = (tab(Page::Dashboard), tab(Page::Tasks));
         assert!((last.x + last.w) - first.x >= 2.0 * half() - 0.01, "together they span the width");
-        for page in Page::STRIP {
+        for page in Page::strip().iter().copied() {
             let t = tab(page);
             assert_eq!(hit(t.x + t.w / 2.0, t.y + t.h / 2.0, BOTH), Some(Hit::Floating(Floating::Page(page))), "{page:?}");
         }
@@ -1428,6 +1481,8 @@ mod tests {
 
     #[test]
     fn the_floating_buttons_and_the_clipboard_page_are_hit() {
+        // With a plugin page there is a seventh tab, and every button is hit where it is drawn.
+        set_plugin_tab(true);
         for f in Floating::ALL {
             let (cx, cy, _) = f.spot();
             assert_eq!(hit(cx, cy, BOTH), Some(Hit::Floating(f)));
@@ -1592,8 +1647,14 @@ mod tests {
             assert!(cx + r * BUBBLE_ROOM <= crate::island::CANVAS_W / 2.0, "{w}");
             for page in Page::ALL {
                 let t = tab(page);
-                assert!(t.x >= -half() - 0.01 && t.x + t.w <= half() + 0.01);
+                assert!(t.x >= -half() - 0.01 && t.x + t.w <= half() + 0.01 || page == Page::Plugin);
             }
+            set_plugin_tab(true);
+            for page in Page::strip().iter().copied() {
+                let t = tab(page);
+                assert!(t.x >= -half() - 0.01 && t.x + t.w <= half() + 0.01, "{page:?} at {w}");
+            }
+            set_plugin_tab(false);
         }
         set_open_width(DEFAULT_OPEN_W);
     }

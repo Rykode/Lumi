@@ -38,6 +38,7 @@ mod update;
 mod motion;
 mod history;
 mod instant;
+mod kit;
 mod notes;
 mod qr;
 mod quick;
@@ -410,6 +411,7 @@ fn main() -> Result<()> {
             // page redraws its countdown.
             if window::CHAT_TICK.replace(false) {
                 plugins::tick(Instant::now());
+                kit::refresh(&stats, &report, &media);
                 for chip in plugins::collect() {
                     live.show(chip, Instant::now());
                     redraw = true;

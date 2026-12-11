@@ -3,6 +3,7 @@ mod agents_ui;
 mod calendar_ui;
 mod files_ui;
 mod phone_ui;
+mod plugin_ui;
 mod dash_ui;
 mod tasks_ui;
 mod notes_ui;
@@ -108,6 +109,8 @@ impl Gfx {
         self.calendar_page(scene, calendar, if near(1.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
         let phone = Origin { mid: mid + (6.0 - page) * layout::slide(), ..home };
         self.phone_page(scene, phone, if near(6.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let plugins = Origin { mid: mid + (9.0 - page) * layout::slide(), ..home };
+        self.plugin_page(scene, plugins, if near(9.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
         let tasks = Origin { mid: mid + (8.0 - page) * layout::slide(), ..home };
         self.tasks_page(scene, tasks, if near(8.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
         if masked {

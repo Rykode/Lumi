@@ -38,6 +38,10 @@ pub struct Plugin {
 
 /// Reads one file: `key = value` lines, `#` for notes. None without a name and a command.
 pub fn parse(text: &str) -> Option<Plugin> {
+    // A file the chat made never runs a program, whatever was added to it afterwards.
+    if text.lines().any(|l| l.trim().to_lowercase().replace(' ', "") == "made_by=chat") {
+        return None;
+    }
     let (mut name, mut run, mut every, mut window) = (String::new(), String::new(), None, false);
     for line in text.trim_start_matches('\u{feff}').lines() {
         let line = line.trim();
@@ -76,6 +80,7 @@ pub fn open_folder() {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(dir.join("hello.lumi.example"), EXAMPLE);
     }
+    crate::kit::write_reference();
     unsafe {
         ShellExecuteW(None, w!("open"), &HSTRING::from(dir.as_os_str()), None, None, SW_SHOWNORMAL);
     }
@@ -161,6 +166,7 @@ pub fn refresh() {
             .collect();
         s.stamp = stamp;
     });
+    crate::kit::reload();
 }
 
 #[cfg(test)]
@@ -294,6 +300,13 @@ pub fn run_named(name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_the_chat_made_never_becomes_a_command() {
+        assert!(parse("name = a\nrun = cmd\n").is_some());
+        assert!(parse("made_by = chat\nname = a\nrun = cmd\n").is_none());
+        assert!(parse("name = a\nMade_By=Chat\nrun = cmd\n").is_none());
+    }
 
     #[test]
     fn a_file_needs_a_name_and_a_command() {

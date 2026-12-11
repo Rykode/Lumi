@@ -36,7 +36,7 @@ impl Gfx {
         self.text_at(&utf16(&sub), &fonts.side_text, ds::TEXT_3, a, o.at(x, calendar.y + 42.0), Align::Left);
 
         let count = crate::history::count();
-        let newest = crate::history::at(0).map(|e| e.notice.app);
+        let newest = crate::history::newest().map(|e| e.notice.app);
         let (title, sub) = (
             if count == 0 { "No alerts".to_string() } else { format!("{count} alert{}", if count == 1 { "" } else { "s" }) },
             if crate::quiet::snoozed() { "Snoozed".to_string() } else { newest.map_or_else(|| "Nothing new".to_string(), |app| format!("Latest from {app}")) },

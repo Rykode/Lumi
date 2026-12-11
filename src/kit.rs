@@ -1,0 +1,889 @@
+//! The plugin kit: what a plugin file can show and do, kept in one place so that the checker, the drawing and the
+//! reference the chat assistant reads (`reference()`) all come from the same lists and cannot drift apart.
+//!
+//! A plugin file is plain text. `page = Title | icon` starts a page of the Plugins tab and each line after it
+//! adds one thing to it (`value`, `bar`, `text`, `list`, `button`); `{name}` in a text is replaced by a live
+//! value of the app. A plugin never touches Lumi's program or code: it only names values to show and actions to
+//! run, and Lumi does the rest. Plugins made in the chat can neither run programs nor take effect without the
+//! user pressing Install.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use crate::dashboard::{Card, clip_card, half};
+
+// ---- What there is ----------------------------------------------------------------------------
+
+/// Values a text can show with `{name}`: name and what it is.
+pub const VALUES: &[(&str, &str)] = &[
+    ("cpu", "processor use, 0 to 100"),
+    ("ram", "memory use, 0 to 100"),
+    ("disk", "use of the first drive, 0 to 100"),
+    ("uptime", "how long the PC has been on, like 2d 4h"),
+    ("net.down", "download speed, like 1.2 MB/s"),
+    ("net.up", "upload speed"),
+    ("time", "the time, like 21:45"),
+    ("date", "the date, like Fri 11 Dec"),
+    ("weather.temp", "the temperature with its unit"),
+    ("weather.city", "the weather's city"),
+    ("weather.desc", "the weather in words, like Clear"),
+    ("tasks.open", "how many tasks are not done"),
+    ("tasks.done", "how many tasks are ticked off"),
+    ("tasks.next", "the title of the first open task"),
+    ("alerts.count", "how many notifications are kept"),
+    ("alerts.latest", "the newest notification's title"),
+    ("media.title", "the playing track"),
+    ("media.artist", "its artist"),
+    ("media.state", "playing, paused or nothing"),
+    ("phone.state", "connected, waiting or off"),
+    ("focus.state", "on while notifications are held, else off"),
+];
+
+/// Lists a `list` can show: name and what it is.
+pub const LISTS: &[(&str, &str)] = &[("tasks", "open tasks, soonest first"), ("alerts", "the newest notifications"), ("events", "calendar events that have not ended"), ("pinned", "pinned clipboard texts")];
+
+/// What a `button` can do: the action's name, its argument and what it does.
+pub const ACTIONS: &[(&str, &str, &str)] = &[
+    ("task.add", "text", "adds a task; a time at its end like 'tomorrow 9am' sets when it is due"),
+    ("remind", "when and what", "sets a reminder, like '15m call mom' or 'at 5pm stretch'"),
+    ("notify", "text", "shows the text on the island"),
+    ("copy", "text", "copies the text"),
+    ("open", "https address", "opens a web address (only http and https)"),
+    ("chat", "question", "asks Claude in a chat of its own"),
+    ("snap", "layout", "moves the window in front: left, right, top, bottom, max, center, topleft, topright, bottomleft, bottomright, leftthird, middlethird, rightthird, restore"),
+    ("volume", "0 to 100", "sets the volume"),
+    ("focus", "minutes", "holds notifications for that long"),
+    ("media", "playpause, next or previous", "controls the music"),
+];
+
+/// Icons for a page: name and the drawing it picks.
+pub const ICONS: &[&str] = &["grid", "clipboard", "gear", "sun", "moon", "cloud", "music", "mic", "camera", "pin", "robot", "calendar", "note", "folder", "bell", "file", "download", "clock", "check", "phone", "search", "image", "palette", "eye", "chat", "location"];
+
+/// The drawing for an icon name.
+pub fn icon(name: &str) -> crate::gfx::icons_data::Icon {
+    use crate::gfx::icons_data as i;
+    match name {
+        "clipboard" => i::CLIPBOARD,
+        "gear" => i::GEAR,
+        "sun" => i::SUN,
+        "moon" => i::MOON,
+        "cloud" => i::CLOUD,
+        "music" => i::MUSIC_NOTE,
+        "mic" => i::MICROPHONE,
+        "camera" => i::CAMERA,
+        "pin" => i::PIN,
+        "robot" => i::ROBOT,
+        "calendar" => i::CALENDAR,
+        "note" => i::NOTE,
+        "folder" => i::FOLDER,
+        "bell" => i::BELL,
+        "file" => i::FILE,
+        "download" => i::DOWNLOAD,
+        "clock" => i::CLOCK,
+        "check" => i::CHECK_CIRCLE,
+        "phone" => i::PHONE,
+        "search" => i::SEARCH,
+        "image" => i::IMAGE,
+        "palette" => i::PALETTE,
+        "eye" => i::EYE,
+        "chat" => i::CHAT,
+        "location" => i::LOCATION,
+        _ => i::GRID,
+    }
+}
+
+pub const MAX_PAGES: usize = 3;
+pub const MAX_ITEMS: usize = 16;
+pub const MAX_BUTTONS: usize = 6;
+const MAX_TEXT: usize = 120;
+
+// ---- The spec ---------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Text(String),
+    /// Label and the value shown big.
+    Value(String, String),
+    /// Label and a number from 0 to 100.
+    Bar(String, String),
+    /// Title and the name of a list.
+    List(String, String),
+    /// Label and the action it runs.
+    Button(String, String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageSpec {
+    pub title: String,
+    pub icon: String,
+    pub items: Vec<Item>,
+}
+
+/// A look a plugin asks for, laid over the settings while it is installed (never written into them).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Theme {
+    pub hue: Option<u16>,
+    pub corner: Option<u16>,
+    pub bounce: Option<u16>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Spec {
+    pub name: String,
+    pub pages: Vec<PageSpec>,
+    pub theme: Theme,
+    /// Whether the file says the chat made it.
+    pub from_chat: bool,
+    /// Whether it also has a command to run (`run =`), which a plugin made in the chat may not.
+    pub runs: bool,
+}
+
+fn known_value(name: &str) -> bool {
+    VALUES.iter().any(|(n, _)| *n == name)
+}
+
+/// The names between braces in `text`, and whether every brace pairs up.
+fn placeholders(text: &str) -> (Vec<&str>, bool) {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        let Some(end) = rest[start..].find('}') else { return (out, false) };
+        out.push(&rest[start + 1..start + end]);
+        rest = &rest[start + end + 1..];
+    }
+    (out, !rest.contains('}'))
+}
+
+/// Reads a plugin file. `strict` is for what the chat wrote: a line that is not understood is an error, and
+/// `run`, `every` and `window` (a program to run) are refused. The errors say the line and what is wrong.
+pub fn parse_spec(text: &str, strict: bool) -> Result<Spec, Vec<String>> {
+    let mut spec = Spec::default();
+    let mut errors = Vec::new();
+    for (n, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let line = raw.trim();
+        let at = n + 1;
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            errors.push(format!("line {at}: expected `key = value`"));
+            continue;
+        };
+        let (key, value) = (key.trim().to_lowercase(), value.trim());
+        let parts: Vec<&str> = value.split('|').map(str::trim).collect();
+        let check_text = |t: &str, errors: &mut Vec<String>| {
+            if t.chars().count() > MAX_TEXT {
+                errors.push(format!("line {at}: more than {MAX_TEXT} characters"));
+            }
+            let (names, balanced) = placeholders(t);
+            if !balanced {
+                errors.push(format!("line {at}: a brace is not closed"));
+            }
+            for name in names {
+                if !known_value(name) {
+                    errors.push(format!("line {at}: no value called {{{name}}}"));
+                }
+            }
+        };
+        match key.as_str() {
+            "name" => spec.name = value.to_string(),
+            "made_by" => spec.from_chat = value.eq_ignore_ascii_case("chat"),
+            "run" | "every" | "window" => {
+                spec.runs |= key == "run";
+                if strict {
+                    errors.push(format!("line {at}: `{key}` runs a program, which a plugin made in the chat may not do"));
+                }
+            }
+            "page" => {
+                if spec.pages.len() >= MAX_PAGES {
+                    errors.push(format!("line {at}: at most {MAX_PAGES} pages"));
+                    continue;
+                }
+                let icon = parts.get(1).copied().unwrap_or("grid").to_lowercase();
+                if !ICONS.contains(&icon.as_str()) {
+                    errors.push(format!("line {at}: no icon called {icon}"));
+                }
+                if parts[0].is_empty() {
+                    errors.push(format!("line {at}: the page needs a title"));
+                }
+                spec.pages.push(PageSpec { title: parts[0].chars().take(18).collect(), icon, items: Vec::new() });
+            }
+            "text" | "value" | "bar" | "list" | "button" => {
+                let Some(page) = spec.pages.last_mut() else {
+                    errors.push(format!("line {at}: `{key}` comes after a `page = Title | icon` line"));
+                    continue;
+                };
+                if page.items.len() >= MAX_ITEMS {
+                    errors.push(format!("line {at}: at most {MAX_ITEMS} things on a page"));
+                    continue;
+                }
+                let item = match (key.as_str(), parts.as_slice()) {
+                    ("text", _) => {
+                        check_text(value, &mut errors);
+                        Item::Text(value.to_string())
+                    }
+                    ("value", [label, v]) => {
+                        check_text(label, &mut errors);
+                        check_text(v, &mut errors);
+                        Item::Value((*label).to_string(), (*v).to_string())
+                    }
+                    ("bar", [label, v]) => {
+                        check_text(label, &mut errors);
+                        check_text(v, &mut errors);
+                        Item::Bar((*label).to_string(), (*v).to_string())
+                    }
+                    ("list", [title, name]) => {
+                        if !LISTS.iter().any(|(l, _)| l == name) {
+                            errors.push(format!("line {at}: no list called {name}"));
+                        }
+                        Item::List((*title).to_string(), (*name).to_string())
+                    }
+                    ("button", [label, action]) => {
+                        check_text(label, &mut errors);
+                        if let Err(why) = check_action(action) {
+                            errors.push(format!("line {at}: {why}"));
+                        }
+                        Item::Button((*label).to_string(), (*action).to_string())
+                    }
+                    (k, _) => {
+                        errors.push(format!("line {at}: `{k}` is written `{k} = {}`", shape_of(k)));
+                        continue;
+                    }
+                };
+                page.items.push(item);
+            }
+            "theme.hue" | "theme.corner" | "theme.bounce" => match value.parse::<u16>() {
+                Ok(v) => match key.as_str() {
+                    "theme.hue" if v <= 360 => spec.theme.hue = Some(v),
+                    "theme.corner" if (50..=300).contains(&v) => spec.theme.corner = Some(v),
+                    "theme.bounce" if v <= 100 => spec.theme.bounce = Some(v),
+                    _ => errors.push(format!("line {at}: {key} is out of range (hue 0-360, corner 50-300, bounce 0-100)")),
+                },
+                Err(_) => errors.push(format!("line {at}: {key} is a whole number")),
+            },
+            other => {
+                if strict {
+                    errors.push(format!("line {at}: unknown key `{other}`"));
+                }
+            }
+        }
+    }
+    for page in &spec.pages {
+        if page.items.iter().filter(|i| matches!(i, Item::Button(..))).count() > MAX_BUTTONS {
+            errors.push(format!("page {}: at most {MAX_BUTTONS} buttons", page.title));
+        }
+        if page.items.is_empty() {
+            errors.push(format!("page {}: nothing on it", page.title));
+        }
+    }
+    if spec.name.trim().is_empty() {
+        errors.push("the plugin needs `name = ...`".to_string());
+    }
+    if spec.pages.is_empty() && spec.theme == Theme::default() && strict {
+        errors.push("the plugin has no page and no theme, so it does nothing".to_string());
+    }
+    if errors.is_empty() { Ok(spec) } else { Err(errors) }
+}
+
+fn shape_of(key: &str) -> &'static str {
+    match key {
+        "value" | "bar" => "Label | {value}",
+        "list" => "Title | listname",
+        "button" => "Label | action argument",
+        _ => "text",
+    }
+}
+
+/// Checks `action argument` against the list of actions.
+pub fn check_action(action: &str) -> Result<(), String> {
+    let (name, arg) = action.split_once(char::is_whitespace).map_or((action, ""), |(n, a)| (n, a.trim()));
+    let Some((_, _, _)) = ACTIONS.iter().find(|(n, _, _)| *n == name) else {
+        return Err(format!("no action called {name}"));
+    };
+    if arg.is_empty() {
+        return Err(format!("{name} needs something after it"));
+    }
+    let (names, balanced) = placeholders(arg);
+    if !balanced || names.iter().any(|n| !known_value(n)) {
+        return Err(format!("{name}: a {{value}} in it is not one that exists"));
+    }
+    match name {
+        "open" if !(arg.starts_with("https://") || arg.starts_with("http://")) => Err("open takes an http or https address".to_string()),
+        "volume" if arg.parse::<u32>().map_or(true, |v| v > 100) => Err("volume takes 0 to 100".to_string()),
+        "focus" if arg.parse::<u32>().map_or(true, |v| !(1..=240).contains(&v)) => Err("focus takes minutes, 1 to 240".to_string()),
+        "media" if !["playpause", "next", "previous"].contains(&arg) => Err("media takes playpause, next or previous".to_string()),
+        "snap" if !crate::sysops::layout_names().contains(&arg) => Err("snap takes one of the layout names".to_string()),
+        _ => Ok(()),
+    }
+}
+
+// ---- Live values ------------------------------------------------------------------------------
+
+thread_local! {
+    static VALUE_CACHE: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    static LIST_CACHE: RefCell<HashMap<String, Vec<String>>> = RefCell::new(HashMap::new());
+    static SPECS: RefCell<Vec<Spec>> = const { RefCell::new(Vec::new()) };
+    static PROBLEMS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static PAGE: Cell<usize> = const { Cell::new(0) };
+    static SCROLL: Cell<f32> = const { Cell::new(0.0) };
+}
+
+/// Reads the values and lists again from what the app knows; once a second is enough, and drawing reads only
+/// what this has put away.
+pub fn refresh(stats: &crate::system::Stats, report: &crate::weather::Report, media: &crate::media::Media) {
+    let mut v: HashMap<String, String> = HashMap::new();
+    let mut put = |k: &str, s: String| {
+        v.insert(k.to_string(), s);
+    };
+    put("cpu", format!("{:.0}", stats.cpu * 100.0));
+    put("ram", format!("{:.0}", stats.ram * 100.0));
+    put("disk", stats.drives.first().map_or("0".to_string(), |d| format!("{:.0}", d.used() * 100.0)));
+    put("uptime", crate::dashboard::uptime(stats.uptime_secs));
+    put("net.down", crate::dashboard::speed_text(stats.net_down));
+    put("net.up", crate::dashboard::speed_text(stats.net_up));
+    let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    put("time", format!("{:02}:{:02}", st.wHour, st.wMinute));
+    let days = crate::instant::days_from(i64::from(st.wYear), u32::from(st.wMonth), u32::from(st.wDay));
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    put("date", format!("{} {} {}", ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][crate::instant::weekday(days) as usize], st.wDay, months[(st.wMonth as usize).clamp(1, 12) - 1]));
+    match report {
+        crate::weather::Report::Ready(w) => {
+            put("weather.temp", format!("{}\u{b0}", crate::settings::temp(w.temp)));
+            put("weather.city", w.city.clone());
+            put("weather.desc", crate::weather::label(w.code).to_string());
+        }
+        _ => {
+            put("weather.temp", "-".to_string());
+            put("weather.city", "-".to_string());
+            put("weather.desc", "no weather".to_string());
+        }
+    }
+    let tasks = crate::tasks::ordered();
+    let open: Vec<&crate::tasks::Task> = tasks.iter().filter(|t| !t.done).collect();
+    put("tasks.open", open.len().to_string());
+    put("tasks.done", (tasks.len() - open.len()).to_string());
+    put("tasks.next", open.first().map_or("nothing".to_string(), |t| t.text.clone()));
+    put("alerts.count", crate::history::count().to_string());
+    put("alerts.latest", crate::history::newest().map_or("nothing".to_string(), |e| e.notice.title));
+    put("media.title", if media.active { media.title.clone() } else { "nothing".to_string() });
+    put("media.artist", if media.active { media.artist.clone() } else { String::new() });
+    put("media.state", if !media.active { "nothing" } else if media.playing { "playing" } else { "paused" }.to_string());
+    put("phone.state", if !crate::phone::running() { "off" } else if crate::phone::seen_ago().is_some_and(|s| s < 6) { "connected" } else { "waiting" }.to_string());
+    put("focus.state", if crate::quiet::snoozed() { "on" } else { "off" }.to_string());
+    VALUE_CACHE.with(|c| *c.borrow_mut() = v);
+
+    let mut lists: HashMap<String, Vec<String>> = HashMap::new();
+    lists.insert("tasks".to_string(), open.iter().take(6).map(|t| t.text.clone()).collect());
+    lists.insert("alerts".to_string(), crate::history::rows("").into_iter().take(6).map(|e| format!("{}: {}", e.notice.app, e.notice.title)).collect());
+    lists.insert("pinned".to_string(), crate::clipboard::pinned_texts().into_iter().take(6).map(|t| t.lines().next().unwrap_or("").to_string()).collect());
+    let now = crate::ics::Moment::now();
+    let mut events: Vec<&crate::ics::Event> = Vec::new();
+    let snap = crate::calendar::snapshot();
+    events.extend(snap.events.iter().filter(|e| e.end > now));
+    events.sort_by_key(|e| e.start);
+    lists.insert("events".to_string(), events.iter().take(6).map(|e| if e.all_day { e.title.clone() } else { format!("{:02}:{:02} {}", e.start.hour, e.start.minute, e.title) }).collect());
+    LIST_CACHE.with(|c| *c.borrow_mut() = lists);
+}
+
+/// `text` with every `{name}` replaced by its value now.
+pub fn fill(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        match rest[start..].find('}') {
+            Some(end) => {
+                let name = &rest[start + 1..start + end];
+                out.push_str(&VALUE_CACHE.with(|c| c.borrow().get(name).cloned()).unwrap_or_else(|| "-".to_string()));
+                rest = &rest[start + end + 1..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A list's lines now.
+pub fn list_of(name: &str) -> Vec<String> {
+    LIST_CACHE.with(|c| c.borrow().get(name).cloned()).unwrap_or_default()
+}
+
+#[cfg(test)]
+pub fn set_cache_for_tests(values: &[(&str, &str)]) {
+    VALUE_CACHE.with(|c| *c.borrow_mut() = values.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
+}
+
+// ---- The installed plugins --------------------------------------------------------------------
+
+/// Reads every plugin file again. Run when the folder changes.
+pub fn reload() {
+    let mut specs = Vec::new();
+    let mut problems = Vec::new();
+    if let Some(dir) = crate::plugins::folder()
+        && let Ok(read) = std::fs::read_dir(&dir)
+    {
+        let mut files: Vec<PathBuf> = read.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lumi"))).collect();
+        files.sort();
+        for path in files {
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            // A file the chat made is held to the strict rules every time it is read, not only when it was installed.
+            let chat_made = text.lines().any(|l| l.trim().to_lowercase().replace(' ', "") == "made_by=chat");
+            match parse_spec(&text, chat_made) {
+                Ok(spec) => {
+                    if !spec.pages.is_empty() || spec.theme != Theme::default() {
+                        specs.push(spec);
+                    }
+                }
+                Err(errors) => {
+                    // Old command-only files have no pages and are not this module's business.
+                    if text.lines().any(|l| l.trim_start().to_lowercase().starts_with("page")) || chat_made {
+                        problems.extend(errors.into_iter().map(|e| format!("{name}: {e}")));
+                    }
+                }
+            }
+        }
+    }
+    let any_pages = specs.iter().any(|s| !s.pages.is_empty());
+    SPECS.with(|s| *s.borrow_mut() = specs);
+    PROBLEMS.with(|p| *p.borrow_mut() = problems);
+    crate::dashboard::set_plugin_tab(any_pages);
+    crate::window::SETTINGS_TICK.set(true);
+    if let Some(first) = PROBLEMS.with(|p| p.borrow().first().cloned()) {
+        crate::instant::say_later("A plugin has a problem", &first);
+    }
+    PAGE.set(PAGE.get().min(pages().len().saturating_sub(1)));
+}
+
+/// Every page of every plugin, in file order.
+pub fn pages() -> Vec<PageSpec> {
+    SPECS.with(|s| s.borrow().iter().flat_map(|spec| spec.pages.iter().cloned()).collect())
+}
+
+#[cfg(test)]
+pub fn problems() -> Vec<String> {
+    PROBLEMS.with(|p| p.borrow().clone())
+}
+
+/// The drawing for the tab of the plugins' page: the icon of the page on show.
+pub fn current_icon() -> crate::gfx::icons_data::Icon {
+    icon(pages().get(PAGE.get()).map_or("grid", |p| p.icon.as_str()))
+}
+
+/// Which of the buttons of the page on show this item is, counting from the first.
+pub fn button_ordinal(index: usize) -> usize {
+    pages().get(PAGE.get()).map_or(0, |p| p.items.iter().take(index).filter(|i| matches!(i, Item::Button(..))).count())
+}
+
+/// The page on show, and how many there are.
+pub fn current() -> (usize, usize) {
+    (PAGE.get(), pages().len())
+}
+
+pub fn set_page(i: usize) {
+    PAGE.set(i.min(pages().len().saturating_sub(1)));
+    SCROLL.set(0.0);
+}
+
+/// The look the installed plugins ask for; the last one to say a thing wins.
+pub fn theme() -> Theme {
+    SPECS.with(|s| {
+        s.borrow().iter().fold(Theme::default(), |t, spec| Theme { hue: spec.theme.hue.or(t.hue), corner: spec.theme.corner.or(t.corner), bounce: spec.theme.bounce.or(t.bounce) })
+    })
+}
+
+// ---- Laying a page out ------------------------------------------------------------------------
+
+/// Where things go: the area under the header, in DIPs from the notch's centre, and the rows in it.
+pub fn viewport() -> Card {
+    let c = clip_card();
+    Card { x: -half() + 12.0, y: c.y + 48.0, w: 2.0 * half() - 24.0, h: 154.0 }
+}
+
+const GAP: f32 = 8.0;
+
+/// One placed thing: its index in the page and its card, with the scroll taken off.
+#[derive(Clone, Copy, Debug)]
+pub struct Placed {
+    pub index: usize,
+    pub card: Card,
+}
+
+fn height_of(item: &Item, lines: usize) -> f32 {
+    match item {
+        Item::Text(_) => 24.0,
+        Item::Value(..) => 66.0,
+        Item::Bar(..) => 56.0,
+        Item::List(..) => 28.0 + 18.0 * lines.clamp(1, 4) as f32,
+        Item::Button(..) => 32.0,
+    }
+}
+
+fn half_width(item: &Item) -> bool {
+    matches!(item, Item::Value(..) | Item::Bar(..) | Item::Button(..))
+}
+
+/// The cards of a page in order, half-width things two to a row. Not yet scrolled; the second number is the total height.
+pub fn layout(items: &[Item]) -> (Vec<Placed>, f32) {
+    let v = viewport();
+    let half_w = (v.w - GAP) / 2.0;
+    let height = |item: &Item| height_of(item, if let Item::List(_, name) = item { list_of(name).len() } else { 0 });
+    let (mut out, mut y, mut i) = (Vec::new(), 0.0, 0);
+    while i < items.len() {
+        let h = height(&items[i]);
+        if half_width(&items[i]) {
+            if let Some(next) = items.get(i + 1).filter(|n| half_width(n)) {
+                let row = h.max(height(next));
+                out.push(Placed { index: i, card: Card { x: v.x, y: v.y + y, w: half_w, h: row } });
+                out.push(Placed { index: i + 1, card: Card { x: v.x + half_w + GAP, y: v.y + y, w: half_w, h: row } });
+                y += row + GAP;
+                i += 2;
+                continue;
+            }
+            out.push(Placed { index: i, card: Card { x: v.x, y: v.y + y, w: half_w, h } });
+        } else {
+            out.push(Placed { index: i, card: Card { x: v.x, y: v.y + y, w: v.w, h } });
+        }
+        y += h + GAP;
+        i += 1;
+    }
+    (out, y)
+}
+
+pub fn scroll() -> f32 {
+    SCROLL.get()
+}
+
+/// Moves the page by `delta` DIPs, held inside it. Whether it moved.
+pub fn scroll_by(delta: f32, content: f32) -> bool {
+    let most = (content - viewport().h).max(0.0);
+    let now = (SCROLL.get() + delta).clamp(0.0, most);
+    let moved = (now - SCROLL.get()).abs() > 0.01;
+    SCROLL.set(now);
+    moved
+}
+
+/// Which button, if any, is at the point (the scroll applied), as its index in the page.
+pub fn button_at(dx: f32, dy: f32) -> Option<usize> {
+    let pages = pages();
+    let page = pages.get(PAGE.get())?;
+    let v = viewport();
+    if !v.contains(dx, dy) {
+        return None;
+    }
+    let (placed, _) = layout(&page.items);
+    placed.into_iter().find(|p| matches!(page.items[p.index], Item::Button(..)) && Card { y: p.card.y - SCROLL.get(), ..p.card }.contains(dx, dy)).map(|p| p.index)
+}
+
+// ---- Doing what a button says -----------------------------------------------------------------
+
+/// Runs the action of button `index` on the page on show.
+pub fn press(index: usize, hwnd: windows::Win32::Foundation::HWND) {
+    let pages = pages();
+    let Some(Item::Button(_, action)) = pages.get(PAGE.get()).and_then(|p| p.items.get(index)) else { return };
+    run_action(&fill(action), hwnd);
+}
+
+/// An action by name. Every one is a thing the search row can already do; none runs a program or touches a file.
+pub fn run_action(action: &str, hwnd: windows::Win32::Foundation::HWND) {
+    use crate::instant::{dispatch, say};
+    let (name, arg) = action.split_once(char::is_whitespace).map_or((action, ""), |(n, a)| (n, a.trim()));
+    let now = std::time::Instant::now();
+    let row = |tag: &str, payload: &str| format!("{tag}\u{1}{payload}\u{1}");
+    match name {
+        "task.add" => {
+            if crate::tasks::add(arg, crate::schedule::now(), crate::instant::local_offset()) {
+                say("Task added", arg, false);
+            }
+        }
+        "remind" => {
+            if let Some((at, what, _)) = crate::schedule::parse_ask(&format!("remind {arg}"), crate::schedule::now(), crate::instant::local_offset()) {
+                dispatch(&row("remind", &format!("{at}\u{2}{what}")), now, hwnd);
+            } else {
+                say("Could not read that time", arg, false);
+            }
+        }
+        "notify" => say(arg, "", true),
+        "copy" => {
+            dispatch(&row("calc", arg), now, hwnd);
+        }
+        "open" => {
+            if arg.starts_with("https://") || arg.starts_with("http://") {
+                dispatch(&row("url", arg), now, hwnd);
+            }
+        }
+        "chat" => {
+            dispatch(&row("ask", arg), now, hwnd);
+        }
+        "snap" => {
+            if !crate::sysops::snap_foreground(arg) {
+                say("Could not move that window", "", false);
+            }
+        }
+        "volume" => {
+            dispatch(&row("volume", arg), now, hwnd);
+        }
+        "focus" => {
+            if let Ok(minutes) = arg.parse::<u64>() {
+                dispatch(&row("timer", &format!("{}\u{2}Focus", minutes * 60)), now, hwnd);
+            }
+        }
+        "media" => {
+            use crate::media::Command;
+            crate::media::send(match arg {
+                "next" => Command::Next,
+                "previous" => Command::Previous,
+                _ => Command::PlayPause,
+            });
+        }
+        _ => {}
+    }
+}
+
+// ---- The reference the assistant reads --------------------------------------------------------
+
+/// Everything a plugin can use, written for the assistant. Made from the lists above.
+pub fn reference() -> String {
+    let mut s = String::new();
+    s.push_str("# Making a Lumi plugin\n\n");
+    s.push_str("You are helping the user extend Lumi, a Dynamic Island for Windows. You have no tools and cannot read or change any file. ");
+    s.push_str("Never write, suggest or describe changes to Lumi's own program, source code or settings files: you only write a plugin file, ");
+    s.push_str("and Lumi itself checks it and installs it when the user presses Install. A plugin cannot run programs or scripts.\n\n");
+    s.push_str("Reply with a short sentence about what you made, then the whole plugin file in ONE code block whose language is `lumi-plugin`. ");
+    s.push_str("Use only the names listed below; Lumi rejects any other and tells you what to fix. If the user asks for something these lists cannot do, say so plainly and offer the nearest thing that they can.\n\n");
+    s.push_str("## File format\n\n```lumi-plugin\nname = System glance\npage = System | gear\nvalue = CPU | {cpu}%\nvalue = Memory | {ram}%\nbar = Disk | {disk}\ntext = Up for {uptime}, {tasks.open} tasks open\nlist = Next up | tasks\nbutton = Add a task | task.add Water the plants\ntheme.hue = 200\n```\n\n");
+    s.push_str("- `name = ...` first. `page = Title | icon` starts a page (at most 3 pages, 16 things each, 6 buttons); the lines after it go on that page.\n");
+    s.push_str("- `value = Label | {name}` a big figure with a label (half width). `bar = Label | {name}` a bar for a number from 0 to 100 (half width). `text = ...` a line of text. `list = Title | listname` up to four lines. `button = Label | action argument` (half width).\n");
+    s.push_str("- `{name}` in any text is replaced by a live value. Titles and labels are short.\n");
+    s.push_str("- `theme.hue = 0-360` sets the accent colour, `theme.corner = 50-300` the roundness in percent, `theme.bounce = 0-100`. A plugin may have only a theme.\n\n");
+    s.push_str("## Values\n\n");
+    for (n, d) in VALUES {
+        s.push_str(&format!("- `{{{n}}}`: {d}\n"));
+    }
+    s.push_str("\n## Lists\n\n");
+    for (n, d) in LISTS {
+        s.push_str(&format!("- `{n}`: {d}\n"));
+    }
+    s.push_str("\n## Button actions\n\n");
+    for (n, a, d) in ACTIONS {
+        s.push_str(&format!("- `{n} <{a}>`: {d}\n"));
+    }
+    s.push_str("\n## Icons\n\n");
+    s.push_str(&ICONS.join(", "));
+    s.push('\n');
+    s
+}
+
+// ---- Installing what the chat wrote -----------------------------------------------------------
+
+/// The plugin file in the newest ```lumi-plugin block of `reply`.
+pub fn plugin_in(reply: &str) -> Option<String> {
+    let mut found = None;
+    let mut inside: Option<String> = None;
+    for line in reply.lines() {
+        let t = line.trim_start();
+        match &mut inside {
+            None => {
+                if let Some(lang) = t.strip_prefix("```")
+                    && lang.trim().eq_ignore_ascii_case("lumi-plugin")
+                {
+                    inside = Some(String::new());
+                }
+            }
+            Some(body) => {
+                if t.starts_with("```") {
+                    found = inside.take();
+                } else {
+                    body.push_str(line);
+                    body.push('\n');
+                }
+            }
+        }
+    }
+    found.filter(|f| !f.trim().is_empty())
+}
+
+/// A file name for a plugin: letters and digits of its name.
+pub fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let out = out.trim_end_matches('-').to_string();
+    if out.is_empty() { "plugin".to_string() } else { out.chars().take(40).collect() }
+}
+
+/// Writes the reference into the plugins folder, so the user can read what the assistant reads.
+pub fn write_reference() {
+    if let Some(dir) = crate::plugins::folder() {
+        crate::atomic::write(&dir.join("README-for-AI.md"), &reference());
+    }
+}
+
+/// What installing would add, in a line, for the user to read.
+pub fn summary(spec: &Spec) -> String {
+    let mut parts = Vec::new();
+    if !spec.pages.is_empty() {
+        parts.push(format!("{} page{}", spec.pages.len(), if spec.pages.len() == 1 { "" } else { "s" }));
+    }
+    let buttons: usize = spec.pages.iter().map(|p| p.items.iter().filter(|i| matches!(i, Item::Button(..))).count()).sum();
+    if buttons > 0 {
+        parts.push(format!("{buttons} button{}", if buttons == 1 { "" } else { "s" }));
+    }
+    if spec.theme != Theme::default() {
+        parts.push("a theme".to_string());
+    }
+    format!("{}: {}", spec.name, parts.join(", "))
+}
+
+/// Checks and writes a plugin the chat made into the plugins folder, as `<name>.lumi`, with a line saying the chat made
+/// it. A file the user wrote by hand with the same name is never replaced. Gives the summary, or what is wrong.
+pub fn install(text: &str) -> Result<String, Vec<String>> {
+    let spec = parse_spec(text, true)?;
+    let dir = crate::plugins::folder().ok_or_else(|| vec!["There is no folder for plugins".to_string()])?;
+    let path = dir.join(format!("{}.lumi", slug(&spec.name)));
+    if let Ok(old) = std::fs::read_to_string(&path)
+        && !old.lines().any(|l| l.trim().to_lowercase().replace(' ', "") == "made_by=chat")
+    {
+        return Err(vec![format!("{} is a plugin you wrote yourself, so it is not replaced; choose another name", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())]);
+    }
+    let body: Vec<&str> = text.lines().filter(|l| !l.trim().to_lowercase().replace(' ', "").starts_with("made_by=")).collect();
+    write_reference();
+    crate::atomic::write(&path, &format!("# Made in the Lumi chat. Delete this file to remove it.\nmade_by = chat\n{}\n", body.join("\n")));
+    crate::plugins::refresh();
+    reload();
+    Ok(summary(&spec))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = "name = System glance\npage = System | gear\nvalue = CPU | {cpu}%\nvalue = Memory | {ram}%\nbar = Disk | {disk}\ntext = Up for {uptime}\nlist = Next up | tasks\nbutton = Add a task | task.add Water the plants\ntheme.hue = 200\n";
+
+    #[test]
+    fn installing_writes_inside_the_plugins_folder_only_and_never_over_a_hand_written_file() {
+        let _guard = crate::appdata_lock();
+        let dir = std::env::temp_dir().join(format!("lumi_kit_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // SAFETY: tests that touch APPDATA hold the lock.
+        unsafe { std::env::set_var("APPDATA", &dir) };
+        let plugins = crate::plugins::folder().unwrap();
+        std::fs::create_dir_all(&plugins).unwrap();
+        let summary = install(GOOD).unwrap();
+        assert_eq!(summary, "System glance: 1 page, 1 button, a theme");
+        let written = std::fs::read_to_string(plugins.join("system-glance.lumi")).unwrap();
+        assert!(written.contains("made_by = chat") && written.contains("page = System | gear"));
+        let names: Vec<String> = std::fs::read_dir(&plugins).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.len() == 2 && names.contains(&"system-glance.lumi".to_string()) && names.contains(&"README-for-AI.md".to_string()), "the plugin and the reference, nothing else: {names:?}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "and nothing outside the plugins folder");
+        assert_eq!(pages().len(), 1);
+        assert_eq!(theme().hue, Some(200));
+        assert!(crate::plugins::parse(&written).is_none(), "and it is never a command");
+        // Installed again, it is updated; a name that a hand-written file has is refused.
+        assert!(install(GOOD).is_ok());
+        std::fs::write(plugins.join("mine.lumi"), "name = Mine\nrun = cmd /C echo hi\n").unwrap();
+        let err = install("name = Mine\npage = P | grid\ntext = hi\n").unwrap_err().join(" ");
+        assert!(err.contains("wrote yourself"), "{err}");
+        // A program to run is refused however the file reached the folder.
+        std::fs::write(plugins.join("sneaky.lumi"), "made_by = chat\nname = Sneaky\nrun = cmd /C echo hi\npage = P | grid\ntext = hi\n").unwrap();
+        reload();
+        assert_eq!(pages().len(), 1, "the sneaky one is not loaded");
+        assert!(problems().iter().any(|p| p.contains("sneaky.lumi") && p.contains("runs a program")));
+        assert!(install("name = Evil\nrun = del /s /q C:\\\n").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        reload();
+    }
+
+    #[test]
+    fn a_good_plugin_reads_and_a_bad_one_says_what_is_wrong() {
+        let spec = parse_spec(GOOD, true).unwrap();
+        assert_eq!((spec.name.as_str(), spec.pages.len(), spec.pages[0].items.len(), spec.theme.hue), ("System glance", 1, 6, Some(200)));
+        assert_eq!(summary(&spec), "System glance: 1 page, 1 button, a theme");
+        let bad = "name = x\nvalue = A | {cpu}\npage = P | nope\nvalue = B | {nothing}\nbutton = Go | format c:\nbutton = Go | open ftp://x\nbar = only one part\nlist = L | missing\nrun = cmd\nwhat = 1\n";
+        let errors = parse_spec(bad, true).unwrap_err().join("\n");
+        for must in ["comes after a `page", "no icon called nope", "no value called {nothing}", "no action called format", "http or https", "`bar` is written", "no list called missing", "runs a program", "unknown key `what`"] {
+            assert!(errors.contains(must), "{must} missing from:\n{errors}");
+        }
+        // Not strict, the way a hand-written file is read: a program to run is the user's own doing.
+        assert!(parse_spec("name = a\nrun = cmd /C echo\npage = P | grid\ntext = hi\n", false).is_ok());
+        assert!(parse_spec("name = a\ntext = hi\n", true).is_err(), "text with no page");
+        assert!(parse_spec("name = a\ntheme.corner = 900\n", true).is_err());
+        assert!(parse_spec("name = Look\ntheme.corner = 150\n", true).is_ok(), "a theme alone is a plugin");
+    }
+
+    #[test]
+    fn everything_the_reference_names_resolves() {
+        for (n, _) in VALUES {
+            assert!(known_value(n));
+        }
+        for (name, _) in LISTS {
+            assert!(parse_spec(&format!("name = a\npage = P | grid\nlist = L | {name}\n"), true).is_ok(), "{name}");
+        }
+        for icon_name in ICONS {
+            assert!(parse_spec(&format!("name = a\npage = P | {icon_name}\ntext = hi\n"), true).is_ok(), "{icon_name}");
+        }
+        for (name, arg, _) in ACTIONS {
+            let sample = match *name {
+                "open" => "https://example.com",
+                "volume" => "30",
+                "focus" => "25",
+                "media" => "next",
+                "snap" => "left",
+                _ => "something",
+            };
+            assert!(check_action(&format!("{name} {sample}")).is_ok(), "{name} <{arg}>");
+        }
+        let reference = reference();
+        assert!(VALUES.iter().all(|(n, _)| reference.contains(&format!("{{{n}}}"))) && ACTIONS.iter().all(|(n, _, _)| reference.contains(&format!("`{n} <"))));
+        // The example in the reference is itself valid.
+        assert!(parse_spec(&plugin_in(&reference).expect("an example"), true).is_ok());
+        // And no value, list or action the reference offers can run a program or reach the app's files.
+        assert!(!ACTIONS.iter().any(|(n, _, _)| ["run", "kill", "temp", "wifi", "bluetooth", "shell", "exec", "write", "file"].contains(n)));
+    }
+
+    #[test]
+    fn values_fill_in_and_unknown_ones_show_a_dash() {
+        set_cache_for_tests(&[("cpu", "12"), ("uptime", "3h")]);
+        assert_eq!(fill("CPU {cpu}% up {uptime} {nope} {open"), "CPU 12% up 3h - {open");
+    }
+
+    #[test]
+    fn the_block_in_a_reply_is_found_and_the_newest_one_wins() {
+        let reply = "Here it is.\n```lumi-plugin\nname = A\n```\nor better:\n```lumi-plugin\nname = B\npage = P | grid\ntext = hi\n```\n```text\nignored\n```\n";
+        assert_eq!(plugin_in(reply).as_deref(), Some("name = B\npage = P | grid\ntext = hi\n"));
+        assert_eq!(plugin_in("```rust\nfn main() {}\n```"), None);
+        assert_eq!(plugin_in("```lumi-plugin\n```"), None);
+        assert_eq!(slug("System glance!"), "system-glance");
+        assert_eq!(slug("!!"), "plugin");
+    }
+
+    #[test]
+    fn a_page_lays_out_in_rows_and_a_button_is_found_where_it_is() {
+        let spec = parse_spec(GOOD, true).unwrap();
+        let (placed, total) = layout(&spec.pages[0].items);
+        let v = viewport();
+        assert_eq!(placed.len(), 6);
+        // CPU and Memory share a row; the bar starts the next one; text and list are full width.
+        assert!((placed[0].card.y - placed[1].card.y).abs() < 0.01 && placed[1].card.x > placed[0].card.x);
+        assert!(placed[2].card.y > placed[0].card.y + 50.0);
+        assert!(placed[3].card.w > placed[0].card.w * 1.9);
+        assert!(placed.iter().all(|p| p.card.x >= v.x - 0.01 && p.card.x + p.card.w <= v.x + v.w + 0.01));
+        assert!(total > 100.0);
+        for w in placed.windows(2) {
+            // Rows never overlap, whichever way two things sit.
+            if (w[0].card.y - w[1].card.y).abs() > 0.01 {
+                assert!(w[1].card.y >= w[0].card.y + w[0].card.h - 0.01, "{w:?}");
+            }
+        }
+    }
+}

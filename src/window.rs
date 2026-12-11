@@ -555,9 +555,11 @@ fn live_hit(x: i32, y: i32) -> Option<Hit> {
             phone_rows: if i.page != dashboard::Page::Phone { 0 } else if PHONE_VIEW.get() == 0 { { let n = crate::phone::kept().len(); n - crate::phone::first_row(n, dashboard::CLIP_ROWS) }.min(dashboard::CLIP_ROWS) } else { let n = crate::phone::outgoing().len(); n - crate::phone::first_row(n, dashboard::CLIP_ROWS) }.min(dashboard::CLIP_ROWS),
             phone_on: crate::phone::running(),
             task_rows: if i.page == dashboard::Page::Tasks { let n = crate::tasks::ordered().len(); (n - crate::tasks::first_row(n, dashboard::CLIP_ROWS)).min(dashboard::CLIP_ROWS) } else { 0 },
+            plugin_pages: if i.page == dashboard::Page::Plugin { crate::kit::pages().len() } else { 0 },
             task_done: i.page == dashboard::Page::Tasks && crate::tasks::done_count() > 0,
             chats: if i.page == dashboard::Page::Chats { crate::chats::count() } else { 0 },
             chat_code: i.page == dashboard::Page::Chats && crate::chats::code_on_show().is_some(),
+            chat_plugin: i.page == dashboard::Page::Chats && crate::chats::plugin_on_show().is_some(),
             agent_reload: i.page == dashboard::Page::Agents
                 && crate::settings::get().claude_limits
                 && crate::agents::snapshot().is_some_and(|s| s.visible().get(i.agent).is_some_and(|r| r.provider == crate::agents::Provider::ClaudeCode)),
@@ -1276,6 +1278,14 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         Some(Hit::LaunchField) => begin_typing(hwnd, Field::Launch),
                         Some(Hit::AlertSearch) => begin_typing(hwnd, Field::Alerts),
                         Some(Hit::ChatInput) => begin_typing(hwnd, Field::Chat),
+                        Some(Hit::PluginPage(i)) => {
+                            crate::kit::set_page(i);
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::PluginButton(i)) => {
+                            crate::kit::press(i, hwnd);
+                            TYPING_TICK.set(true);
+                        }
                         Some(Hit::TaskField) => begin_typing(hwnd, Field::Tasks),
                         Some(Hit::TaskClear) => {
                             crate::tasks::clear_done();
@@ -1290,20 +1300,24 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             TYPING_TICK.set(true);
                         }
                         Some(Hit::PhoneView(0)) => {
+                            end_typing(hwnd);
                             with_island(|i| i.page = dashboard::Page::Files);
                             TYPING_TICK.set(true);
                         }
                         Some(Hit::PhoneView(v)) => {
+                            end_typing(hwnd);
                             PHONE_VIEW.set(v - 1);
                             crate::phone::scroll_by(-10_000, 0, 0);
                             with_island(|i| i.page = dashboard::Page::Phone);
                             TYPING_TICK.set(true);
                         }
                         Some(Hit::DashCalendar) => {
+                            end_typing(hwnd);
                             with_island(|i| i.page = dashboard::Page::Calendar);
                             CALENDAR_TICK.set(true);
                         }
                         Some(Hit::DashAlerts) => {
+                            end_typing(hwnd);
                             with_island(|i| i.page = dashboard::Page::Alerts);
                             TYPING_TICK.set(true);
                         }
@@ -1333,6 +1347,24 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                         }
                         Some(Hit::PhoneNewCode) => {
                             crate::phone::new_pairing();
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::ChatInstall) => {
+                            if let Some(text) = crate::chats::plugin_on_show() {
+                                match crate::kit::install(&text) {
+                                    Ok(summary) => {
+                                        crate::instant::say("Plugin installed", &summary, true);
+                                        if !crate::kit::pages().is_empty() {
+                                            with_island(|i| i.page = dashboard::Page::Plugin);
+                                        }
+                                    }
+                                    Err(errors) => {
+                                        // What is wrong goes back to the assistant, which can send the file again.
+                                        let list: Vec<String> = errors.iter().take(8).map(|e| format!("- {e}")).collect();
+                                        crate::chats::send(&format!("Lumi could not install that plugin:\n{}\nFix these and send the whole plugin file again in one lumi-plugin block.", list.join("\n")));
+                                    }
+                                }
+                            }
                             TYPING_TICK.set(true);
                         }
                         Some(Hit::ChatCopy) => {
@@ -1492,6 +1524,13 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             SHELF_TICK.set(true);
                             moved
                         }
+                        dashboard::Page::Plugin => {
+                            let pages = crate::kit::pages();
+                            let content = pages.get(crate::kit::current().0).map_or(0.0, |p| crate::kit::layout(&p.items).1);
+                            let moved = crate::kit::scroll_by(step as f32 * 40.0, content);
+                            TYPING_TICK.set(true);
+                            moved
+                        }
                         dashboard::Page::Tasks => {
                             let count = crate::tasks::ordered().len();
                             let moved = crate::tasks::scroll_by(step, count, dashboard::CLIP_ROWS);
@@ -1528,9 +1567,13 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     let moved = with_island(|i| {
                         // The wheel goes tab to tab: from the calendar it goes on from Home, from the phone from Files.
                         let at = i.page.slot() as i32;
-                        let to = (at + step).clamp(0, dashboard::Page::STRIP.len() as i32 - 1);
-                        i.page = dashboard::Page::STRIP[to as usize];
-                        to != at
+                        let strip = dashboard::Page::strip();
+                        // From a page that belongs to a tab (the calendar, the phone), up goes to the tab's own page first.
+                        let child = strip.get(at as usize).is_some_and(|p| *p != i.page);
+                        let to = if child && step < 0 { at } else { (at + step).clamp(0, strip.len() as i32 - 1) };
+                        let was = i.page;
+                        i.page = strip[to as usize];
+                        i.page != was
                     });
                     if moved {
                         WHEEL_PAGE_AT.set(Some(Instant::now()));

@@ -423,11 +423,31 @@ pub fn get() -> Settings {
     if let Some(draft) = DRAFT.get() {
         return draft;
     }
+    with_theme(raw(), crate::kit::theme())
+}
+
+/// The settings as saved, without what an installed theme plugin lays over them.
+fn raw() -> Settings {
     CURRENT.get().unwrap_or_else(|| {
         let loaded = load();
         CURRENT.set(Some(loaded));
         loaded
     })
+}
+
+/// `s` with the look a theme plugin asks for laid over it. Only what it names changes, and nothing is saved.
+fn with_theme(mut s: Settings, theme: crate::kit::Theme) -> Settings {
+    if let Some(hue) = theme.hue {
+        s.theme = 8;
+        s.hue = hue.clamp(range::HUE.0, range::HUE.1);
+    }
+    if let Some(corner) = theme.corner {
+        s.corner = corner.clamp(range::CORNER.0, range::CORNER.1);
+    }
+    if let Some(bounce) = theme.bounce {
+        s.bounce = bounce.clamp(range::BOUNCE.0, range::BOUNCE.1);
+    }
+    s
 }
 
 /// Runs `draw` with `draft` standing in for the settings, so a preview shows what has not been saved yet.
@@ -440,7 +460,7 @@ pub fn with_draft<R>(draft: Settings, draw: impl FnOnce() -> R) -> R {
 
 /// Changes the settings in memory only, for a command-line override.
 pub fn set_for_session(change: impl FnOnce(&mut Settings)) {
-    let before = get();
+    let before = raw();
     let mut s = before;
     change(&mut s);
     if s.style != before.style && SAVED_STYLE.get().is_none() {
@@ -451,7 +471,7 @@ pub fn set_for_session(change: impl FnOnce(&mut Settings)) {
 
 /// Changes and saves the settings, and tells the main loop to apply them.
 pub fn update(change: impl FnOnce(&mut Settings)) {
-    let before = get();
+    let before = raw();
     let mut s = before;
     change(&mut s);
     if s != before {
@@ -481,6 +501,17 @@ pub fn wind(kmh: u32) -> (u32, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theme_plugin_changes_what_is_read_but_never_what_is_saved() {
+        let theme = crate::kit::Theme { hue: Some(280), corner: Some(150), bounce: None };
+        let base = Settings::default();
+        let themed = with_theme(base, theme);
+        assert_eq!((themed.theme, themed.hue, themed.corner, themed.bounce), (8, 280, 150, base.bounce));
+        assert_eq!(with_theme(base, crate::kit::Theme::default()), base);
+        // What the file says is not touched by it.
+        assert_eq!(base.to_text(), Settings::default().to_text());
+    }
 
     #[test]
     fn the_old_default_width_moves_up_and_a_chosen_one_stays_inside_the_range() {

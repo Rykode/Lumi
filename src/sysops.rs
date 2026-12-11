@@ -78,6 +78,16 @@ fn describe(name: &str) -> &'static str {
     }
 }
 
+/// The names a layout goes by, for plugins to check against.
+pub fn layout_names() -> Vec<&'static str> {
+    LAYOUTS.iter().map(|l| l.0).collect()
+}
+
+/// Moves the window in front now (for a button on the island, which does not take the focus). Whether it could.
+pub fn snap_foreground(name: &str) -> bool {
+    snap_window(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }, name)
+}
+
 /// Moves the window that had the keyboard before the search row took it. Whether it could.
 fn snap(name: &str) -> bool {
     let hwnd = crate::window::window_before();

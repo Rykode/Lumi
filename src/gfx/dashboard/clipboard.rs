@@ -86,14 +86,15 @@ impl Gfx {
     fn tabs(&self, scene: &Scene, o: Origin, a: f32) {
         // Where the lit tab is, in places along the strip: Home stays lit on the calendar and the alerts, Files on the phone.
         let place = layout::slot_at(scene.motion.page.value);
-        let (first, second) = (layout::tab(Page::STRIP[0]), layout::tab(Page::STRIP[1]));
+        let strip = Page::strip();
+        let (first, second) = (layout::tab(strip[0]), layout::tab(strip[1]));
         let fonts = &self.fonts;
         let about = |card: &Card| o.at(card.x + card.w / 2.0, card.y + card.h / 2.0);
         let size = (first.w * o.scale, first.h * o.scale);
         let radius = ds::R_CONTROL * o.scale;
 
         // Under the pointer, a tab takes the hover step; the page you are on takes the selected one.
-        for page in Page::STRIP {
+        for page in Page::strip().iter().copied() {
             let hot = Self::hover_of(scene, Target::Floating(Floating::Page(page)));
             if hot > 0.0 {
                 let card = layout::tab(page);
@@ -103,9 +104,10 @@ impl Gfx {
         let lit = Card { x: first.x + (second.x - first.x) * place, ..first };
         self.fill_round(o.at(lit.x, lit.y), size, radius, ds::SURFACE_SEL, a);
 
-        let glyphs = [icons_data::GRID, icons_data::CALENDAR, icons_data::BELL, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::FOLDER, icons_data::PHONE, icons_data::CHAT, icons_data::CHECK_CIRCLE];
-        for page in Page::STRIP {
-            let (label, glyph) = (page.label(), glyphs[page.index()]);
+        let glyphs = [icons_data::GRID, icons_data::CALENDAR, icons_data::BELL, icons_data::CLIPBOARD, icons_data::ROBOT, icons_data::FOLDER, icons_data::PHONE, icons_data::CHAT, icons_data::CHECK_CIRCLE, icons_data::GRID];
+        for page in Page::strip().iter().copied() {
+            let glyph = if page == Page::Plugin { crate::kit::current_icon() } else { glyphs[page.index()] };
+            let label = page.label();
             let weight = (1.0 - (place - page.slot() as f32).abs()).clamp(0.0, 1.0);
             let centre = about(&layout::tab(page));
             let hot = Self::hover_of(scene, Target::Floating(Floating::Page(page)));

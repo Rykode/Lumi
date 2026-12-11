@@ -59,6 +59,11 @@ impl Chat {
         self.msgs.iter().rev().find(|m| !m.user).and_then(|m| last_code_block(&m.text))
     }
 
+    /// The plugin in the newest answer, if there is one.
+    pub fn plugin(&self) -> Option<String> {
+        self.msgs.iter().rev().find(|m| !m.user).and_then(|m| crate::kit::plugin_in(&m.text))
+    }
+
     /// Seconds before it deletes itself; none while it is pinned or waiting for a reply.
     pub fn countdown(&self, now: u64) -> Option<u64> {
         (!self.pinned && !self.waiting).then(|| (self.active + IDLE.as_secs()).saturating_sub(now))
@@ -666,10 +671,30 @@ fn stream_event(line: &str) -> Event {
     }
 }
 
+/// What is sent for a message: the text itself, or for `/plugin ...` the plugin reference first, then the request.
+fn plugin_request(text: &str) -> String {
+    let lower = text.to_lowercase();
+    match lower.strip_prefix("/plugin") {
+        Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => format!("{}\n---\nThe user's request: {}\n", crate::kit::reference(), text[7..].trim()),
+        _ => text.to_string(),
+    }
+}
+
+/// The plugin in the newest answer of the chat on show, if the answer has one.
+pub fn plugin_on_show() -> Option<String> {
+    with(|s| s.selected().and_then(Chat::plugin))
+}
+
 /// Sends a message in the selected chat and returns at once; the answer comes by `WM_CHAT`.
 pub fn send(text: &str) -> bool {
     let text = text.trim().to_string();
     if text.is_empty() {
+        return false;
+    }
+    // `/plugin what to make` sends the request with what plugins can use, so the assistant makes a plugin and
+    // never anything else; what is shown in the chat is what was typed.
+    let to_send = plugin_request(&text);
+    if text.eq_ignore_ascii_case("/plugin") {
         return false;
     }
     with(|s| {
@@ -694,7 +719,7 @@ pub fn send(text: &str) -> bool {
         save(s);
         std::thread::spawn(move || {
             // A test must never start Claude: that costs money.
-            let result = if cfg!(test) { Err("tests do not start Claude".to_string()) } else { ask(&id, first, &text, &dir) };
+            let result = if cfg!(test) { Err("tests do not start Claude".to_string()) } else { ask(&id, first, &to_send, &dir) };
             if let Ok(mut q) = REPLIES.lock() {
                 q.push_back(Reply { id, result });
             }
@@ -750,6 +775,19 @@ pub fn reset_for_tests() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_request_carries_the_reference_and_the_assistant_still_has_no_tools() {
+        let sent = plugin_request("/plugin a page with my cpu");
+        assert!(sent.starts_with("# Making a Lumi plugin") && sent.ends_with("The user's request: a page with my cpu\n"));
+        assert!(sent.contains("You have no tools"));
+        assert_eq!(plugin_request("hello /plugin"), "hello /plugin");
+        assert_eq!(plugin_request("/pluginx y"), "/pluginx y");
+        // However it is asked, Claude gets no tools and none of the user's settings.
+        let a = args("id", true);
+        assert!(a.windows(2).any(|w| w == ["--tools", ""]) && a.windows(2).any(|w| w == ["--setting-sources", ""]));
+        assert!(!a.iter().any(|x| x.contains("allowedTools") || x.contains("permission") || x.contains("add-dir") || x.contains("dangerously")));
+    }
 
     #[test]
     fn a_chat_keeps_its_id_and_the_text_survives_the_files() {

@@ -25,7 +25,7 @@ mod closed;
 mod design;
 use icons::Ink;
 use design::ds;
-mod icons_data;
+pub(crate) mod icons_data;
 
 use crate::clock::Clock;
 use crate::island::Island;
@@ -1737,7 +1737,7 @@ mod preview {
         let clock = Clock::fixed("12:44");
         let mut motion = settled(true, "12:44");
         motion.set_page(crate::dashboard::Page::Clipboard);
-        motion.page.value = 0.93;
+        motion.page.value = crate::dashboard::Page::Clipboard.index() as f32 - 0.07;
         let list = sample_clips(5);
         let (w, h) = size(scale);
         let mut gfx = Gfx::new(None, w, h, scale).expect("gfx");
@@ -1865,6 +1865,8 @@ mod preview {
         island.h.snap();
         let clock = Clock::fixed("12:44");
         let mut motion = settled(true, "12:44");
+        // `t` runs from Home (0) to the clipboard page.
+        let t = t * crate::dashboard::Page::Clipboard.index() as f32;
         motion.page.value = t;
         motion.page.target = t;
         let list = sample_clips(5);

@@ -39,6 +39,11 @@ pub fn record(notice: Notice, now: Instant) {
     GENERATION.set(GENERATION.get() + 1);
 }
 
+/// The newest notification, whatever the search says.
+pub fn newest() -> Option<Entry> {
+    LIST.with(|l| l.borrow().first().cloned())
+}
+
 /// The entries that contain `query` in the app, title or message, newest first; a blank query lists all.
 pub fn rows(query: &str) -> Vec<Entry> {
     let query = query.trim().to_lowercase();

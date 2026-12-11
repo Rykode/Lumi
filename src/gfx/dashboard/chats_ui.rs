@@ -101,6 +101,7 @@ impl Gfx {
                 let middle = c.x + c.w / 2.0;
                 self.text_at(&utf16("Ask Haiku anything"), &fonts.date, white, a, o.at(middle, text.y + 36.0), Align::Center);
                 self.text_at(&utf16("Each chat is a Claude Code session on this PC"), &fonts.label, muted, a, o.at(middle, text.y + 58.0), Align::Center);
+                self.text_at(&utf16("Type /plugin and what you want to add a page or a theme"), &fonts.label, muted, a, o.at(middle, text.y + 80.0), Align::Center);
             }
             let end = lines.len() - at;
             let first = end.saturating_sub(rows);
@@ -130,6 +131,14 @@ impl Gfx {
                 Some(s) => format!("Deleted in {} unless pinned", chats::clock_text(s)),
             };
             self.text_at(&utf16(&left), &fonts.side_num, ds::TEXT_3, a, o.at(status.x, status.y + 13.0), Align::Left);
+            if chat.plugin().is_some() {
+                let install = layout::chat_install();
+                place(&install, scene.motion.bubbles.scale(Target::RowTool(RowTool::Reveal, 1)));
+                let hot = Self::hover_of(scene, Target::RowTool(RowTool::Reveal, 1));
+                self.fill_round(o.at(install.x, install.y), (install.w * scale, install.h * scale), ds::R_CONTROL * scale, Self::mix3(accent, white, hot * 0.3), a);
+                self.text_at(&utf16("Install"), &fonts.side_num, (0.04, 0.04, 0.05), a, o.at(install.x + install.w / 2.0, install.y + install.h / 2.0 + 4.0), Align::Center);
+                place(&c, 1.0);
+            }
             if chat.code().is_some() {
                 let copy = layout::chat_copy();
                 place(&copy, scene.motion.bubbles.scale(Target::RowTool(RowTool::Copy, 1)));
