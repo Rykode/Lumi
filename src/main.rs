@@ -156,6 +156,8 @@ fn main() -> Result<()> {
     let mut notices = stack::Stack::default();
     let mut hush = quiet::Hush::default();
     let mut code_copied: Option<Instant> = None;
+    // The notification whose code was copied; the tick goes when another takes the chip.
+    let mut code_copied_for = 0u32;
     let mut pulse_since: Option<Instant> = None;
     // The download the user scrolled to; otherwise the first going.
     let mut flow = download_flow::Flow::new(Instant::now());
@@ -527,11 +529,11 @@ fn main() -> Result<()> {
             }
             // Wake for whichever of the chips and the notifications ends first.
             if !window::NOTICE_HOVER.get()
-                && let Some(left) = [live.remaining(now), notices.remaining(now)].into_iter().flatten().min()
+                && let Some(left) = [live.remaining(now), notices.remaining(now), code_copied.map(|u| u.saturating_duration_since(now))].into_iter().flatten().min()
             {
                 window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
             }
-            if code_copied.is_some_and(|until| now >= until) {
+            if code_copied.is_some_and(|until| now >= until) || (code_copied.is_some() && !matches!(live.kind(), Some(live::Kind::Notice(n)) if n.id == code_copied_for)) {
                 code_copied = None;
                 redraw = true;
             }
@@ -567,6 +569,7 @@ fn main() -> Result<()> {
                         && clipboard::put_text(hwnd, &code)
                     {
                         code_copied = Some(now + std::time::Duration::from_millis(1600));
+                        code_copied_for = n.id;
                         window::arm_live_timer(hwnd, 1650);
                         redraw = true;
                     }

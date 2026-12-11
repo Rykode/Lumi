@@ -6,7 +6,8 @@ const WORDS: [&str; 9] = ["code", "otp", "verification", "verify", "passcode", "
 /// "123 456"), in a message that talks about a code. Digits only, so the pasted code is clean.
 pub fn find(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
-    if !WORDS.iter().any(|w| lower.contains(w)) {
+    // Whole words only: "pin" is not in "shipping", nor "code" in "barcode".
+    if !lower.split(|c: char| !c.is_alphanumeric() && c != '-').any(|word| WORDS.contains(&word)) {
         return None;
     }
     let chars: Vec<char> = text.chars().collect();
@@ -30,9 +31,8 @@ pub fn find(text: &str) -> Option<String> {
         if (start > 0 && glued(start - 1, start.checked_sub(2))) || glued(at, Some(at + 1)) {
             continue;
         }
-        if (4..=8).contains(&first.len()) {
-            return Some(first);
-        }
+        // Two groups ("123 456", "1234 5678") are one code; the split is tried first, so the first group of a
+        // 4+4 code is not taken for a whole one.
         if (3..=4).contains(&first.len())
             && matches!(chars.get(at), Some(' ' | '-'))
             && let Some(rest) = chars.get(at + 1..).map(|r| r.iter().take_while(|c| c.is_ascii_digit()).collect::<String>())
@@ -40,6 +40,9 @@ pub fn find(text: &str) -> Option<String> {
             && !glued(at + 1 + rest.len(), Some(at + 2 + rest.len()))
         {
             return Some(first + &rest);
+        }
+        if (4..=8).contains(&first.len()) {
+            return Some(first);
         }
     }
     None
@@ -55,6 +58,8 @@ mod tests {
         assert_eq!(find("G-204117 is your Google verification code"), Some("204117".into()));
         assert_eq!(find("Use 1234 as your login PIN"), Some("1234".into()));
         assert_eq!(find("Your code: 123 456"), Some("123456".into()));
+        assert_eq!(find("Your code: 1234 5678"), Some("12345678".into()));
+        assert_eq!(find("Your code: 1234 567"), Some("1234567".into()));
         assert_eq!(find("OTP 987-654 valid for 5 minutes"), Some("987654".into()));
     }
 
@@ -63,6 +68,9 @@ mod tests {
         assert_eq!(find("Meeting at 10:30 in room 4521"), None);
         assert_eq!(find("Your order 48291037 has shipped"), None);
         assert_eq!(find(""), None);
+        assert_eq!(find("Your order 48291037 is shipping today"), None);
+        assert_eq!(find("Alex pinned a message: room 4521"), None);
+        assert_eq!(find("Scan the barcode 4821"), None);
     }
 
     #[test]

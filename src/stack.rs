@@ -111,7 +111,7 @@ impl Stack {
         self.items.retain(|i| {
             let alive = i.until.is_none_or(|u| u > now);
             if !alive {
-                gone.push((at, i.notice.clone()));
+                gone.push((at, i.shown()));
             }
             at += 1;
             alive
@@ -135,12 +135,12 @@ impl Stack {
     /// Takes one out by its id; the next one waiting comes in.
     pub fn dismiss(&mut self, id: u32, now: Instant) -> Option<Notice> {
         let at = self.items.iter().position(|i| i.notice.id == id)?;
-        let notice = self.items.remove(at).notice;
+        let item = self.items.remove(at);
         if (1..self.cap.max(1)).contains(&at) {
-            self.leaving.push(Leaving { notice: notice.clone(), slot: at - 1, at: now });
+            self.leaving.push(Leaving { notice: item.shown(), slot: at - 1, at: now });
         }
         self.settle(now);
-        Some(notice)
+        Some(item.notice)
     }
 
     /// The list under the chip: the shown notifications but the newest, with the ones on their way out in

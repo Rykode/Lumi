@@ -39,6 +39,8 @@ thread_local! {
     pub static SNOOZE: Cell<Option<crate::quiet::Snooze>> = const { Cell::new(None) };
     /// A list opened from the island closes on a press; the release that follows is not a click on the island.
     pub static SWALLOW_UP: Cell<bool> = const { Cell::new(false) };
+    /// The same for a right button release.
+    pub static SWALLOW_RIGHT_UP: Cell<bool> = const { Cell::new(false) };
     pub static SETTINGS_TICK: Cell<bool> = const { Cell::new(false) };
     pub static LIVE_TICK: Cell<bool> = const { Cell::new(false) };
     pub static AGENTS_TICK: Cell<bool> = const { Cell::new(false) };
@@ -1174,6 +1176,9 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 LRESULT(0)
             }
             WM_RBUTTONUP => {
+                if SWALLOW_RIGHT_UP.take() {
+                    return LRESULT(0);
+                }
                 let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
                 if let Some(Hit::Pinned(i)) = live_hit(x, y) {
                     if let Some(target) = crate::launcher::store::pins().get(i) {
@@ -1183,10 +1188,12 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     return LRESULT(0);
                 }
                 if let Some(Hit::AlertRow(i)) = live_hit(x, y) {
-                    if let Some(entry) = crate::history::at(i) {
+                    if let Some(entry) = crate::history::at(i).filter(|e| !e.notice.app.trim().is_empty()) {
                         end_typing_with(hwnd, false);
                         crate::rules::choose_for_app(&entry.notice.app);
-                        SWALLOW_UP.set(GetAsyncKeyState(i32::from(VK_RBUTTON.0)) < 0);
+                        // The list closes on a press of either button; its release must not click what is under it.
+                        SWALLOW_UP.set(GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0);
+                        SWALLOW_RIGHT_UP.set(GetAsyncKeyState(i32::from(VK_RBUTTON.0)) < 0);
                         TYPING_TICK.set(true);
                     }
                     return LRESULT(0);
