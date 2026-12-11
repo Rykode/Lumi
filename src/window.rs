@@ -1003,6 +1003,21 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             }
                             CLIP_TICK.set(true);
                         }
+                        Some(Hit::ClipAsk(i)) => {
+                            if let Some(entry) = crate::clipboard::resolve(i)
+                                && let Some(text) = crate::clipboard::text_of(entry)
+                            {
+                                end_typing_with(hwnd, false);
+                                let picked = crate::chats::choose_prompt();
+                                SWALLOW_UP.set(GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0);
+                                if let Some(request) = picked
+                                    && crate::chats::ask_about(request, &text)
+                                {
+                                    with_island(|i| i.page = dashboard::Page::Chats);
+                                }
+                            }
+                            TYPING_TICK.set(true);
+                        }
                         Some(Hit::ClipPin(i)) => {
                             if let Some(entry) = crate::clipboard::resolve(i) {
                                 crate::clipboard::toggle_pin(entry);

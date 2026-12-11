@@ -254,6 +254,11 @@ pub fn resolve(row: usize) -> Option<usize> {
     with_history(|h| h.filtered(&query).get(first + row).copied())
 }
 
+/// The text of history entry `i`, if it is a text.
+pub fn text_of(i: usize) -> Option<String> {
+    with_history(|h| h.get(i).filter(|c| c.image.is_none()).map(|c| c.text.clone()))
+}
+
 /// Keeps typed text as a pinned snippet, at the top of the list. False for blank text or a text that is one already.
 pub fn add_snippet(text: &str) -> bool {
     let text: String = text.trim().chars().take(MAX_CHARS).collect();

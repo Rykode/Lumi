@@ -206,9 +206,14 @@ impl Gfx {
             // The pin tilts a little when the pointer is on it.
             self.tool_glyph(scene, Target::RowTool(RowTool::Pin, i), icons_data::PIN, o.at(pin.0, pin.1), 16.0 * scale, pin_rgb, a * pin_a, IconMove::Turn(0.5));
 
+            // Ask: a text can be sent to a chat with a request about it.
+            if clip.image.is_none() {
+                let (ask_rgb, ask_a) = (ds::TEXT_3, 0.4 + 0.6 * lit);
+                self.tool_glyph(scene, Target::RowTool(RowTool::Reveal, i), icons_data::CHAT, o.at(row.x + row.w - 57.0, row.y + row.h / 2.0), 16.0 * scale, ask_rgb, a * ask_a, IconMove::Turn(0.0));
+            }
             let age = utf16(&clipboard::ago(clip.at.elapsed().as_secs()));
-            self.text_at(&age, &fonts.side_num, ds::TEXT_3, a, o.at(row.x + row.w - 44.0, ink_y), Align::Right);
-            let room = row.x + row.w - 44.0 - 36.0 - text_x;
+            self.text_at(&age, &fonts.side_num, ds::TEXT_3, a, o.at(row.x + row.w - 76.0, ink_y), Align::Right);
+            let room = row.x + row.w - 76.0 - 36.0 - text_x;
             let text = self.cached_fit(3 + i, &clip.title(), &fonts.label, room, scale);
             self.text_at(&text, &fonts.label, white, a, o.at(text_x, ink_y), Align::Left);
         }

@@ -177,6 +177,37 @@ pub fn set_folder(path: &Path) {
     }
 }
 
+/// What a copied text can be asked about: the words in the list, and the request sent with the text.
+pub const PROMPTS: [(&str, &str); 6] = [
+    ("Explain this", "Explain this in plain words."),
+    ("Summarize", "Summarize this in a few lines."),
+    ("Rewrite politely", "Rewrite this to sound polite and clear, keeping the meaning."),
+    ("Fix spelling and grammar", "Fix the spelling and grammar of this and give me only the corrected text."),
+    ("Translate to English", "Translate this to English."),
+    ("Make it shorter", "Make this shorter without losing the point."),
+];
+
+/// How much of a text is sent along.
+const ASK_MAX: usize = 6000;
+
+/// Opens the list of requests at the pointer. The request picked, if any.
+pub fn choose_prompt() -> Option<&'static str> {
+    use crate::picker::{self, Item, Mark};
+    let items = PROMPTS.iter().map(|(label, _)| Item::new(*label, Mark::None, true)).collect();
+    picker::choose("Ask Claude about it", items).and_then(|at| PROMPTS.get(at).map(|p| p.1))
+}
+
+/// Sends `text` with a request about it in a chat of its own (the one on show when it is still empty). Whether
+/// anything was sent.
+pub fn ask_about(request: &str, text: &str) -> bool {
+    let reusable = with(|s| s.selected().is_some_and(|c| c.msgs.is_empty() && !c.waiting));
+    if !reusable && !new_chat() && with(|s| s.selected().is_none_or(|c| c.waiting)) {
+        return false;
+    }
+    let body: String = text.chars().take(ASK_MAX).collect();
+    send(&format!("{request}\n\n{body}"))
+}
+
 /// Asks for the folder the chats run in and keeps the answer.
 pub fn choose_folder(owner: HWND) {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
@@ -602,7 +633,8 @@ pub fn send(text: &str) -> bool {
         let dir = chat.dir.clone();
         save(s);
         std::thread::spawn(move || {
-            let result = ask(&id, first, &text, &dir);
+            // A test must never start Claude: that costs money.
+            let result = if cfg!(test) { Err("tests do not start Claude".to_string()) } else { ask(&id, first, &text, &dir) };
             if let Ok(mut q) = REPLIES.lock() {
                 q.push_back(Reply { id, result });
             }
@@ -753,6 +785,22 @@ mod tests {
         assert!(matches!(stream_event("not json"), Event::Other));
         let thinking = r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hm"}}}"#;
         assert!(matches!(stream_event(thinking), Event::Other), "only the text is shown");
+    }
+
+    #[test]
+    fn asking_about_a_text_uses_the_empty_chat_on_show_or_starts_one() {
+        reset_for_tests();
+        assert!(ask_about("Explain this.", "some text"), "with no chat one is started");
+        with(|s| {
+            assert_eq!(s.chats().len(), 1);
+            let chat = s.selected().unwrap();
+            assert_eq!(chat.msgs.first().map(|m| m.text.as_str()), Some("Explain this.\n\nsome text"));
+            assert!(chat.waiting);
+        });
+        // The chat on show now has a message in it, so the next question gets a chat of its own.
+        let _ = apply_replies();
+        assert!(!ask_about("Summarize this.", "more") || count() == 2);
+        reset_for_tests();
     }
 
     #[test]

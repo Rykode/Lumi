@@ -270,6 +270,8 @@ pub enum Hit {
     ChatInput,
     /// The strip at the bottom of the Chats page that is dragged to make it taller or shorter.
     ChatGrip,
+    /// The button on a clipboard row that asks Claude about it.
+    ClipAsk(usize),
 }
 
 /// A part of the open notch that answers the pointer, with a small size change or a quiet highlight.
@@ -464,6 +466,7 @@ impl Target {
             Hit::ChatDelete => Target::RowTool(RowTool::Delete, 0),
             Hit::ChatInput => Target::AlertSearch,
             Hit::ChatGrip => Target::AgentCard,
+            Hit::ClipAsk(i) => Target::RowTool(RowTool::Reveal, i),
         }
     }
 }
@@ -838,6 +841,8 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
                 None
             } else if dx >= row.x + row.w - 44.0 {
                 Some(Hit::ClipPin(i))
+            } else if dx >= row.x + row.w - 72.0 {
+                Some(Hit::ClipAsk(i))
             } else {
                 Some(Hit::ClipRow(i))
             }
