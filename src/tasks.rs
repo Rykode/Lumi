@@ -154,7 +154,7 @@ pub fn due_text(due: u64, now: u64, local_offset_min: i32) -> String {
         -1 => format!("Yesterday {clock}"),
         _ => {
             let (_, m, d) = crate::instant::civil(day);
-            format!("{} {d} {}", &["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][crate::instant::weekday(day) as usize], ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m as usize - 1])
+            format!("{} {d} {}", ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][crate::instant::weekday(day) as usize], ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m as usize - 1])
         }
     }
 }

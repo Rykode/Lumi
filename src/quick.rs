@@ -33,6 +33,9 @@ pub fn answers(text: &str) -> Vec<Entry> {
     if out.is_empty() {
         out.extend(emoji_rows(&lower));
     }
+    if out.is_empty() {
+        out.extend(snippet_rows(text.trim(), &crate::clipboard::pinned_texts()));
+    }
     out
 }
 
@@ -483,6 +486,46 @@ fn emoji_rows(text: &str) -> Vec<Entry> {
     found.into_iter().take(crate::dashboard::LAUNCH_ROWS).map(|(_, name, emoji)| row("emoji", name.replace('_', " "), emoji, "Enter copies")).collect()
 }
 
+// ---- Snippets ---------------------------------------------------------------------------------
+
+/// A pinned text that starts with `;name ` is a snippet called `name`; what follows the name is what gets pasted.
+fn snippet_parts(text: &str) -> (Option<String>, &str) {
+    if let Some(rest) = text.strip_prefix(';') {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        if end > 0 && end < 20 {
+            return (Some(rest[..end].to_lowercase()), rest[end..].trim_start());
+        }
+    }
+    (None, text)
+}
+
+/// `;` lists the pinned texts, `;addr` the ones named that (or, unnamed, containing it); Enter pastes one.
+fn snippet_rows(text: &str, pinned: &[String]) -> Vec<Entry> {
+    let Some(query) = text.strip_prefix(';') else { return Vec::new() };
+    let query = query.trim().to_lowercase();
+    let mut found: Vec<(u8, String, String)> = Vec::new();
+    for snippet in pinned {
+        let (name, body) = snippet_parts(snippet);
+        if body.trim().is_empty() {
+            continue;
+        }
+        let rank = match &name {
+            Some(n) if query.is_empty() || *n == query => 0,
+            Some(n) if n.starts_with(&query) => 1,
+            _ if query.is_empty() => 2,
+            _ if body.to_lowercase().contains(&query) => 3,
+            _ => continue,
+        };
+        let title = match &name {
+            Some(n) => format!(";{n}  {}", first_line(body)),
+            None => first_line(body),
+        };
+        found.push((rank, title, body.to_string()));
+    }
+    found.sort_by_key(|f| f.0);
+    found.into_iter().take(crate::dashboard::LAUNCH_ROWS).map(|(_, title, body)| row("snippet", title, &body, "Enter pastes it")).collect()
+}
+
 // ---- Web shortcuts ----------------------------------------------------------------------------
 
 fn encode(text: &str) -> String {
@@ -779,6 +822,20 @@ mod tests {
         assert_eq!(parse_colour("hsl(32, 100%, 50%)"), Some((255, 136, 0)));
         assert_eq!(titles(colour_rows("#ff8800")), ["#FF8800", "rgb(255, 136, 0)", "hsl(32, 100%, 50%)"]);
         assert!(parse_colour("#ggg").is_none() && parse_colour("ff8800").is_none() && parse_colour("rgb(300,0,0)").is_none());
+    }
+
+    #[test]
+    fn snippets_are_found_by_name_or_by_what_they_say() {
+        let pinned = vec!["; addr no name".to_string(), ";addr 12 Main Street\nTown".to_string(), "call me on 555".to_string(), ";sig Best,\nRyko".to_string()];
+        let t = |q: &str| titles(snippet_rows(q, &pinned));
+        assert_eq!(t(";addr"), [";addr  12 Main Street\u{2026}", "; addr no name"], "the named one leads, then what mentions it");
+        assert_eq!(snippet_rows(";addr", &pinned)[0].target.split('\u{1}').nth(1), Some("12 Main Street\nTown"));
+        assert_eq!(t(";sig").len(), 1);
+        assert_eq!(t(";").len(), 4, "every pinned text");
+        assert_eq!(t(";555"), ["call me on 555"]);
+        assert!(t(";zzz").is_empty() && t("addr").is_empty());
+        assert_eq!(snippet_parts(";x y"), (Some("x".to_string()), "y"));
+        assert_eq!(snippet_parts("plain"), (None, "plain"));
     }
 
     #[test]

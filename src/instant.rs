@@ -732,6 +732,7 @@ fn commands_for(text: &str) -> Vec<(Command, &'static str)> {
 /// has the name that was typed.
 pub fn command_rows(text: &str) -> Vec<Entry> {
     let mut rows = crate::quick::tail(text);
+    rows.extend(crate::sysops::rows(text));
     rows.extend(commands_for(text).into_iter().map(|(command, about)| row("command", about.to_string(), command.key(), if command.asks_first() { "Press Enter twice" } else { "Enter runs it" })));
     rows
 }
@@ -855,6 +856,12 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
                 }
                 cancel_timer(id);
                 say("Timer cancelled", "", false);
+            }
+        }
+        "snap" | "volume" | "radio" | "kill" | "temp" => return crate::sysops::run(tag, payload, at),
+        "snippet" => {
+            if crate::clipboard::put_text(hwnd, payload) {
+                crate::clipboard::paste_soon();
             }
         }
         "plugin" => crate::plugins::run_named(payload),

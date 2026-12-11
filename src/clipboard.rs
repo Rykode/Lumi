@@ -260,6 +260,11 @@ pub fn resolve(row: usize) -> Option<usize> {
     with_history(|h| h.filtered(&query).get(first + row).copied())
 }
 
+/// The texts that are pinned, newest first, for the snippets of the search row.
+pub fn pinned_texts() -> Vec<String> {
+    with_history(|h| h.pinned_texts())
+}
+
 /// The text of history entry `i`, if it is a text.
 pub fn text_of(i: usize) -> Option<String> {
     with_history(|h| h.get(i).filter(|c| c.image.is_none()).map(|c| c.text.clone()))

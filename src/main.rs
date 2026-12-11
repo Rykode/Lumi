@@ -55,6 +55,7 @@ mod sqlite;
 mod spring;
 mod stack;
 mod system;
+mod sysops;
 mod tasks;
 mod theme;
 mod tray;
