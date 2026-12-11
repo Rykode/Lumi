@@ -41,7 +41,7 @@ impl Default for Config {
 
 impl Config {
     pub fn pack(self) -> u64 {
-        u64::from(self.on) | u64::from(self.shape.min(1)) << 1 | u64::from(self.accessory.min(15)) << 3 | u64::from(self.size.clamp(70, 140)) << 7 | u64::from(self.hue.unwrap_or(0).min(359)) << 14 | u64::from(self.hue.is_some()) << 23 | u64::from(self.reactions) << 24 | u64::from(self.eyes.min(7)) << 32 | u64::from(self.energy.min(3)) << 35
+        u64::from(self.on) | u64::from(self.shape.min(1)) << 1 | u64::from(self.accessory.min(15)) << 3 | u64::from(self.size.clamp(70, 140) - 70) << 7 | u64::from(self.hue.unwrap_or(0).min(359)) << 14 | u64::from(self.hue.is_some()) << 23 | u64::from(self.reactions) << 24 | u64::from(self.eyes.min(7)) << 32 | u64::from(self.energy.min(3)) << 35
     }
 
     /// Reads a packed number, holding every part inside its range.
@@ -51,7 +51,7 @@ impl Config {
             on: part(0, 1) == 1,
             shape: (part(1, 2) as u8).min(SHAPES.len() as u8 - 1),
             accessory: (part(3, 4) as u8).min(ACCESSORIES.len() as u8 - 1),
-            size: (part(7, 7) as u8).clamp(70, 140),
+            size: (70 + part(7, 7) as u8).min(140),
             hue: (part(23, 1) == 1).then(|| (part(14, 9) as u16).min(359)),
             reactions: part(24, 8) as u8,
             eyes: (part(32, 3) as u8).min(EYES.len() as u8 - 1),
@@ -234,13 +234,13 @@ pub struct Mood {
     pub hour: u32,
     pub watching: bool,
     pub searching: bool,
-    /// Which second of the last minute it is, so a fidget comes and goes without a timer of its own.
+    /// A running count of seconds, so a fidget comes and goes without a timer of its own.
     pub tick: u64,
 }
 
 /// The expression for a mood, most important first; a reaction the user switched off is skipped.
 pub fn pick(m: &Mood, cfg: &Config) -> Expression {
-    if cfg.reacts(0) && m.since_notice.is_some_and(|s| s < 10.0) {
+    if cfg.reacts(0) && m.since_notice.is_some_and(|s| s < 14.0) {
         return Expression::Alarmed;
     }
     if cfg.reacts(1) && m.since_done.is_some_and(|s| s < 8.0) {
@@ -272,7 +272,7 @@ pub fn pick(m: &Mood, cfg: &Config) -> Expression {
     if m.searching {
         return Expression::Thinking;
     }
-    if (0..5).contains(&m.hour) {
+    if cfg.reacts(6) && (0..5).contains(&m.hour) {
         return Expression::Tired;
     }
     // Now and then it fidgets for a couple of seconds, a different way each time.
@@ -480,6 +480,10 @@ pub fn busy(now: Instant, cfg: &Config) -> bool {
     }
     LIVE.with(|l| {
         let l = l.borrow();
+        // A look picked by hand has not been drawn yet.
+        if FORCED.get().is_some_and(|f| f != l.to) {
+            return true;
+        }
         let moving = l.v.iter().any(|v| v.abs() > 0.02) || l.x.iter().zip(l.to.face().fields()).any(|(a, b)| (a - b).abs() > 0.01);
         moving || (now >= l.blink_at && now.duration_since(l.blink_at) < BLINK + Duration::from_millis(40))
     })
@@ -506,6 +510,10 @@ mod tests {
         let wild = Config::unpack(u64::MAX);
         assert!(wild.shape <= 1 && (wild.accessory as usize) < ACCESSORIES.len() && (70..=140).contains(&wild.size) && wild.hue.is_none_or(|h| h < 360) && (wild.eyes as usize) < EYES.len());
         assert_eq!(Config::unpack(0).size, 70);
+        for size in [70u8, 100, 127, 128, 135, 140] {
+            let c = Config { size, hue: Some(200), ..Config::default() };
+            assert_eq!((Config::unpack(c.pack()).size, Config::unpack(c.pack()).hue), (size, Some(200)), "size {size}");
+        }
     }
 
     #[test]
@@ -547,6 +555,8 @@ mod tests {
         assert_eq!(pick(&Mood { music: true, cpu: 99.0, since_notice: Some(1.0), idle_secs: 9999, ..mood() }, &quiet), Expression::Happy);
         // It fidgets for a few seconds of each 45.
         assert_ne!(pick(&Mood { tick: 43, ..mood() }, &cfg), Expression::Happy);
+        let seen: std::collections::HashSet<Expression> = (0..6).map(|n| pick(&Mood { tick: 45 * n + 43, ..mood() }, &cfg)).collect();
+        assert_eq!(seen.len(), 6, "a different fidget each time");
         assert_eq!(pick(&Mood { tick: 10, ..mood() }, &cfg), Expression::Happy);
     }
 

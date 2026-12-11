@@ -6,8 +6,6 @@ const HEART: icons_data::Icon = &[&[
 ]];
 const STAR: icons_data::Icon = &[&[(12.0, 2.0), (14.2, 9.8), (22.0, 12.0), (14.2, 14.2), (12.0, 22.0), (9.8, 14.2), (2.0, 12.0), (9.8, 9.8)]];
 const HAT: icons_data::Icon = &[&[(12.0, 1.0), (19.0, 22.0), (5.0, 22.0)]];
-/// What the lids are drawn in: the black of the notch.
-const LID: (f32, f32, f32) = (0.0, 0.0, 0.0);
 
 /// A colour from a hue, bright enough to show on the black of the notch.
 fn from_hue(hue: f32) -> (f32, f32, f32) {
@@ -27,6 +25,24 @@ fn from_hue(hue: f32) -> (f32, f32, f32) {
 }
 
 impl Gfx {
+    /// Limits drawing to a polygon of pixels, until `PopLayer`. False when it could not.
+    fn push_clip(&self, points: &[(f32, f32)]) -> bool {
+        let Ok(geometry) = self.shape(points) else { return false };
+        let everything = D2D_RECT_F { left: f32::MIN, top: f32::MIN, right: f32::MAX, bottom: f32::MAX };
+        let params = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: everything,
+            geometricMask: std::mem::ManuallyDrop::new(geometry.cast::<ID2D1Geometry>().ok()),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: 0.0, m32: 0.0 },
+            opacity: 1.0,
+            opacityBrush: std::mem::ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        unsafe { self.ctx.PushLayer(&params, None::<&ID2D1Layer>) };
+        let _ = std::mem::ManuallyDrop::into_inner(params.geometricMask);
+        true
+    }
+
     /// The colour of the eyes.
     fn mascot_eyes(&self, cfg: &Config) -> (f32, f32, f32) {
         match cfg.hue {
@@ -62,29 +78,29 @@ impl Gfx {
                 EyeKind::Dot => {
                     let (x0, y0, w, h) = (ex - ew / 2.0, ey - eh / 2.0, ew, eh);
                     let (px, py) = at(x0, y0);
-                    self.fill_round((px, py), (w * r, h * r), (w.min(h) * corner).max(0.04) * r, ink, alpha);
-                    // The lids are the black of the notch laid over the eye: from above, tilted by how far they
-                    // reach at each end, and from below for a smile.
+                    // What the lids leave of the eye: the top edge slopes from one end to the other, and a smile pushes
+                    // the bottom edge up in a curve. The eye is drawn inside that shape, so nothing is painted over what
+                    // is behind it (the cover of the music).
                     let (inner, outer) = (face.lid_in.min(0.7), face.lid_out.min(0.7));
-                    if inner + outer > 0.01 {
-                        let pad = 0.1;
-                        // The nose end of the left eye is its right side, and of the right eye its left.
-                        let (cover_l, cover_r) = if side < 0.0 { (outer, inner) } else { (inner, outer) };
-                        let lid = [at(x0 - pad, y0 - pad), at(x0 + w + pad, y0 - pad), at(x0 + w + pad, y0 + h * cover_r), at(x0 - pad, y0 + h * cover_l)];
-                        self.fill_poly(&lid, LID, alpha);
-                    }
                     let squint = if winking { 0.0 } else { face.squint };
+                    let pad = 0.1;
+                    let (cover_l, cover_r) = if side < 0.0 { (outer, inner) } else { (inner, outer) };
+                    let mut region = vec![at(x0 - pad, y0 + h * cover_l), at(x0 + w + pad, y0 + h * cover_r)];
                     if squint > 0.01 {
                         let top = y0 + h * (1.0 - squint);
                         let bulge = 0.5 * squint * h;
-                        let cover: Vec<(f32, f32)> = (0..=8)
-                            .map(|n| {
-                                let t = n as f32 / 8.0;
-                                at(x0 - 0.1 + (w + 0.2) * t, top - bulge * (std::f32::consts::PI * t).sin())
-                            })
-                            .chain([at(x0 + w + 0.1, y0 + h + 0.15), at(x0 - 0.1, y0 + h + 0.15)])
-                            .collect();
-                        self.fill_poly(&cover, LID, alpha);
+                        region.extend((0..=8).rev().map(|n| {
+                            let t = n as f32 / 8.0;
+                            at(x0 - pad + (w + 2.0 * pad) * t, top - bulge * (std::f32::consts::PI * t).sin())
+                        }));
+                    } else {
+                        region.push(at(x0 + w + pad, y0 + h + pad));
+                        region.push(at(x0 - pad, y0 + h + pad));
+                    }
+                    let clipped = (inner + outer > 0.01 || squint > 0.01) && self.push_clip(&region);
+                    self.fill_round((px, py), (w * r, h * r), (w.min(h) * corner).max(0.04) * r, ink, alpha);
+                    if clipped {
+                        unsafe { self.ctx.PopLayer() };
                     }
                 }
                 EyeKind::Arc => self.stroke_path(&[at(ex - 0.2, ey + 0.1), at(ex, ey - 0.12), at(ex + 0.2, ey + 0.1)], 2.4 * k, ink, alpha),
@@ -116,7 +132,7 @@ impl Gfx {
             Extra::Tear => self.disc(at(-0.62, 0.62), 0.14 * r, (0.55, 0.82, 1.0), alpha),
             Extra::Zzz => {
                 for (i, s) in [0.22f32, 0.3, 0.38].into_iter().enumerate() {
-                    let (ox, oy) = (1.05 + 0.32 * i as f32, -0.5 - 0.4 * i as f32);
+                    let (ox, oy) = (0.95 + 0.26 * i as f32, -0.5 - 0.38 * i as f32);
                     self.stroke_path(&[at(ox - s * 0.5, oy - s * 0.5), at(ox + s * 0.5, oy - s * 0.5), at(ox - s * 0.5, oy + s * 0.5), at(ox + s * 0.5, oy + s * 0.5)], 1.2 * k, (0.8, 0.86, 1.0), alpha * (0.5 + 0.17 * i as f32));
                 }
             }
@@ -173,7 +189,7 @@ impl Gfx {
                     self.fill_round((x, y), (0.28 * r, 0.7 * r), 0.12 * r, (0.7, 0.72, 0.8), alpha);
                 }
             }
-            4 => self.glyph(HAT, at(0.2, -1.2), 1.2 * r, Ink::new((1.0, 0.7, 0.2), alpha)),
+            4 => self.glyph(HAT, at(0.15, -0.95), 0.95 * r, Ink::new((1.0, 0.7, 0.2), alpha)),
             _ => {}
         }
     }
@@ -200,6 +216,6 @@ pub(in crate::gfx) fn current_mood(sensors: usize) -> crate::mascot::Mood {
         hour: u32::from(st.wHour),
         watching: sensors > 0,
         searching: crate::window::launching(),
-        tick: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) % 45,
+        tick: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
     }
 }

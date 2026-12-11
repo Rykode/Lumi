@@ -65,7 +65,7 @@ impl Gfx {
             let (expression, face) = crate::mascot::frame(&mood, &mascot_cfg, std::time::Instant::now());
             (expression, face, MASCOT_R * f32::from(mascot_cfg.size) / 100.0)
         });
-        let mascot_w = mascot.as_ref().map_or(0.0, |m| 1.7 * m.2 + GAP);
+        let mascot_w = mascot.as_ref().map_or(0.0, |m| 2.2 * m.2 + GAP);
         let total = mascot_w + block_w + weather.as_ref().map_or(0.0, |w| GAP + w.2);
         let k = (h / crate::island::CLOSED_HEIGHT).min(w / (total + 16.0));
         let pose = Pose { scale: pose.scale * k, ..pose };
@@ -89,7 +89,7 @@ impl Gfx {
 
         if let Some((expression, face, r)) = mascot {
             let mid_y = block_top + block_h / 2.0;
-            self.mascot_face((px(left - GAP - 0.85 * r), px(mid_y)), px(r), &mascot_cfg, expression, &face, alpha);
+            self.mascot_face((px(left - GAP - 1.1 * r), px(mid_y)), px(r), &mascot_cfg, expression, &face, alpha);
         }
         if let Some((report, temp, _)) = weather {
             let at = left + block_w + GAP;

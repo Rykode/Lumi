@@ -716,6 +716,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             WM_DESTROY => {
                 // A look tried with the Try button does not stay.
                 crate::mascot::force(None);
+                TRY.set(0);
                 let _ = KillTimer(Some(hwnd), TIMER);
                 // Take the drawing state out first, so nothing re-enters while it is dropped.
                 let ui = UI.with(|ui| ui.try_borrow_mut().ok().and_then(|mut ui| ui.take()));

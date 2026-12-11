@@ -497,7 +497,6 @@ fn tray_command(hwnd: HWND, command: crate::tray::Command) {
     }
 }
 
-/// One-shot timer for when the live activity ends.
 /// Wakes the loop in `ms` to draw the mascot's next frame (it blinks and eases on its own).
 pub fn arm_mascot_timer(hwnd: HWND, ms: u32) {
     unsafe {
@@ -505,6 +504,7 @@ pub fn arm_mascot_timer(hwnd: HWND, ms: u32) {
     }
 }
 
+/// One-shot timer for when the live activity ends.
 pub fn arm_live_timer(hwnd: HWND, ms: u32) {
     unsafe {
         SetTimer(Some(hwnd), LIVE_TIMER, ms.max(10), None);

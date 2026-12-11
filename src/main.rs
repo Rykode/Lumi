@@ -204,6 +204,7 @@ fn main() -> Result<()> {
 
     let mut first = true;
     let mut toast_was = false;
+    let mut mascot_sampled = Instant::now();
     let mut last = Instant::now();
     let mut msg = MSG::default();
 
@@ -243,8 +244,14 @@ fn main() -> Result<()> {
 
             // The mascot blinks and eases by itself: it asks for frames only while it shows and moves, and otherwise
             // for one at its next blink.
-            if settings::get().mascot & 1 == 1 && vis.shown() && with_island(|i| !i.mascot_hidden()) {
+            let showing = |i: &Island| !i.mascot_hidden() && i.revealed() > 0.01;
+            if settings::get().mascot & 1 == 1 && vis.shown() && (with_island(|i| showing(i)) || screens.any_island(showing)) {
                 let now = Instant::now();
+                // The CPU is only sampled while the island is open, so a closed island looks now and then for the mascot.
+                if mascot_sampled.elapsed() >= Duration::from_secs(2) {
+                    mascot_sampled = Instant::now();
+                    stats = sampler.sample();
+                }
                 if mascot::busy(now, &mascot::Config::unpack(settings::get().mascot)) {
                     redraw = true;
                     window::arm_mascot_timer(hwnd, 33);
@@ -408,6 +415,7 @@ fn main() -> Result<()> {
                 let mut told = false;
                 // Every one that finished, not only the first: they can end in the same second.
                 while on && let Some(done) = downloads::take_finished() {
+                    mascot::cheer();
                     live.show(live::Kind::Downloaded { name: done.name, bytes: done.bytes, path: done.path.display().to_string() }, Instant::now());
                     redraw = true;
                     told = true;
@@ -458,7 +466,6 @@ fn main() -> Result<()> {
                     let (cfg, now) = (settings::get(), Instant::now());
                     // Every notification goes in the history, whatever happens to its pop-up.
                     history::record(notice.clone(), now);
-                    mascot::notice();
                     sync_hush(&mut hush, &cfg);
                     let effect = rules::effect(&notice);
                     let route = if effect.show { quiet::route(hush.hushed(hour_now(), std::time::SystemTime::now()), cfg.pop_notify) } else { quiet::Route::Skip };
@@ -469,6 +476,7 @@ fn main() -> Result<()> {
                             redraw = true;
                         }
                         quiet::Route::Show => {
+                            mascot::notice();
                             notices.set_cap(usize::from(cfg.notice_stack), now);
                             let stay = u64::from(cfg.notice_secs) * if effect.important { 3 } else { 1 };
                             notices.push(notice, now, std::time::Duration::from_secs(stay));
