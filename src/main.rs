@@ -37,6 +37,7 @@ mod motion;
 mod history;
 mod instant;
 mod notes;
+mod qr;
 mod quiet;
 mod rules;
 mod picker;
