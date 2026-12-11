@@ -300,6 +300,7 @@ pub fn convert_units(text: &str) -> Option<(String, String)> {
 
 /// What one US dollar buys, by currency code, and when it was fetched.
 static RATES: Mutex<Option<(u64, HashMap<String, f64>)>> = Mutex::new(None);
+static LAST_TRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const FRESH: u64 = 12 * 3600;
 
@@ -336,7 +337,10 @@ fn ensure_rates() {
         *slot = rates_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| parse_rates_file(&t));
     }
     let stale = slot.as_ref().is_none_or(|(at, _)| now().saturating_sub(*at) > FRESH);
-    if stale && !FETCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    // After a failed try nothing is asked again for a minute, however often the rows are drawn.
+    let rested = now().saturating_sub(LAST_TRY.load(std::sync::atomic::Ordering::Relaxed)) >= 60;
+    if stale && rested && !FETCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        LAST_TRY.store(now(), std::sync::atomic::Ordering::Relaxed);
         std::thread::spawn(|| {
             if let Ok(body) = crate::calendar_feed::fetch("https://open.er-api.com/v6/latest/USD")
                 && let Some(map) = parse_rates_json(&body)

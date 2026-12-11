@@ -16,7 +16,7 @@ pub const WM_CALENDAR: u32 = WM_APP + 6;
 /// How many days the agenda lists.
 pub const AHEAD_DAYS: i64 = 14;
 /// The days around today that are read, so the month grid can be browsed a few months each way.
-const READ_BEHIND: i64 = 62;
+const READ_BEHIND: i64 = 95;
 const READ_AHEAD: i64 = 124;
 /// How many months the grid can be moved from the current one.
 pub const MONTHS_BACK: i32 = 2;
@@ -230,6 +230,10 @@ pub fn start(hwnd: HWND) {
                 last = std::time::Instant::now();
                 if let Some(url) = link() {
                     let result = read(&url);
+                    // The link may have been removed or changed while this was being read.
+                    if link().as_deref() != Some(url.as_str()) {
+                        continue;
+                    }
                     if let Ok(mut s) = SNAPSHOT.lock() {
                         *s = match result {
                             Ok(events) => Snapshot { status: Status::Ready, events },

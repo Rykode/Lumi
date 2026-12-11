@@ -6,11 +6,12 @@ const WORDS: [&str; 9] = ["code", "otp", "verification", "verify", "passcode", "
 /// "123 456"), in a message that talks about a code. Digits only, so the pasted code is clean.
 pub fn find(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
-    // Whole words only: "pin" is not in "shipping", nor "code" in "barcode".
     if !lower.split(|c: char| !c.is_alphanumeric() && c != '-').any(|word| WORDS.contains(&word)) {
         return None;
     }
     let chars: Vec<char> = text.chars().collect();
+    // Every number that could be the code, with where it starts.
+    let mut found: Vec<(usize, String)> = Vec::new();
     let mut at = 0;
     while at < chars.len() {
         if !chars[at].is_ascii_digit() {
@@ -22,7 +23,6 @@ pub fn find(text: &str) -> Option<String> {
             at += 1;
         }
         let first: String = chars[start..at].iter().collect();
-        // Part of a longer word or a number with a point or a comma in it is not a code.
         // Part of a word, an address or a number with a point in it is not a code; a full stop after it is fine.
         let digit = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(char::is_ascii_digit);
         let glued = |i: usize, next: Option<usize>| {
@@ -39,13 +39,25 @@ pub fn find(text: &str) -> Option<String> {
             && (3..=4).contains(&rest.len())
             && !glued(at + 1 + rest.len(), Some(at + 2 + rest.len()))
         {
-            return Some(first + &rest);
+            found.push((start, first + &rest));
+            at += 1 + rest.len();
+            continue;
+        }
+        // A number followed by -12 or /12 is a date or a range, not a code.
+        if matches!(chars.get(at), Some('-' | '/')) && digit(Some(at + 1)) {
+            continue;
         }
         if (4..=8).contains(&first.len()) {
-            return Some(first);
+            found.push((start, first));
         }
     }
-    None
+    // The one the message points at ("code is 482913", "OTP: 482913") wins over an amount or a date before it.
+    let pointed = |start: usize| {
+        let before: String = chars[start.saturating_sub(16)..start].iter().collect::<String>().to_lowercase();
+        let before = before.trim_end();
+        before.ends_with(':') || before.ends_with(" is") || WORDS.iter().any(|w| before.ends_with(w))
+    };
+    found.iter().find(|(start, _)| pointed(*start)).or_else(|| found.first()).map(|(_, code)| code.clone())
 }
 
 #[cfg(test)]
@@ -58,6 +70,9 @@ mod tests {
         assert_eq!(find("G-204117 is your Google verification code"), Some("204117".into()));
         assert_eq!(find("Use 1234 as your login PIN"), Some("1234".into()));
         assert_eq!(find("Your code: 123 456"), Some("123456".into()));
+        assert_eq!(find("OTP for transaction of Rs.2500 at Amazon is 482913"), Some("482913".into()), "the one the message points at");
+        assert_eq!(find("Your password was changed on 2024-12-11"), None, "a date is not a code");
+        assert_eq!(find("Your code is 482913 on 2024-12-11"), Some("482913".into()));
         assert_eq!(find("Your code: 1234 5678"), Some("12345678".into()));
         assert_eq!(find("Your code: 1234 567"), Some("1234567".into()));
         assert_eq!(find("OTP 987-654 valid for 5 minutes"), Some("987654".into()));

@@ -165,6 +165,8 @@ pub fn refresh() {
 
 /// The rules in force; read once and again when the file changes (at each notification).
 pub fn text() -> String {
+    // The file may have been edited by hand since it was read.
+    refresh();
     CACHE.with(|c| c.borrow_mut().get_or_insert_with(read).text.clone())
 }
 
@@ -184,10 +186,7 @@ pub fn toggle_app(app: &str, action: Action) {
     if !cfg!(test)
         && let Some(path) = file()
     {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, &new);
+        crate::atomic::write(&path, &new);
     }
     CACHE.with(|c| *c.borrow_mut() = Some(Cache { stamp: stamp(), rules: parse(&new), text: new }));
 }

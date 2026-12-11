@@ -10,6 +10,7 @@ mod launcher;
 mod download_flow;
 mod downloads;
 mod art_color;
+mod atomic;
 mod audio;
 mod calendar;
 mod calendar_feed;
@@ -375,10 +376,14 @@ fn main() -> Result<()> {
             if DOWNLOAD_TICK.replace(false) {
                 let on = settings::get().pop_download;
                 // A finished download first, then the ones still arriving.
-                if on && let Some(done) = downloads::take_finished() {
+                let mut told = false;
+                // Every one that finished, not only the first: they can end in the same second.
+                while on && let Some(done) = downloads::take_finished() {
                     live.show(live::Kind::Downloaded { name: done.name, bytes: done.bytes, path: done.path.display().to_string() }, Instant::now());
                     redraw = true;
-                } else if on {
+                    told = true;
+                }
+                if !told && on {
                     redraw |= flow.tick(&mut live, &downloads::active(), Instant::now());
                 }
                 if redraw && let Some(left) = live.remaining(Instant::now()) {

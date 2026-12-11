@@ -140,10 +140,11 @@ impl Analyzer {
 
     fn step(&mut self, raw: &[f32; BANDS], dt: f32) -> Spectrum {
         // The scale follows the loudest band, creeping down when things get quieter.
-        let top = raw.iter().fold(0.0f32, |m, v| m.max(*v));
+        let top = raw.iter().filter(|v| v.is_finite()).fold(0.0f32, |m, v| m.max(*v));
         self.ceiling = if top > self.ceiling { top } else { (self.ceiling - dt * 0.05 * self.ceiling).max(0.004) };
         for (s, r) in self.smooth.iter_mut().zip(raw) {
-            let target = (r / self.ceiling).clamp(0.0, 1.0).sqrt();
+            // One bad sample (NaN or infinite) must not poison the smoothing for good.
+            let target = if r.is_finite() { (r / self.ceiling).clamp(0.0, 1.0).sqrt() } else { 0.0 };
             let rate = if target > *s { 28.0 } else { 6.0 };
             *s += (target - *s) * (1.0 - (-rate * dt).exp());
         }

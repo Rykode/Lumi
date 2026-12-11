@@ -30,11 +30,8 @@ fn save(items: &[PathBuf]) {
     let Some(path) = path() else {
         return;
     };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
     let text: String = items.iter().map(|p| format!("{}\n", p.display())).collect();
-    let _ = std::fs::write(path, text);
+    crate::atomic::write(&path, &text);
 }
 
 /// The parked items, newest first.

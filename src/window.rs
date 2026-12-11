@@ -553,6 +553,7 @@ pub fn remove_extra(hwnd: HWND) {
 /// Closes an extra window and forgets its state. It is destroyed while it is still known as an extra, because
 /// the main window's destroy message ends the program and this one's must not.
 pub fn close_extra(hwnd: HWND) {
+    crate::dragdrop::refuse(hwnd);
     unsafe {
         let _ = DestroyWindow(hwnd);
     }

@@ -18,6 +18,8 @@ use windows::{
 };
 
 thread_local! {
+    /// A drag from the island ended on the island itself.
+    static SELF_DROP: Cell<bool> = const { Cell::new(false) };
     /// The island window something is being dragged over (0 for none), so that island stays open on the Files page.
     static OVER_AT: Cell<isize> = const { Cell::new(0) };
     /// New items were parked: the main loop reads the shelf again.
@@ -106,6 +108,7 @@ impl IDropTarget_Impl for Target_Impl {
 
     fn Drop(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         OVER_AT.set(0);
+        SELF_DROP.set(true);
         let paths = data.as_ref().map(files_in).unwrap_or_default();
         if paths.is_empty()
             && crate::phone::running()
@@ -129,6 +132,13 @@ pub fn accept(hwnd: HWND) {
         let _ = OleInitialize(None);
         let target: IDropTarget = Target { window: hwnd.0 as isize }.into();
         let _ = RegisterDragDrop(hwnd, &target);
+    }
+}
+
+/// Stops a window taking drops, before it is destroyed.
+pub fn refuse(hwnd: HWND) {
+    unsafe {
+        let _ = RevokeDragDrop(hwnd);
     }
 }
 
@@ -164,8 +174,10 @@ pub fn drag_out(path: &std::path::Path) -> bool {
         };
         let source: IDropSource = Source.into();
         let mut effect = DROPEFFECT_NONE;
+        SELF_DROP.set(false);
         let result = DoDragDrop(&data, &source, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &mut effect);
-        result == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE
+        // Let go over the island again: the item was only moved to the top, it was not taken anywhere.
+        result == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE && !SELF_DROP.take()
     }
 }
 

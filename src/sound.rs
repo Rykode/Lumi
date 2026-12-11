@@ -78,10 +78,7 @@ pub fn set(sound: Sound) {
     if !cfg!(test)
         && let Some(path) = file()
     {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, sound.to_text());
+        crate::atomic::write(&path, &sound.to_text());
     }
     CURRENT.with(|c| *c.borrow_mut() = Some(sound));
 }

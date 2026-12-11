@@ -203,8 +203,11 @@ pub fn start(hwnd: HWND) {
                     current.insert(id);
                     if seen.insert(id) && !baseline && !(notice.title.is_empty() && notice.body.is_empty()) {
                         if let Ok(mut q) = QUEUE.lock() {
+                            // When the island is busy and the queue is full, the oldest makes room for the newest.
+                            if q.len() >= 20 {
+                                q.pop_front();
+                            }
                             q.push_back(notice);
-                            q.truncate(20);
                         }
                         unsafe {
                             let _ = PostMessageW(Some(HWND(target as *mut _)), WM_NOTICE, WPARAM(0), LPARAM(0));

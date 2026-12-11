@@ -341,7 +341,7 @@ fn parse_duration(text: &str) -> Option<i64> {
             unit @ ('W' | 'D' | 'H' | 'M' | 'S') => {
                 let n: i64 = number.parse().ok()?;
                 number.clear();
-                seconds += n * match (unit, in_time) {
+                let unit_seconds: i64 = match (unit, in_time) {
                     ('W', false) => 604_800,
                     ('D', false) => 86_400,
                     ('H', true) => 3600,
@@ -349,6 +349,7 @@ fn parse_duration(text: &str) -> Option<i64> {
                     ('S', true) => 1,
                     _ => return None,
                 };
+                seconds = seconds.checked_add(n.checked_mul(unit_seconds)?)?;
             }
             _ => return None,
         }
@@ -572,7 +573,8 @@ fn period_days(rule: &Rule, start: Moment, k: i64) -> (i64, Vec<i64>) {
             (days_from_civil(year, month, 1), month_days(rule, year, month, start.day, Scope::Month))
         }
         Freq::Yearly => {
-            let year = start.year + step as i32;
+            // A huge interval lands far past any day that is looked at, so the walk ends by itself.
+            let year = (i64::from(start.year).saturating_add(step)).clamp(1, 9999) as i32;
             let (months, scope): (Vec<u32>, Scope) = if !rule.by_month.is_empty() {
                 (rule.by_month.clone(), Scope::Month)
             } else if !rule.by_month_day.is_empty() {

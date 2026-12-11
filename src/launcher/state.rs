@@ -202,6 +202,10 @@ fn file_hits(query: &str) -> Vec<(i32, Entry)> {
                 if let Some(hits) = index.search_until(&text, LAUNCH_ROWS, &stale) {
                     let list = hits.into_iter().map(|(score, i)| (score, index.entry(i))).collect();
                     if let Ok(mut slot) = found.lock() {
+                        // A newer search may have started while this one finished: its answer wins.
+                        if stale() {
+                            return;
+                        }
                         *slot = Some((generation, text, list));
                     }
                     version.fetch_add(1, Ordering::SeqCst);
@@ -239,7 +243,7 @@ pub fn results() -> Vec<Entry> {
     // Answers, timers and commands go above the apps and files, and are worked out again every time: a countdown
     // changes with the clock.
     let found: Vec<Entry> = found.into_iter().take(LAUNCH_ROWS).map(|(_, e)| e).collect();
-    let version = FILE.with(|f| f.borrow().version.load(Ordering::SeqCst));
+    // Kept under the version read before the search began: an answer that came in meanwhile makes the next look redo it.
     CACHE.with(|c| *c.borrow_mut() = Some((generation, query.clone(), with_files, version, found.clone())));
     with_instants(&query, found)
 }
@@ -271,13 +275,22 @@ pub fn selected() -> usize {
     SELECTED.get()
 }
 
+/// The row Enter would open: the selection, kept inside the rows there are now (a timer ending or a file
+/// answer arriving can make the list shorter without the text changing).
+fn current_row(count: usize) -> usize {
+    let at = SELECTED.get().min(count.saturating_sub(1));
+    SELECTED.set(at);
+    at
+}
+
 pub fn move_selection(delta: i32) {
     let count = results().len() as i32;
     if count == 0 {
         SELECTED.set(0);
         return;
     }
-    SELECTED.set((SELECTED.get() as i32 + delta).rem_euclid(count) as usize);
+    let from = current_row(count as usize) as i32;
+    SELECTED.set((from + delta).rem_euclid(count) as usize);
 }
 
 /// Opens result `i`. False when it only asked to be confirmed (a command that asks first keeps the text, so the
@@ -300,7 +313,8 @@ pub fn launch_result(i: usize) -> bool {
 }
 
 pub fn launch_selected() -> bool {
-    launch_result(selected())
+    let count = results().len();
+    launch_result(current_row(count))
 }
 
 /// Pins result `i`, or unpins it if it is pinned. Only apps are pinned.

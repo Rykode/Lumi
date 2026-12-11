@@ -36,8 +36,18 @@ pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
     parts.next().is_none().then_some(version)
 }
 
+/// Whether `text` carries a pre-release part (`1.4.0-rc1`): it comes before the plain `1.4.0`.
+fn is_pre_release(text: &str) -> bool {
+    text.trim().split('+').next().is_some_and(|core| core.contains('-'))
+}
+
 pub fn is_newer(candidate: &str, than: &str) -> bool {
-    matches!((parse_version(candidate), parse_version(than)), (Some(a), Some(b)) if a > b)
+    match (parse_version(candidate), parse_version(than)) {
+        (Some(a), Some(b)) if a != b => a > b,
+        // The same numbers: the release is newer than its own pre-release, and nothing else is newer.
+        (Some(_), Some(_)) => is_pre_release(than) && !is_pre_release(candidate),
+        _ => false,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -336,6 +346,9 @@ mod tests {
         assert_eq!(parse_version("1.0.0.1"), None);
         assert!(is_newer("v1.10.0", "1.9.9"));
         assert!(!is_newer("1.0.0", "1.0.0"));
+        assert!(is_newer("1.4.0", "1.4.0-rc1"), "the release comes after its pre-release");
+        assert!(!is_newer("1.4.0-rc1", "1.4.0") && !is_newer("1.4.0-rc1", "1.4.0-rc1"));
+        assert!(is_newer("1.4.1-rc1", "1.4.0"));
         assert!(!is_newer("0.9.0", "1.0.0"));
         assert!(!is_newer("junk", "1.0.0"));
     }

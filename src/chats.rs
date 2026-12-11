@@ -617,14 +617,17 @@ fn run(id: &str, first: bool, text: &str, dir: &str) -> Result<Answer, String> {
         let _ = tx.send((result_line, said.unwrap_or_default(), child.wait().map(|s| s.success()).unwrap_or(false)));
     });
     let outcome = rx.recv_timeout(PATIENCE);
-    set_partial(id, None);
     let (result_line, said, success) = match outcome {
         Ok(done) => done,
         Err(_) => {
             let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).output();
+            // The reader may add a last piece as the process dies, so this is cleared after it has ended.
+            std::thread::sleep(Duration::from_millis(300));
+            set_partial(id, None);
             return Err("Claude took too long and was stopped".to_string());
         }
     };
+    set_partial(id, None);
     match result_line.map(|l| parse_reply(&l)) {
         Some(Ok(answer)) => Ok(answer),
         // Claude's own words about what went wrong come in its last line, whatever the exit code was.

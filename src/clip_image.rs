@@ -99,7 +99,7 @@ pub fn from_dib(dib: &[u8]) -> Option<Image> {
             thumb[o + 3] = 255;
         }
     }
-    Some(Image { width: w, height: h, key: fingerprint(&dib[start..]), dib: Arc::new(dib.to_vec()), thumb: Arc::new(thumb), thumb_w: tw, thumb_h: th })
+    Some(Image { width: w, height: h, key: fingerprint(&dib[start..]) ^ (u64::from(w) << 32 | u64::from(h)).wrapping_mul(0x9E37_79B9_7F4A_7C15), dib: Arc::new(dib.to_vec()), thumb: Arc::new(thumb), thumb_w: tw, thumb_h: th })
 }
 
 #[cfg(test)]

@@ -494,8 +494,11 @@ pub fn clear_private_copy(hwnd: HWND, secs: u16, now: Instant) {
     }
     PRIVATE.set(None);
     unsafe {
-        if GetClipboardSequenceNumber() == seq && open(hwnd) {
-            let _ = EmptyClipboard();
+        if open(hwnd) {
+            // Looked at once the clipboard is held, so nothing can be copied between the look and the wipe.
+            if GetClipboardSequenceNumber() == seq {
+                let _ = EmptyClipboard();
+            }
             let _ = CloseClipboard();
         }
     }

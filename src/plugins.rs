@@ -135,13 +135,28 @@ pub fn refresh() {
         if s.stamp == stamp {
             return;
         }
-        let old: Vec<(String, Option<String>)> = s.list.iter().map(|e| (e.plugin.name.clone(), e.last.clone())).collect();
+        let mut old: Vec<Entryx> = std::mem::take(&mut s.list);
+        let mut names: Vec<String> = Vec::new();
         s.list = stamp
             .iter()
             .filter_map(|(name, _)| parse(&std::fs::read_to_string(dir.join(name)).ok()?))
-            .map(|plugin| {
-                let last = old.iter().find(|(n, _)| *n == plugin.name).and_then(|(_, l)| l.clone());
-                Entryx { next_run: plugin.every.map(|_| Instant::now()), plugin, last, running: false }
+            // Two plugins with one name would share their results: the first keeps the name, the rest are left out.
+            .filter(|plugin| {
+                let fresh = !names.contains(&plugin.name);
+                names.push(plugin.name.clone());
+                fresh
+            })
+            .map(|plugin| match old.iter().position(|e| e.plugin.name == plugin.name) {
+                // What it was doing carries over, so saving another file does not restart it or run it twice.
+                Some(at) => {
+                    let mut e = old.swap_remove(at);
+                    if e.plugin.every != plugin.every {
+                        e.next_run = plugin.every.map(|_| Instant::now());
+                    }
+                    e.plugin = plugin;
+                    e
+                }
+                None => Entryx { next_run: plugin.every.map(|_| Instant::now()), plugin, last: None, running: false },
             })
             .collect();
         s.stamp = stamp;

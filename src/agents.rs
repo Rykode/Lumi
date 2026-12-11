@@ -68,10 +68,10 @@ pub struct Totals {
 
 impl Totals {
     fn add(&mut self, e: &Event) {
-        self.input += e.input;
-        self.output += e.output;
-        self.cache_read += e.cache_read;
-        self.cache_write += e.cache_write;
+        self.input = self.input.saturating_add(e.input);
+        self.output = self.output.saturating_add(e.output);
+        self.cache_read = self.cache_read.saturating_add(e.cache_read);
+        self.cache_write = self.cache_write.saturating_add(e.cache_write);
         self.cost += e.cost;
         self.messages += 1;
     }
@@ -118,7 +118,8 @@ pub fn summarize(events: &[Event], now_ms: i64, local_offset_ms: i64) -> Usage {
             u.last_5h.add(e);
         }
         if back < 7 {
-            u.days[6 - back as usize] += e.input + e.output + e.cache_write;
+            let day = &mut u.days[6 - back as usize];
+            *day = day.saturating_add(e.input.saturating_add(e.output).saturating_add(e.cache_write));
             u.week.add(e);
         }
         u.last_at_ms = Some(u.last_at_ms.map_or(e.at_ms, |t| t.max(e.at_ms)));
@@ -560,9 +561,11 @@ impl Snapshot {
 pub fn format_tokens(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
-        1_000..10_000 => format!("{:.1}K", n as f64 / 1e3),
+        1_000..9_950 => format!("{:.1}K", n as f64 / 1e3),
+        9_950..10_000 => "10K".to_string(),
         10_000..1_000_000 => format!("{}K", n / 1_000),
-        1_000_000..10_000_000 => format!("{:.1}M", n as f64 / 1e6),
+        1_000_000..9_950_000 => format!("{:.1}M", n as f64 / 1e6),
+        9_950_000..10_000_000 => "10M".to_string(),
         10_000_000..1_000_000_000 => format!("{}M", n / 1_000_000),
         _ => format!("{:.1}B", n as f64 / 1e9),
     }

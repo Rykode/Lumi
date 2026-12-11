@@ -307,10 +307,28 @@ mod tests {
         };
         let y = ((spots[3].0 + spots[3].1 / 2.0 + SHADOW) * scale) as isize;
         let x = ((100.0 + SHADOW) * scale) as isize;
+        // Only a list of this process counts: another test run on the same desktop may have one open too, and a
+        // click sent to that one would leave this list waiting for ever.
+        let mine = |list: HWND| unsafe {
+            let mut pid = 0u32;
+            windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(list, Some(&mut pid));
+            pid == std::process::id()
+        };
+        // And a list nobody clicked is closed after a while, so the test fails instead of hanging.
+        std::thread::spawn(move || unsafe {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            if let Ok(list) = FindWindowW(w!("LumiPicker"), PCWSTR::null())
+                && mine(list)
+            {
+                let _ = PostMessageW(Some(list), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        });
         let clicker = std::thread::spawn(move || unsafe {
             let at = LPARAM(x | (y << 16));
             for _ in 0..300 {
-                if let Ok(list) = FindWindowW(w!("LumiPicker"), PCWSTR::null()) {
+                if let Ok(list) = FindWindowW(w!("LumiPicker"), PCWSTR::null())
+                    && mine(list)
+                {
                     SendMessageW(list, WM_MOUSEMOVE, Some(WPARAM(0)), Some(at));
                     SendMessageW(list, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(at));
                     return;

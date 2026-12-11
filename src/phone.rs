@@ -462,8 +462,10 @@ fn serve(mut stream: TcpStream, peer: IpAddr) -> std::io::Result<()> {
                 return respond(&mut stream, "404 Not Found", "text/plain", b"Gone", "");
             };
             let name = safe_name(&offer.name).replace('"', "");
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n", offer.size)?;
-            std::io::copy(&mut Read::take(&mut f, offer.size), &mut stream).map(|_| ())
+            // The size now, not when it was parked: the file may have changed since.
+            let size = f.metadata()?.len();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {size}\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")?;
+            std::io::copy(&mut Read::take(&mut f, size), &mut stream).map(|_| ())
         }
         ("POST", "/api/text") => {
             if head.length > MAX_TEXT as u64 {

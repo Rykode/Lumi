@@ -689,6 +689,10 @@ pub fn start(hwnd: HWND) {
             if !ENABLED.load(Ordering::Relaxed) {
                 tracker = new_tracker();
                 was_active = false;
+                // Nothing is shown while it is off, so no stale list is left to bring back.
+                if let Ok(mut a) = ACTIVE.lock() {
+                    a.clear();
+                }
                 continue;
             }
             let dirs = watched();

@@ -172,7 +172,7 @@ pub fn start(hwnd: HWND) {
     std::thread::spawn(move || {
         let mut place: Option<Place> = None;
         let mut failures = 0u32;
-        let mut last_good: Option<(SystemTime, Weather)> = None;
+        let mut last_good: Option<(SystemTime, Weather, String)> = None;
         let mut show_loading = false;
         loop {
             if show_loading && publish(Report::Loading) {
@@ -183,7 +183,7 @@ pub fn start(hwnd: HWND) {
                 None => (Report::NoCity, FRESH_FOR),
                 Some(Ok(weather)) => {
                     failures = 0;
-                    last_good = Some((SystemTime::now(), weather.clone()));
+                    last_good = Some((SystemTime::now(), weather.clone(), used.clone().unwrap_or_default()));
                     (Report::Ready(weather), FRESH_FOR)
                 }
                 Some(Err(FetchError::NotFound)) => (Report::UnknownCity, FRESH_FOR),
@@ -191,7 +191,7 @@ pub fn start(hwnd: HWND) {
                     failures += 1;
                     // Keep the last good report until it is old.
                     let report = match &last_good {
-                        Some((at, w)) if at.elapsed().is_ok_and(|age| age <= STALE_AFTER) => Report::Ready(w.clone()),
+                        Some((at, w, was)) if at.elapsed().is_ok_and(|age| age <= STALE_AFTER) && used.as_deref() == Some(was.as_str()) => Report::Ready(w.clone()),
                         _ => Report::Offline,
                     };
                     (report, backoff(failures))
