@@ -3,6 +3,7 @@ mod agents_ui;
 mod calendar_ui;
 mod files_ui;
 mod phone_ui;
+mod dash_ui;
 mod tasks_ui;
 mod notes_ui;
 mod alerts_ui;
@@ -84,6 +85,7 @@ impl Gfx {
         self.media_panel(scene, o, if scene.island.player { dash(&layout::media()) } else { 0.0 }, pop(motion.open_date.value, bubble(layout::Target::Player)));
         let glances = Origin { top: o.top - shift, ..o };
         self.notes_widget(scene, glances, dash(&layout::notes()), pop(motion.open_date.value, bubble(layout::Target::NoteCard)));
+        self.dash_cards(scene, glances, dash(&layout::dash_calendar()), pop(motion.open_date.value, 1.0));
         let glance = scene.island.glance.unwrap_or(scene.island.last_glance);
         // The first row shows as soon as it is inside the body; the list under it as the body grows.
         let (first, full) = (dash(&glance.card()), dash(&scene.island.glance_card(glance)));
@@ -92,20 +94,20 @@ impl Gfx {
         if search > 0.003 {
             self.launcher_rows(scene, o, always(&layout::launch_row(0)));
         }
-        let incoming = Origin { mid: mid + (1.0 - page) * layout::slide(), ..home };
-        self.clipboard_page(scene, incoming, if near(1.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
-        let agents = Origin { mid: mid + (2.0 - page) * layout::slide(), ..home };
-        self.agents_page(scene, agents, if near(2.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
-        let files = Origin { mid: mid + (4.0 - page) * layout::slide(), ..home };
-        self.files_page(scene, files, if near(4.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
-        let alerts = Origin { mid: mid + (5.0 - page) * layout::slide(), ..home };
-        self.alerts_page(scene, alerts, if near(5.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
-        let chats = Origin { mid: mid + (6.0 - page) * layout::slide(), ..home };
-        self.chats_page(scene, chats, if near(6.0) { visible(&layout::chat_card()) } else { 0.0 }, pop(1.0, 1.0));
-        let calendar = Origin { mid: mid + (3.0 - page) * layout::slide(), ..home };
-        self.calendar_page(scene, calendar, if near(3.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
-        let phone = Origin { mid: mid + (7.0 - page) * layout::slide(), ..home };
-        self.phone_page(scene, phone, if near(7.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let incoming = Origin { mid: mid + (3.0 - page) * layout::slide(), ..home };
+        self.clipboard_page(scene, incoming, if near(3.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let agents = Origin { mid: mid + (4.0 - page) * layout::slide(), ..home };
+        self.agents_page(scene, agents, if near(4.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let files = Origin { mid: mid + (5.0 - page) * layout::slide(), ..home };
+        self.files_page(scene, files, if near(5.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let alerts = Origin { mid: mid + (2.0 - page) * layout::slide(), ..home };
+        self.alerts_page(scene, alerts, if near(2.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let chats = Origin { mid: mid + (7.0 - page) * layout::slide(), ..home };
+        self.chats_page(scene, chats, if near(7.0) { visible(&layout::chat_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let calendar = Origin { mid: mid + (1.0 - page) * layout::slide(), ..home };
+        self.calendar_page(scene, calendar, if near(1.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        let phone = Origin { mid: mid + (6.0 - page) * layout::slide(), ..home };
+        self.phone_page(scene, phone, if near(6.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
         let tasks = Origin { mid: mid + (8.0 - page) * layout::slide(), ..home };
         self.tasks_page(scene, tasks, if near(8.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
         if masked {

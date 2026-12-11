@@ -16,6 +16,7 @@ impl Gfx {
         let scale = o.scale;
         self.text_at(&utf16("Files"), &fonts.greeting, ds::TEXT, a, o.at(c.x + 16.0, c.y + 26.5), Align::Left);
         let copied = crate::clipboard::just_copied();
+        self.files_switch(scene, o, a, 0);
         let hint = if scene.dropping && crate::phone::running() {
             String::new()
         } else if scene.dropping {

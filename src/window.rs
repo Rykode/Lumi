@@ -1289,9 +1289,22 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                             task_row(i, true);
                             TYPING_TICK.set(true);
                         }
+                        Some(Hit::PhoneView(0)) => {
+                            with_island(|i| i.page = dashboard::Page::Files);
+                            TYPING_TICK.set(true);
+                        }
                         Some(Hit::PhoneView(v)) => {
-                            PHONE_VIEW.set(v);
+                            PHONE_VIEW.set(v - 1);
                             crate::phone::scroll_by(-10_000, 0, 0);
+                            with_island(|i| i.page = dashboard::Page::Phone);
+                            TYPING_TICK.set(true);
+                        }
+                        Some(Hit::DashCalendar) => {
+                            with_island(|i| i.page = dashboard::Page::Calendar);
+                            CALENDAR_TICK.set(true);
+                        }
+                        Some(Hit::DashAlerts) => {
+                            with_island(|i| i.page = dashboard::Page::Alerts);
                             TYPING_TICK.set(true);
                         }
                         Some(Hit::PhoneClear) => {
@@ -1513,9 +1526,10 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 let settled = WHEEL_PAGE_AT.get().is_none_or(|t| t.elapsed() > Duration::from_millis(450));
                 if turn && settled {
                     let moved = with_island(|i| {
-                        let at = dashboard::Page::ALL.iter().position(|p| *p == i.page).unwrap_or(0) as i32;
-                        let to = (at + step).clamp(0, dashboard::Page::ALL.len() as i32 - 1);
-                        i.page = dashboard::Page::ALL[to as usize];
+                        // The wheel goes tab to tab: from the calendar it goes on from Home, from the phone from Files.
+                        let at = i.page.slot() as i32;
+                        let to = (at + step).clamp(0, dashboard::Page::STRIP.len() as i32 - 1);
+                        i.page = dashboard::Page::STRIP[to as usize];
                         to != at
                     });
                     if moved {
@@ -2245,9 +2259,9 @@ mod tests {
             i.w.snap();
             i.h.snap();
         });
-        let tab = dashboard::tab(dashboard::Page::Alerts);
-        click(hwnd, tab.x + tab.w / 2.0, tab.y + tab.h / 2.0);
-        assert_eq!(with_island(|i| i.page), dashboard::Page::Alerts, "the sixth tab opens the page");
+        let card = dashboard::dash_alerts();
+        click(hwnd, card.x + card.w / 2.0, card.y + card.h / 2.0);
+        assert_eq!(with_island(|i| i.page), dashboard::Page::Alerts, "the alerts card on the dashboard opens the page");
         assert_eq!(history::visible_rows(), 3);
         let field = dashboard::alert_search();
         click(hwnd, field.x + 40.0, field.y + 10.0);

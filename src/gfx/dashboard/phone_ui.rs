@@ -5,6 +5,26 @@ use crate::downloads::bytes_text as size_text;
 use crate::phone::{Out, Received};
 
 impl Gfx {
+    /// The four views of the Files tab in its header: what is parked, what came from the phone, what waits for it, and the
+    /// code to pair. `active` is the one open (0 for the parked files).
+    pub(super) fn files_switch(&self, scene: &Scene, o: Origin, a: f32, active: usize) {
+        let (fonts, scale, accent) = (&self.fonts, o.scale, self.look.accent);
+        for (v, label) in ["Parked", "Received", "Sent", "Pair"].into_iter().enumerate() {
+            let card = layout::phone_view_button(v as u8);
+            let target = match v {
+                0 => layout::Target::RowTool(RowTool::Reveal, 4),
+                1 => layout::Target::RowTool(RowTool::Copy, 5),
+                2 => layout::Target::RowTool(RowTool::Pin, 5),
+                _ => layout::Target::RowTool(RowTool::Reveal, 5),
+            };
+            let hot = Self::hover_of(scene, target);
+            let on = if v == active { 1.0 } else { 0.0 };
+            self.fill_round(o.at(card.x, card.y), (card.w * scale, card.h * scale), ds::R_CONTROL * scale, Self::mix3(Self::mix3(ds::SURFACE_UP, ds::SURFACE_SEL, on), ds::SURFACE_SEL, hot), a);
+            let ink = if v == 3 && crate::phone::running() && on == 0.0 { accent } else { Self::mix3(ds::TEXT_2, ds::TEXT, hot.max(on)) };
+            self.text_at(&utf16(label), &fonts.side_text, ink, a, o.at(card.x + card.w / 2.0, card.y + card.h / 2.0 + 4.5), Align::Center);
+        }
+    }
+
     /// The Phone page: what the phone sent, what waits for it, and the code that pairs it.
     pub(super) fn phone_page(&self, scene: &Scene, o: Origin, a: f32, pose: Pose) {
         if a <= 0.0 {
@@ -14,21 +34,8 @@ impl Gfx {
         let m = self.begin_card(&c, o, a, pose);
         let (fonts, scale, accent) = (&self.fonts, o.scale, self.look.accent);
         let view = crate::window::phone_view();
-        self.text_at(&utf16("Phone"), &fonts.greeting, ds::TEXT, a, o.at(c.x + 16.0, c.y + 26.5), Align::Left);
-
-        for (v, label) in ["Received", "Sent", "Pair"].into_iter().enumerate() {
-            let card = layout::phone_view_button(v as u8);
-            let tool = match v {
-                0 => RowTool::Copy,
-                1 => RowTool::Pin,
-                _ => RowTool::Reveal,
-            };
-            let hot = Self::hover_of(scene, layout::Target::RowTool(tool, 5));
-            let on = if v as u8 == view { 1.0 } else { 0.0 };
-            self.fill_round(o.at(card.x, card.y), (card.w * scale, card.h * scale), ds::R_CONTROL * scale, Self::mix3(Self::mix3(ds::SURFACE_UP, ds::SURFACE_SEL, on), ds::SURFACE_SEL, hot), a);
-            let ink = if v == 2 && crate::phone::running() && on == 0.0 { accent } else { Self::mix3(ds::TEXT_2, ds::TEXT, hot.max(on)) };
-            self.text_at(&utf16(label), &fonts.side_text, ink, a, o.at(card.x + card.w / 2.0, card.y + card.h / 2.0 + 4.5), Align::Center);
-        }
+        self.text_at(&utf16("Files"), &fonts.greeting, ds::TEXT, a, o.at(c.x + 16.0, c.y + 26.5), Align::Left);
+        self.files_switch(scene, o, a, view as usize + 1);
 
         if view == 2 {
             self.phone_pairing(scene, o, a, &c);

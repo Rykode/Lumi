@@ -17,6 +17,7 @@ GitHub release says.
 - Time zones in the search row: `11 am pst in pkt` gives the time there and the day it falls on, and `11 am pst` alone gives your own time. Pacific, Mountain, Central, Eastern, UK and Central European time follow summer time
 
 ### Changed
+- Fewer tabs: Calendar and Alerts no longer have tabs. Two small cards beside the note on Home show the next event and the alerts (click one to open the full page; Home stays lit). The phone's pages moved into the Files tab, whose header switches between Parked, Received, Sent and Pair. Six tabs remain: Home, Clipboard, Agents, Files, Chats, Tasks
 - The open island is wider: 600 by default (Settings, Look, Open width goes from 560 to 650). A width left at the old default of 520 moves to the new one
 
 ## [1.5.0] - 2026-12-11

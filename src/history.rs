@@ -100,7 +100,7 @@ pub fn at(row: usize) -> Option<Entry> {
     shown().get(scroll() + row).cloned()
 }
 
-#[cfg(test)]
+/// How many notifications are kept, whatever the search says.
 pub fn count() -> usize {
     LIST.with(|l| l.borrow().len())
 }

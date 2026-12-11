@@ -76,7 +76,19 @@ pub const PLAYER_SHIFT: f32 = 64.0 + 8.0;
 pub const GLANCE_Y: f32 = 298.0 + BAR + SEARCH_SHIFT;
 /// The note, a full-width row under the player.
 pub fn notes() -> Card {
-    Card { x: -half(), y: 234.0 + BAR + SEARCH_SHIFT, w: 2.0 * half(), h: 56.0 }
+    let pair = dash_pair_w();
+    Card { x: -half(), y: 234.0 + BAR + SEARCH_SHIFT, w: 2.0 * half() - 2.0 * (pair + GAP), h: 56.0 }
+}
+
+/// The width of each of the two small cards at the right of the note: the next event, and the alerts.
+fn dash_pair_w() -> f32 {
+    (2.0 * half() * 0.27).round()
+}
+pub fn dash_calendar() -> Card {
+    Card { x: -half() + notes().w + GAP, y: 234.0 + BAR + SEARCH_SHIFT, w: dash_pair_w(), h: 56.0 }
+}
+pub fn dash_alerts() -> Card {
+    Card { x: half() - dash_pair_w(), y: 234.0 + BAR + SEARCH_SHIFT, w: dash_pair_w(), h: 56.0 }
 }
 
 /// The search field: with pinned icons beside it, it gives them room at the right.
@@ -284,6 +296,9 @@ pub enum Hit {
     PhoneReveal(usize),
     PhoneCopy(usize),
     PhoneDelete(usize),
+    /// The small cards beside the note on the dashboard: they open the calendar and the alerts.
+    DashCalendar,
+    DashAlerts,
     /// The Tasks page: the field to add one, Clear for the done ones, a row (ticks it) and its cross.
     TaskField,
     TaskClear,
@@ -488,8 +503,9 @@ impl Target {
             Hit::ClipAsk(i) => Target::RowTool(RowTool::Reveal, i),
             Hit::ChatCopy => Target::RowTool(RowTool::Copy, 1),
             // The last slot of tools no list of rows reaches on this page, so no row lights with them.
-            Hit::PhoneView(0) => Target::RowTool(RowTool::Copy, 5),
-            Hit::PhoneView(1) => Target::RowTool(RowTool::Pin, 5),
+            Hit::PhoneView(0) => Target::RowTool(RowTool::Reveal, 4),
+            Hit::PhoneView(1) => Target::RowTool(RowTool::Copy, 5),
+            Hit::PhoneView(2) => Target::RowTool(RowTool::Pin, 5),
             Hit::PhoneView(_) => Target::RowTool(RowTool::Reveal, 5),
             Hit::PhoneToggle => Target::RowTool(RowTool::Delete, 5),
             Hit::PhoneNewCode => Target::RowTool(RowTool::Copy, 4),
@@ -498,6 +514,8 @@ impl Target {
             Hit::PhoneReveal(i) => Target::RowTool(RowTool::Reveal, i.min(ROW_SLOTS - 1)),
             Hit::PhoneCopy(i) => Target::RowTool(RowTool::Copy, i.min(ROW_SLOTS - 1)),
             Hit::PhoneDelete(i) => Target::RowTool(RowTool::Delete, i.min(ROW_SLOTS - 1)),
+            Hit::DashCalendar => Target::RowTool(RowTool::Copy, 5),
+            Hit::DashAlerts => Target::RowTool(RowTool::Pin, 5),
             Hit::TaskField => Target::AlertSearch,
             Hit::TaskClear => Target::ClipClear,
             Hit::TaskItem(i) => Target::ClipRow(i.min(ROW_SLOTS - 1)),
@@ -511,22 +529,40 @@ impl Target {
 pub enum Page {
     #[default]
     Dashboard,
+    // The calendar and the alerts come right after Home, which they belong to, and the phone after Files, so the
+    // lit tab only ever moves one way as the pages slide.
+    Calendar,
+    Alerts,
     Clipboard,
     Agents,
-    Calendar,
     Files,
-    Alerts,
-    Chats,
     Phone,
+    Chats,
     Tasks,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Calendar, Page::Files, Page::Alerts, Page::Chats, Page::Phone, Page::Tasks];
+    pub const ALL: [Page; 9] = [Page::Dashboard, Page::Calendar, Page::Alerts, Page::Clipboard, Page::Agents, Page::Files, Page::Phone, Page::Chats, Page::Tasks];
 
     /// The position of the page in the row of tabs, which is also where it sits while sliding.
     pub fn index(self) -> usize {
         self as usize
+    }
+
+    /// The tabs in the strip, in order. Calendar and Alerts belong to Home, and Phone to Files: the cards on the
+    /// dashboard and the buttons in the Files header open them.
+    pub const STRIP: [Page; 6] = [Page::Dashboard, Page::Clipboard, Page::Agents, Page::Files, Page::Chats, Page::Tasks];
+
+    /// Which tab of the strip lights up while this page is open.
+    pub fn slot(self) -> usize {
+        match self {
+            Page::Dashboard | Page::Calendar | Page::Alerts => 0,
+            Page::Clipboard => 1,
+            Page::Agents => 2,
+            Page::Files | Page::Phone => 3,
+            Page::Chats => 4,
+            Page::Tasks => 5,
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -555,11 +591,19 @@ pub enum Floating {
 
 /// A page button: the tabs share the width of the top strip.
 pub fn tab(page: Page) -> Card {
-    let count = Page::ALL.len() as f32;
-    // Eight tabs share the strip, so the gaps between them are narrow.
+    let count = Page::STRIP.len() as f32;
     let gap = 4.0;
     let w = (2.0 * half() - gap * (count - 1.0)) / count;
-    Card { x: -half() + page.index() as f32 * (w + gap), y: EDGE, w, h: 36.0 }
+    Card { x: -half() + page.slot() as f32 * (w + gap), y: EDGE, w, h: 36.0 }
+}
+
+/// Where the lit tab is, in tab places, while the page value `t` (a page number, fractional mid-slide) shows.
+pub fn slot_at(t: f32) -> f32 {
+    let last = Page::ALL.len() - 1;
+    let t = t.clamp(0.0, last as f32);
+    let (from, to) = (t.floor() as usize, (t.ceil() as usize).min(last));
+    let (a, b) = (Page::ALL[from].slot() as f32, Page::ALL[to].slot() as f32);
+    a + (b - a) * (t - from as f32)
 }
 
 /// How far the pages slide when they change: the width of the body.
@@ -568,7 +612,7 @@ pub fn slide() -> f32 {
 }
 
 impl Floating {
-    pub const ALL: [Floating; 11] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Calendar), Floating::Page(Page::Files), Floating::Page(Page::Alerts), Floating::Page(Page::Chats), Floating::Page(Page::Phone), Floating::Page(Page::Tasks), Floating::Settings, Floating::Update];
+    pub const ALL: [Floating; 8] = [Floating::Page(Page::Dashboard), Floating::Page(Page::Clipboard), Floating::Page(Page::Agents), Floating::Page(Page::Files), Floating::Page(Page::Chats), Floating::Page(Page::Tasks), Floating::Settings, Floating::Update];
 
     /// The buttons that are there: the update one only when there is an update.
     pub fn shown(update: bool) -> impl Iterator<Item = Floating> {
@@ -750,9 +794,9 @@ pub fn cal_paste() -> Card {
 /// The Phone page: the three views in the header (what came, what waits, the code to pair), and the pairing
 /// buttons; rows are the clipboard's.
 pub fn phone_view_button(v: u8) -> Card {
-    const WIDTHS: [f32; 3] = [78.0, 54.0, 50.0];
+    const WIDTHS: [f32; 4] = [56.0, 78.0, 54.0, 50.0];
     let x: f32 = WIDTHS.iter().take(v as usize).map(|w| w + 4.0).sum();
-    Card { x: -half() + 86.0 + x, y: 14.0 + BAR + 8.0, w: WIDTHS[v as usize % 3], h: 28.0 }
+    Card { x: -half() + 86.0 + x, y: 14.0 + BAR + 8.0, w: WIDTHS[v as usize % 4], h: 28.0 }
 }
 /// The Tasks page: the field that adds one sits between the title and Clear.
 pub fn task_field() -> Card {
@@ -859,6 +903,11 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         return None;
     }
     if shown.page == Page::Files {
+        for v in 1..4u8 {
+            if phone_view_button(v).contains(dx, dy) {
+                return Some(Hit::PhoneView(v));
+            }
+        }
         if shown.shelf_rows > 0 && clip_clear().contains(dx, dy) {
             return Some(Hit::ShelfClear);
         }
@@ -884,7 +933,7 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         return clip_card().contains(dx, dy).then_some(Hit::AgentNext);
     }
     if shown.page == Page::Phone {
-        for v in 0..3u8 {
+        for v in 0..4u8 {
             if phone_view_button(v).contains(dx, dy) {
                 return Some(Hit::PhoneView(v));
             }
@@ -1022,6 +1071,14 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
     }
     if shown.player && media().contains(dx, dy) {
         return Some(Hit::Player);
+    }
+    if shown.note {
+        if dash_calendar().contains(dx, dy) {
+            return Some(Hit::DashCalendar);
+        }
+        if dash_alerts().contains(dx, dy) {
+            return Some(Hit::DashAlerts);
+        }
     }
     if shown.note && notes().contains(dx, dy) {
         return Some(Hit::NoteField);
@@ -1266,23 +1323,41 @@ mod tests {
     }
 
     #[test]
-    fn nine_tabs_share_the_strip_and_each_is_hit_where_it_is_drawn() {
+    fn six_tabs_share_the_strip_and_each_is_hit_where_it_is_drawn() {
         assert_eq!(Page::ALL.len(), 9);
+        assert_eq!(Page::STRIP.len(), 6);
         assert_eq!(Page::Alerts.label(), "Alerts");
-        assert_eq!(Page::ALL[5], Page::Alerts);
-        assert_eq!(Page::ALL[6], Page::Chats);
-        assert_eq!(Page::ALL[7], Page::Phone);
+        assert_eq!(Page::ALL[6], Page::Phone);
         assert_eq!(Page::ALL[8], Page::Tasks);
-        for pair in Page::ALL.windows(2) {
+        assert!(Page::ALL.windows(2).all(|p| p[0].slot() <= p[1].slot()), "the lit tab only moves one way as the pages slide");
+        // The calendar and the alerts light Home, the phone lights Files.
+        assert_eq!((Page::Calendar.slot(), Page::Alerts.slot(), Page::Phone.slot()), (0, 0, Page::Files.slot()));
+        assert_eq!(tab(Page::Calendar).x, tab(Page::Dashboard).x);
+        for pair in Page::STRIP.windows(2) {
             let (a, b) = (tab(pair[0]), tab(pair[1]));
             assert!(a.x + a.w < b.x, "{:?} and {:?} do not overlap", pair[0], pair[1]);
         }
         let (first, last) = (tab(Page::Dashboard), tab(Page::Tasks));
         assert!((last.x + last.w) - first.x >= 2.0 * half() - 0.01, "together they span the width");
-        for page in Page::ALL {
+        for page in Page::STRIP {
             let t = tab(page);
             assert_eq!(hit(t.x + t.w / 2.0, t.y + t.h / 2.0, BOTH), Some(Hit::Floating(Floating::Page(page))), "{page:?}");
         }
+        assert_eq!((slot_at(0.0), slot_at(2.0), slot_at(5.0), slot_at(6.0), slot_at(8.0)), (0.0, 0.0, 3.0, 3.0, 5.0));
+        assert!((slot_at(0.5) - 0.0).abs() < 1e-6 && (slot_at(2.5) - 0.5).abs() < 1e-6, "the light slides between places");
+        // The cards beside the note open the calendar and the alerts, and the note keeps what is left.
+        assert!(notes().w > 200.0 && notes().x + notes().w < dash_calendar().x && dash_calendar().x + dash_calendar().w < dash_alerts().x);
+        let c = dash_calendar();
+        assert_eq!(hit(c.x + 10.0, c.y + 10.0, BOTH), Some(Hit::DashCalendar));
+        let a = dash_alerts();
+        assert_eq!(hit(a.x + 10.0, a.y + 10.0, BOTH), Some(Hit::DashAlerts));
+        assert_eq!(hit(notes().x + 30.0, notes().y + 10.0, BOTH), Some(Hit::NoteField));
+        // The Files header: Parked is lit on the files page itself, the other three open the phone views.
+        let on = Shown { page: Page::Files, ..BOTH };
+        assert_eq!(hit(phone_view_button(0).x + 5.0, phone_view_button(0).y + 5.0, on), None, "Parked is where you are");
+        assert_eq!(hit(phone_view_button(3).x + 5.0, phone_view_button(3).y + 5.0, on), Some(Hit::PhoneView(3)));
+        let phone = Shown { page: Page::Phone, ..BOTH };
+        assert_eq!(hit(phone_view_button(0).x + 5.0, phone_view_button(0).y + 5.0, phone), Some(Hit::PhoneView(0)));
         assert!(tab(Page::Tasks).w >= 58.0, "an icon and the open tab's label still fit: {}", tab(Page::Tasks).w);
         // The Tasks page: its field, Clear, and each row with its cross.
         let on = Shown { page: Page::Tasks, task_rows: 2, task_done: true, ..BOTH };
@@ -1324,6 +1399,10 @@ mod tests {
         for t in Target::all() {
             assert!(!seen[t.index()], "{t:?} shares a slot");
             seen[t.index()] = true;
+        }
+        // The tabs of the calendar, the alerts and the phone are gone from the strip; their places stay empty.
+        for retired in [Page::Calendar, Page::Alerts, Page::Phone] {
+            seen[Target::Floating(Floating::Page(retired)).index()] = true;
         }
         assert!(seen.iter().all(|s| *s));
         assert_eq!(Target::from_hit(Hit::Button(Button::Next)), Target::Button(Button::Next));
@@ -1368,7 +1447,7 @@ mod tests {
                 }
             }
         }
-        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Phone));
+        let (a, b, c) = (tab(Page::Dashboard), tab(Page::Clipboard), tab(Page::Tasks));
         assert!(a.x + a.w < b.x && b.x + b.w < c.x, "the tabs do not overlap");
         assert!((c.x + c.w) - a.x >= 480.0, "and together they span the width");
         // A click anywhere along a tab, not only its middle, switches page.
