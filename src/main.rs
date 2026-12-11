@@ -196,6 +196,7 @@ fn main() -> Result<()> {
     motion.on_time(&clock.time);
 
     let mut first = true;
+    let mut toast_was = false;
     let mut last = Instant::now();
     let mut msg = MSG::default();
 
@@ -737,6 +738,12 @@ fn main() -> Result<()> {
             motion.set_live(showing);
             let sensors = if settings::get().pop_privacy { usage.active() } else { Vec::new() };
             let animating = with_island(|i| sync_island(i, &live, &media, sensors.len(), showing, now, dt));
+            // The pill under an open island is part of the window's shape: it comes and goes without the body moving.
+            let toast = with_island(|i| i.notice_toast().is_some()) || (0..screens.list.len()).any(|k| window::with_extra(k, |i, _| i.notice_toast().is_some()).unwrap_or(false));
+            if toast != toast_was {
+                toast_was = toast;
+                reshape = true;
+            }
 
             let expanded = with_island(|i| i.expanded());
             // Open on any screen: the numbers and waves keep going for it.
