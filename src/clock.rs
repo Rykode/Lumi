@@ -3,6 +3,7 @@ use windows::{
         Foundation::SYSTEMTIME,
         Globalization::*,
         System::SystemInformation::{GetLocalTime, GetSystemTime},
+        System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime},
     },
     core::*,
 };
@@ -100,6 +101,32 @@ pub fn local_minutes() -> u32 {
     u32::from(st.wHour) * 60 + u32::from(st.wMinute)
 }
 
+/// The next time the local clock reads `hour`:00, as a time. Worked out on the calendar, so a day with a
+/// clock change is 23 or 25 hours long and the answer is still that hour.
+pub fn next_local_hour(hour: u16) -> std::time::SystemTime {
+    let mut local = unsafe { GetLocalTime() };
+    let was_past = (local.wHour, local.wMinute, local.wSecond) >= (hour, 0, 0);
+    (local.wHour, local.wMinute, local.wSecond, local.wMilliseconds) = (hour, 0, 0, 0);
+    let mut file = windows::Win32::Foundation::FILETIME::default();
+    unsafe {
+        let _ = SystemTimeToFileTime(&local, &mut file);
+    }
+    let mut ticks = (u64::from(file.dwHighDateTime) << 32) | u64::from(file.dwLowDateTime);
+    if was_past {
+        ticks += 24 * 3600 * 10_000_000;
+    }
+    file = windows::Win32::Foundation::FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (mut wall, mut utc) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    unsafe {
+        let _ = FileTimeToSystemTime(&file, &mut wall);
+        let _ = TzSpecificLocalTimeToSystemTime(None, &wall, &mut utc);
+        let _ = SystemTimeToFileTime(&utc, &mut file);
+    }
+    let ticks = (u64::from(file.dwHighDateTime) << 32) | u64::from(file.dwLowDateTime);
+    // FILETIME counts 100 ns from 1601; the Unix epoch is 11644473600 s later.
+    std::time::UNIX_EPOCH + std::time::Duration::from_nanos(ticks.saturating_sub(116_444_736_000_000_000) * 100)
+}
+
 /// A time of day as the user's regional settings show it, like "7:44 AM" or "07:44".
 pub fn minutes_label(minutes: u32) -> String {
     let st = SYSTEMTIME { wYear: 2024, wMonth: 1, wDay: 1, wHour: (minutes / 60 % 24) as u16, wMinute: (minutes % 60) as u16, ..Default::default() };
@@ -159,6 +186,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_next_morning_is_within_a_day_and_a_bit_ahead() {
+        let now = std::time::SystemTime::now();
+        let wait = next_local_hour(8).duration_since(now).expect("in the future");
+        assert!(wait <= std::time::Duration::from_secs(25 * 3600), "{wait:?}");
+    }
 
     #[test]
     fn wait_until_the_minute_rolls_over() {

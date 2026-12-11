@@ -26,11 +26,11 @@ impl Hush {
         self.snoozed = None;
     }
 
-    /// Does what the Snooze list picked; `local_minutes` is the time of day now, for "until tomorrow".
-    pub fn apply(&mut self, choice: Snooze, local_minutes: u32, now: SystemTime) {
+    /// Does what the Snooze list picked; `morning` is the next 08:00, for "until tomorrow".
+    pub fn apply(&mut self, choice: Snooze, morning: SystemTime, now: SystemTime) {
         match choice {
             Snooze::Minutes(m) => self.snooze_until(now + Duration::from_secs(u64::from(m) * 60)),
-            Snooze::Tomorrow => self.snooze_until(tomorrow_morning(local_minutes, now)),
+            Snooze::Tomorrow => self.snooze_until(morning),
             Snooze::Stop => self.stop_snooze(),
         }
     }
@@ -49,9 +49,9 @@ impl Hush {
         quiet || self.snoozed.is_some_and(|t| now < t)
     }
 
-    /// One notification came in while hushed.
+    /// One notification came in while hushed; the count stops at `MISSED_MAX`.
     pub fn note_missed(&mut self) {
-        self.missed += 1;
+        self.missed = (self.missed + 1).min(MISSED_MAX);
     }
 
     /// Looks once; the moment hushing ends with something missed it says how many, once.
@@ -65,6 +65,9 @@ impl Hush {
         (ended && self.missed > 0).then(|| std::mem::take(&mut self.missed))
     }
 }
+
+/// The summary says "99+" from here on.
+pub const MISSED_MAX: usize = 99;
 
 static SNOOZED: AtomicBool = AtomicBool::new(false);
 
@@ -127,13 +130,6 @@ pub fn route(hushed: bool, pop_notify: bool) -> Route {
     }
 }
 
-/// The next 08:00, from local `local_minutes` after midnight, as a time.
-pub fn tomorrow_morning(local_minutes: u32, now: SystemTime) -> SystemTime {
-    const MORNING: u32 = 8 * 60;
-    let wait = if local_minutes < MORNING { MORNING - local_minutes } else { 24 * 60 - local_minutes + MORNING };
-    now + Duration::from_secs(u64::from(wait) * 60)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,11 +157,11 @@ mod tests {
     fn a_snooze_choice_sets_or_ends_the_snooze() {
         let mut h = hush(None);
         let now = at(10_000);
-        h.apply(Snooze::Minutes(30), 12 * 60, now);
+        h.apply(Snooze::Minutes(30), at(0), now);
         assert_eq!(h.snoozed_until(), Some(at(10_000 + 1800)));
-        h.apply(Snooze::Tomorrow, 23 * 60, now);
-        assert_eq!(h.snoozed_until(), Some(at(10_000 + 9 * 3600)));
-        h.apply(Snooze::Stop, 12 * 60, now);
+        h.apply(Snooze::Tomorrow, at(50_000), now);
+        assert_eq!(h.snoozed_until(), Some(at(50_000)));
+        h.apply(Snooze::Stop, at(0), now);
         assert!(h.snoozed_until().is_none());
     }
 
@@ -242,10 +238,12 @@ mod tests {
     }
 
     #[test]
-    fn until_tomorrow_means_the_next_eight_in_the_morning() {
-        let hour = 3600;
-        assert_eq!(tomorrow_morning(23 * 60 + 30, at(0)), at(8 * hour + hour / 2));
-        assert_eq!(tomorrow_morning(7 * 60, at(0)), at(hour));
-        assert_eq!(tomorrow_morning(8 * 60, at(0)), at(24 * hour), "at eight sharp it means the next day");
+    fn the_missed_count_stops_at_the_cap() {
+        let mut h = hush(Some((22, 7)));
+        h.tick(23, at(0));
+        for _ in 0..500 {
+            h.note_missed();
+        }
+        assert_eq!(h.tick(8, at(0)), Some(MISSED_MAX));
     }
 }

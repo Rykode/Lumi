@@ -60,7 +60,7 @@ impl Kind {
             Kind::Downloaded { .. } => Duration::from_millis(3500),
             Kind::Event { .. } => Duration::from_millis(7000),
             Kind::Rain { .. } | Kind::Limit { .. } => Duration::from_millis(5000),
-            Kind::Summary { .. } => Duration::from_millis(6000),
+            Kind::Summary { .. } => Duration::from_millis(10_000),
         }
     }
 

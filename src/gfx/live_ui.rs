@@ -164,7 +164,11 @@ impl Gfx {
             Kind::Summary { count } => {
                 self.chip_icon(icons_data::BELL, (p(left + 28.0), p(cy)), p(18.0), Ink::new(ds::TEXT_2, a));
                 self.text_at(&utf16("While you were away"), &fonts.track, white, a, (p(left + 46.0), p(cy + 5.0)), Align::Left);
-                let words = utf16(&if *count == 1 { "1 notification".to_string() } else { format!("{count} notifications") });
+                let words = utf16(&match *count {
+                    1 => "1 notification".to_string(),
+                    n if n >= crate::quiet::MISSED_MAX => format!("{}+ notifications", crate::quiet::MISSED_MAX),
+                    n => format!("{n} notifications"),
+                });
                 self.text_at(&words, &fonts.label, look.suffix, a, (p(right - 22.0), p(cy + 4.5)), Align::Right);
             }
             Kind::Rain { what, when } => {

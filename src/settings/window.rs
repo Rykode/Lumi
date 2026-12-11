@@ -477,7 +477,11 @@ fn activate(hwnd: HWND, control: Control) {
                 super::update(|s| *s = draft);
             }
         }
-        Control::Reset => change(|s| *s = super::Settings::default()),
+        Control::Reset => {
+            change(|s| *s = super::Settings::default());
+            // The sound is kept as soon as it is chosen, so it goes back at once too.
+            crate::sound::set(crate::sound::Sound::Off);
+        }
         Control::Minimize => unsafe {
             let _ = ShowWindow(hwnd, SW_MINIMIZE);
         },

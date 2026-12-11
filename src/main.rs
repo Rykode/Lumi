@@ -360,7 +360,9 @@ fn main() -> Result<()> {
                             notices.set_cap(usize::from(cfg.notice_stack), now);
                             notices.push(notice, now, std::time::Duration::from_secs(u64::from(cfg.notice_secs)));
                             show_front_notice(hwnd, &mut live, &notices, now);
-                            sound::play(&sound::current());
+                            if vis.shown() {
+                                sound::play(&sound::current());
+                            }
                             redraw = true;
                         }
                     }
@@ -370,7 +372,7 @@ fn main() -> Result<()> {
             // Quiet time or a snooze ending with something missed: one chip says how much.
             sync_hush(&mut hush, &settings::get());
             if let Some(choice) = window::SNOOZE.take() {
-                hush.apply(choice, clock::local_minutes(), std::time::SystemTime::now());
+                hush.apply(choice, clock::next_local_hour(8), std::time::SystemTime::now());
                 redraw = true;
             }
             // The tick is what ends an expired snooze, so what the Snooze button says is read after it.
