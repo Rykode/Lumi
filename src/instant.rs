@@ -858,7 +858,7 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
                 say("Timer cancelled", "", false);
             }
         }
-        "snap" | "volume" | "radio" | "kill" | "temp" => return crate::sysops::run(tag, payload, at),
+        "snap" | "volume" | "radio" | "kill" | "temp" | "grab" => return crate::sysops::run(tag, payload, at),
         "ask" => {
             if crate::chats::ask_fresh(payload) {
                 crate::window::with_island(|i| {
@@ -912,6 +912,9 @@ fn when_text(at: u64) -> String {
 
 /// The timers that have run out: each is said on the island, and a sound plays.
 pub fn finish_timers(at: Instant) {
+    for (title, detail) in crate::grab::take_sayings() {
+        say(&title, &detail, true);
+    }
     for task in crate::tasks::due_now(crate::schedule::now()) {
         say("Task due", &task.text, true);
         crate::sound::play(&crate::sound::Sound::Windows("Notification.Reminder"));

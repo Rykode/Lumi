@@ -23,6 +23,7 @@ mod clock;
 mod dashboard;
 mod dragdrop;
 mod gfx;
+mod grab;
 mod ics;
 mod island;
 mod json;

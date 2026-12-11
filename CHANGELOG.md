@@ -6,6 +6,7 @@ GitHub release says.
 ## [Unreleased]
 
 ### Added
+- Read text from the screen: `grab text` (or `ocr`, `scan`, `read`) in the search row dims the screen, you drag a box over the text, and it is read with Windows' own text recognition and copied. Needs a recognition language installed in Windows (Settings, Time & language); a chip says so when there is none
 - Quick ask: `? why is the sky blue` in the search row sends the question in a chat of its own and opens the Chats page, where the answer is written out as it arrives. Nothing is sent until you press Enter
 - Window layouts in the search row: `snap left`, `right`, `top`, `bottom`, `max`, `center`, the four corners and the three thirds move the window you were in (it is brought back from maximized first, and sized to the screen's usable area); `snap restore` undoes it
 - System controls in the search row: `vol 30`, `wifi off` / `wifi on`, `bluetooth off` / `bluetooth on`, `ip` (your address), `kill chrome` (ends every program of that name except the system's own and Lumi), `empty temp` (removes what is a day old in the temp folder, never Lumi's own). Turning Wi-Fi or Bluetooth off, ending a program and emptying temp ask for a second Enter

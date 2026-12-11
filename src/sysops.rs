@@ -282,6 +282,7 @@ pub fn rows(text: &str) -> Vec<Entry> {
     let (word, rest) = lower.split_once(char::is_whitespace).map_or((lower.as_str(), ""), |(w, r)| (w, r.trim()));
     match word {
         "snap" | "move" | "window" | "win" => layout_rows(rest),
+        "ocr" | "grab" | "scan" | "read" if rest.is_empty() || rest == "text" || rest == "screen" => vec![row("grab", "Read text from the screen".to_string(), "", "Drag a box over it \u{b7} Enter starts")],
         "vol" | "volume" => volume_rows(rest),
         "ip" => address_rows(),
         "my" if rest == "ip" => address_rows(),
@@ -327,6 +328,7 @@ pub fn run(tag: &str, payload: &str, at: Instant) -> bool {
                 say("Volume", &format!("{n}%"), false);
             }
         }
+        "grab" => crate::grab::start(),
         "radio" => {
             let (kind, on) = payload.split_once('\u{2}').unwrap_or((payload, "1"));
             let on = on == "1";
