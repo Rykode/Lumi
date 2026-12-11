@@ -146,6 +146,7 @@ fn main() -> Result<()> {
     downloads::load_folders();
     downloads::start(hwnd);
     let mut was_over = false;
+    let mut extra_over: Vec<isize> = Vec::new();
     let mut calendar = calendar::snapshot();
     let mut agents: Option<agents::Snapshot> = None;
     window::watch_keyboard(hwnd);
@@ -158,6 +159,8 @@ fn main() -> Result<()> {
     let mut notices = stack::Stack::default();
     let mut hush = quiet::Hush::default();
     let mut code_copied: Option<Instant> = None;
+    // The monitor a full-screen app fills, which hides the island there.
+    let mut fs_found: Option<windows::Win32::Graphics::Gdi::HMONITOR> = None;
     // The notification whose code was copied; the tick goes when another takes the chip.
     let mut code_copied_for = 0u32;
     let mut pulse_since: Option<Instant> = None;
@@ -253,7 +256,13 @@ fn main() -> Result<()> {
             }
 
             if FULLSCREEN_TICK.replace(false) || settings_changed {
-                let on = settings::get().hide_fullscreen && visibility::full_screen_app_in_front(&[hwnd]);
+                let own: Vec<HWND> = std::iter::once(hwnd).chain(screens.list.iter().map(|s| s.hwnd)).collect();
+                let found = if settings::get().hide_fullscreen { visibility::full_screen_monitor(&own) } else { None };
+                let on = found.is_some_and(|m| m == window::chosen_monitor());
+                if found != fs_found {
+                    fs_found = found;
+                    screens.apply_visibility(vis.manual, fs_found);
+                }
                 if on != vis.fullscreen {
                     vis.set_fullscreen(on);
                     window::set_peek_timer(hwnd, on);
@@ -282,7 +291,7 @@ fn main() -> Result<()> {
             if want != shown_now {
                 shown_now = want;
                 window::set_visible(hwnd, want);
-                screens.set_visible(want);
+                screens.apply_visibility(vis.manual, fs_found);
                 redraw |= want;
             }
 
@@ -291,7 +300,8 @@ fn main() -> Result<()> {
                 redraw = true;
             }
             // A file dragged over the island opens it on the Files page, and it closes again after.
-            let over = dragdrop::OVER.get();
+            let over_at = dragdrop::over_window();
+            let over = over_at == hwnd.0 as isize;
             if over {
                 with_island(|i| {
                     i.hovered = true;
@@ -301,6 +311,19 @@ fn main() -> Result<()> {
                 with_island(|i| i.hovered = false);
             }
             was_over = over;
+            // The same on the island of another screen.
+            for (k, s) in screens.list.iter().enumerate() {
+                let (here, was) = (over_at == s.hwnd.0 as isize, extra_over.contains(&(s.hwnd.0 as isize)));
+                if here {
+                    window::with_extra(k, |i, _| {
+                        i.hovered = true;
+                        i.page = dashboard::Page::Files;
+                    });
+                } else if was {
+                    window::with_extra(k, |i, _| i.hovered = false);
+                }
+            }
+            extra_over = screens.list.iter().map(|s| s.hwnd.0 as isize).filter(|&h| h == over_at).collect();
 
             if NOTES_TICK.replace(false) {
                 notes = notes::all();
@@ -508,7 +531,7 @@ fn main() -> Result<()> {
                     screens_key = key;
                     screens.sync(cfg.all_monitors, here, cfg.style, cfg.appearance(), &clock.time);
                     screens.layout(top_margin());
-                    screens.set_visible(shown_now);
+                    screens.apply_visibility(vis.manual, fs_found);
                     redraw = true;
                     reshape = true;
                 }
@@ -791,7 +814,7 @@ fn main() -> Result<()> {
                     }
                     let screen = &screens.list[k];
                     window::with_extra(k, |i, _| {
-                        let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &screen.motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: false, typing: None, time: wave_time };
+                        let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &screen.motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: over_at == screen.hwnd.0 as isize, typing: None, time: wave_time };
                         let _ = screen.gfx.draw(&scene, scale_k);
                     });
                     screens.list[k].dirty = false;
@@ -802,7 +825,7 @@ fn main() -> Result<()> {
                     update_region(hwnd, scale);
                 }
                 with_island(|i| {
-                    let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: dragdrop::OVER.get(), typing: typing.as_ref(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 };
+                    let scene = Scene { island: i, clock: &clock, report: &report, stats: &stats, media: &media, motion: &motion, clips: &clips, live: live.kind(), sensors: &sensors, agents: agents.as_ref(), calendar: Some(&calendar), notes: &notes, shelf: &shelf, dropping: over, typing: typing.as_ref(), time: (started.elapsed().as_secs_f64() % f64::from(dashboard::WAVE_PERIOD)) as f32 };
                     gfx.draw(&scene, scale)
                 })?;
             }

@@ -14,6 +14,8 @@ GitHub release says.
 - .mp3 files as the notification sound, besides .wav
 
 ### Fixed
+- With "Show on every screen", the hotkey opens or folds the island on the screen the pointer is on, files can be dropped on the island of any screen (it opens on the Files page), and a full-screen app hides only the island on its own screen
+- A chat answer appears as it is written, instead of all at once at the end
 - The "While you were away" count stops at 99+ and the chip stays for 10 seconds
 - "Until tomorrow morning" is 08:00 by the calendar, also on a day the clocks change
 - Lumi plays no notification sound while the island is hidden behind a full-screen app

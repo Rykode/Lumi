@@ -75,6 +75,7 @@ impl Gfx {
             let text = layout::chat_text();
             let mut lines: Vec<(bool, bool, String)> = Vec::new();
             let rows = layout::chat_lines();
+            let text_w = text.w;
             let want = rows + state.scroll() + 1;
             for msg in chat.msgs.iter().rev() {
                 let wrapped = self.wrap_lines(&msg.text, text.w - 14.0, scale);
@@ -86,7 +87,11 @@ impl Gfx {
                 }
             }
             if chat.waiting {
-                lines.push((false, false, "\u{2026}".to_string()));
+                // What has come of the answer so far, else dots while nothing has.
+                match chats::partial(&chat.id) {
+                    Some(text) => lines.extend(self.wrap_lines(&text, text_w - 14.0, scale).into_iter().map(|l| (false, false, l))),
+                    None => lines.push((false, false, "\u{2026}".to_string())),
+                }
             } else if let Some(why) = &chat.error {
                 lines.push((false, false, format!("\u{26a0} {why}")));
             }

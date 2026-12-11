@@ -549,6 +549,19 @@ pub fn close_extra(hwnd: HWND) {
     remove_extra(hwnd);
 }
 
+/// The extra island on the screen the pointer is on, if that screen has one (the main island's screen has none).
+fn extra_under_pointer() -> Option<usize> {
+    let mut at = POINT::default();
+    unsafe {
+        GetCursorPos(&mut at).ok()?;
+        let screen = MonitorFromPoint(at, MONITOR_DEFAULTTONULL);
+        if screen.is_invalid() {
+            return None;
+        }
+        EXTRA_WINDOWS.with(|w| w.borrow().iter().position(|&h| MonitorFromWindow(HWND(h as *mut _), MONITOR_DEFAULTTONULL) == screen))
+    }
+}
+
 /// Reads or changes the state of extra window number `k`.
 pub fn with_extra<R>(k: usize, f: impl FnOnce(&mut Island, &mut f32) -> R) -> Option<R> {
     EXTRAS.with(|e| e.borrow_mut().get_mut(k).map(|x| f(&mut x.island, &mut x.scale)))
@@ -1451,6 +1464,20 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 if msg == WM_DPICHANGED { LRESULT(0) } else { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
             WM_HOTKEY => {
+                // With an island on every screen, the hotkey works the one on the screen the pointer is on.
+                if wparam.0 as i32 == HOTKEY_TOGGLE
+                    && let Some(k) = extra_under_pointer()
+                {
+                    with_extra(k, |i, _| {
+                        if i.expanded() {
+                            (i.hovered, i.pinned, i.hover_lock) = (false, false, true);
+                        } else {
+                            (i.hovered, i.hover_lock) = (true, false);
+                        }
+                    });
+                    wake(hwnd);
+                    return LRESULT(0);
+                }
                 let open = with_island(|i| i.expanded());
                 if wparam.0 as i32 == HOTKEY_TOGGLE && !open {
                     with_island(|i| {

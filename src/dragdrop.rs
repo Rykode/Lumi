@@ -18,10 +18,15 @@ use windows::{
 };
 
 thread_local! {
-    /// Something is being dragged over the island, so it stays open on the Files page.
-    pub static OVER: Cell<bool> = const { Cell::new(false) };
+    /// The island window something is being dragged over (0 for none), so that island stays open on the Files page.
+    static OVER_AT: Cell<isize> = const { Cell::new(0) };
     /// New items were parked: the main loop reads the shelf again.
     pub static PARKED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The island window a drag is over now, as a handle value; 0 when nothing is.
+pub fn over_window() -> isize {
+    OVER_AT.get()
 }
 
 /// The paths in a drag's data, if it carries files.
@@ -51,28 +56,31 @@ fn carries_files(data: &IDataObject) -> bool {
 }
 
 #[implement(IDropTarget)]
-struct Target;
+struct Target {
+    /// The window it belongs to: there is one on every screen.
+    window: isize,
+}
 
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         let files = data.as_ref().is_some_and(carries_files);
         unsafe { *effect = if files { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
-        OVER.set(files);
+        OVER_AT.set(if files { self.window } else { 0 });
         Ok(())
     }
 
     fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        unsafe { *effect = if OVER.get() { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
+        unsafe { *effect = if OVER_AT.get() != 0 { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
         Ok(())
     }
 
     fn DragLeave(&self) -> Result<()> {
-        OVER.set(false);
+        OVER_AT.set(0);
         Ok(())
     }
 
     fn Drop(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        OVER.set(false);
+        OVER_AT.set(0);
         let paths = data.as_ref().map(files_in).unwrap_or_default();
         let added = crate::shelf::add(&paths);
         PARKED.set(true);
@@ -85,7 +93,7 @@ impl IDropTarget_Impl for Target_Impl {
 pub fn accept(hwnd: HWND) {
     unsafe {
         let _ = OleInitialize(None);
-        let target: IDropTarget = Target.into();
+        let target: IDropTarget = Target { window: hwnd.0 as isize }.into();
         let _ = RegisterDragDrop(hwnd, &target);
     }
 }

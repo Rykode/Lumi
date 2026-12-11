@@ -62,6 +62,7 @@ impl Screens {
                 gfx.set_look(look);
             }
             window::add_extra(hwnd, Island::with_look(style, appearance), 1.0);
+            crate::dragdrop::accept(hwnd);
             let mut motion = Motion::new();
             motion.on_time(clock_text);
             self.list.push(Screen { hwnd, monitor, gfx, motion, scale: 1.0, dirty: true });
@@ -80,9 +81,10 @@ impl Screens {
         }
     }
 
-    pub fn set_visible(&self, on: bool) {
+    /// Shows each island but the ones hidden from the tray, and the one on the screen a full-screen app fills.
+    pub fn apply_visibility(&self, manual: bool, full_screen: Option<HMONITOR>) {
         for s in &self.list {
-            window::set_visible(s.hwnd, on);
+            window::set_visible(s.hwnd, !manual && full_screen != Some(s.monitor));
         }
     }
 

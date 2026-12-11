@@ -86,6 +86,32 @@ pub struct Answer {
 }
 
 static REPLIES: Mutex<VecDeque<Reply>> = Mutex::new(VecDeque::new());
+/// The text of the answer being written, by chat id, as far as it has come.
+static PARTIAL: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// What has come of the answer a chat is waiting for, if anything yet.
+pub fn partial(id: &str) -> Option<String> {
+    PARTIAL.lock().ok().and_then(|p| p.iter().find(|(i, _)| i == id).map(|(_, t)| t.clone())).filter(|t| !t.is_empty())
+}
+
+fn set_partial(id: &str, text: Option<&str>) {
+    if let Ok(mut p) = PARTIAL.lock() {
+        p.retain(|(i, _)| i != id);
+        if let Some(text) = text {
+            p.push((id.to_string(), text.to_string()));
+        }
+    }
+}
+
+/// Wakes the window, so the page draws what has come.
+fn notify() {
+    let hwnd = WINDOW.load(Ordering::Relaxed);
+    if hwnd != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_CHAT, WPARAM(0), LPARAM(0));
+        }
+    }
+}
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 pub fn set_window(hwnd: HWND) {
@@ -415,7 +441,7 @@ pub fn tokens_text(tokens: u64) -> String {
 
 /// The arguments of one message: the first starts the session under its id, later ones resume it.
 pub fn args(id: &str, first: bool) -> Vec<String> {
-    let mut a: Vec<String> = ["-p", "--model", MODEL, "--output-format", "json", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"].iter().map(|s| (*s).to_string()).collect();
+    let mut a: Vec<String> = ["-p", "--model", MODEL, "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"].iter().map(|s| (*s).to_string()).collect();
     a.push(if first { "--session-id" } else { "--resume" }.to_string());
     a.push(id.to_string());
     a
@@ -484,28 +510,68 @@ fn run(id: &str, first: bool, text: &str, dir: &str) -> Result<Answer, String> {
         // The text goes in through stdin, so a message starting with a dash is not read as an option.
         let _ = stdin.write_all(text.as_bytes());
     }
-    // Waited for on another thread so a hung process can be given up on and ended.
+    // The answer is read as it is written, on threads of their own, so a hung process can be given up on.
     let pid = child.id();
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let (tx, rx) = std::sync::mpsc::channel();
+    let chat = id.to_string();
     std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
+        use std::io::{BufRead, BufReader};
+        let mut result_line = None;
+        let mut written = String::new();
+        for line in BufReader::new(stdout.unwrap()).lines().map_while(Result::ok) {
+            match stream_event(&line) {
+                Event::Text(piece) => {
+                    written.push_str(&piece);
+                    set_partial(&chat, Some(&written));
+                    notify();
+                }
+                Event::Result => result_line = Some(line),
+                Event::Other => {}
+            }
+        }
+        let said = stderr.map(|mut e| {
+            let mut s = String::new();
+            let _ = std::io::Read::read_to_string(&mut e, &mut s);
+            s
+        });
+        let _ = tx.send((result_line, said.unwrap_or_default(), child.wait().map(|s| s.success()).unwrap_or(false)));
     });
-    let out = match rx.recv_timeout(PATIENCE) {
-        Ok(out) => out.map_err(|e| format!("Claude did not run: {e}"))?,
+    let outcome = rx.recv_timeout(PATIENCE);
+    set_partial(id, None);
+    let (result_line, said, success) = match outcome {
+        Ok(done) => done,
         Err(_) => {
             let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).output();
             return Err("Claude took too long and was stopped".to_string());
         }
     };
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    match parse_reply(&stdout) {
-        Ok(answer) => Ok(answer),
-        // Claude's own words about what went wrong come in the JSON, whatever the exit code was.
-        Err(why) if stdout.trim_start().starts_with('{') || out.status.success() => Err(why),
-        Err(_) => {
-            let said = String::from_utf8_lossy(&out.stderr);
-            Err(said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Claude stopped with an error").to_string())
-        }
+    match result_line.map(|l| parse_reply(&l)) {
+        Some(Ok(answer)) => Ok(answer),
+        // Claude's own words about what went wrong come in its last line, whatever the exit code was.
+        Some(Err(why)) => Err(why),
+        None if success => Err("Claude answered with nothing".to_string()),
+        None => Err(said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Claude stopped with an error").to_string()),
+    }
+}
+
+enum Event {
+    /// A piece of the answer.
+    Text(String),
+    /// The last line, with the whole answer and what it cost.
+    Result,
+    Other,
+}
+
+/// What one line of `--output-format stream-json` is.
+fn stream_event(line: &str) -> Event {
+    let Some(json) = crate::json::parse(line.trim()) else { return Event::Other };
+    if json.get("type").and_then(|t| t.str()) == Some("result") {
+        return Event::Result;
+    }
+    match json.path("event.delta.text") {
+        Some(text) if json.path("event.delta.type").and_then(|t| t.str()) == Some("text_delta") => Event::Text(text.str().unwrap_or_default().to_string()),
+        _ => Event::Other,
     }
 }
 
@@ -535,17 +601,12 @@ pub fn send(text: &str) -> bool {
         let id = chat.id.clone();
         let dir = chat.dir.clone();
         save(s);
-        let hwnd = WINDOW.load(Ordering::Relaxed);
         std::thread::spawn(move || {
             let result = ask(&id, first, &text, &dir);
             if let Ok(mut q) = REPLIES.lock() {
                 q.push_back(Reply { id, result });
             }
-            if hwnd != 0 {
-                unsafe {
-                    let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_CHAT, WPARAM(0), LPARAM(0));
-                }
-            }
+            notify();
         });
         true
     })
@@ -681,6 +742,17 @@ mod tests {
         let bad = r#"{"is_error":true,"result":"Invalid API key"}"#;
         assert_eq!(parse_reply(bad), Err("Invalid API key".into()));
         assert!(parse_reply("not json").is_err());
+    }
+
+    #[test]
+    fn a_stream_line_is_a_piece_of_the_answer_the_result_or_nothing() {
+        let piece = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"one, two"}}}"#;
+        assert!(matches!(stream_event(piece), Event::Text(t) if t == "one, two"));
+        assert!(matches!(stream_event(r#"{"type":"result","is_error":false,"result":"x","usage":{}}"#), Event::Result));
+        assert!(matches!(stream_event(r#"{"type":"stream_event","event":{"type":"message_start"}}"#), Event::Other));
+        assert!(matches!(stream_event("not json"), Event::Other));
+        let thinking = r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hm"}}}"#;
+        assert!(matches!(stream_event(thinking), Event::Other), "only the text is shown");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use windows::Win32::{
     Foundation::{HWND, POINT, RECT},
-    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow},
+    Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow},
     UI::WindowsAndMessaging::{
         GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, WS_CAPTION,
     },
@@ -50,30 +50,30 @@ fn is_shell(class: &str) -> bool {
     matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "XamlExplorerHostIslandWindow")
 }
 
-/// Whether a full-screen app is in front on the primary monitor, where the notch lives.
-pub fn full_screen_app_in_front(own: &[HWND]) -> bool {
+/// The monitor a full-screen app in front fills, if there is one.
+pub fn full_screen_monitor(own: &[HWND]) -> Option<HMONITOR> {
     unsafe {
         let front = GetForegroundWindow();
         if front.0.is_null() || own.contains(&front) || !IsWindowVisible(front).as_bool() || IsIconic(front).as_bool() {
-            return false;
+            return None;
         }
         let mut class = [0u16; 64];
         let n = GetClassNameW(front, &mut class).max(0) as usize;
         if is_shell(&String::from_utf16_lossy(&class[..n])) {
-            return false;
+            return None;
         }
-        let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        if MonitorFromWindow(front, MONITOR_DEFAULTTONULL) != primary {
-            return false;
+        let monitor = MonitorFromWindow(front, MONITOR_DEFAULTTONULL);
+        if monitor.is_invalid() {
+            return None;
         }
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let mut rect = RECT::default();
-        if !GetMonitorInfoW(primary, &mut info).as_bool() || GetWindowRect(front, &mut rect).is_err() {
-            return false;
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() || GetWindowRect(front, &mut rect).is_err() {
+            return None;
         }
         let caption = GetWindowLongW(front, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
         let m = info.rcMonitor;
-        is_full_screen((rect.left, rect.top, rect.right, rect.bottom), (m.left, m.top, m.right, m.bottom), caption)
+        is_full_screen((rect.left, rect.top, rect.right, rect.bottom), (m.left, m.top, m.right, m.bottom), caption).then_some(monitor)
     }
 }
 
