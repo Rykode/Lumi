@@ -224,6 +224,15 @@ pub fn phone_page_open_on(window: isize) -> bool {
     !EXTRA_WINDOWS.with(|w| w.borrow().contains(&window)) && phone_page_open()
 }
 
+/// Whether a drop on `window` lands on the Files page.
+pub fn files_page_open_on(window: isize) -> bool {
+    let extra = EXTRA_WINDOWS.with(|w| w.borrow().iter().position(|&h| h == window));
+    match extra {
+        Some(k) => with_extra(k, |i, _| i.page == dashboard::Page::Files).unwrap_or(false),
+        None => with_island(|i| i.page == dashboard::Page::Files),
+    }
+}
+
 /// What the Phone page shows: 0 what came from the phone, 1 what is waiting for it, 2 the code to pair.
 pub fn phone_view() -> u8 {
     PHONE_VIEW.get()

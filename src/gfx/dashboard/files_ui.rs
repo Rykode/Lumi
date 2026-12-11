@@ -16,7 +16,9 @@ impl Gfx {
         let scale = o.scale;
         self.text_at(&utf16("Files"), &fonts.greeting, ds::TEXT, a, o.at(c.x + 16.0, c.y + 26.5), Align::Left);
         let copied = crate::clipboard::just_copied();
-        let hint = if scene.dropping {
+        let hint = if scene.dropping && crate::phone::running() {
+            String::new()
+        } else if scene.dropping {
             "Drop to park".to_string()
         } else if copied {
             "Path copied".to_string()
@@ -27,12 +29,33 @@ impl Gfx {
         };
         let clear = layout::clip_clear();
         self.text_at(&utf16(&hint), &fonts.label, if scene.dropping || copied { ds::TEXT } else { ds::TEXT_3 }, a, o.at(clear.x - 8.0, c.y + 26.5), Align::Right);
-        if !scene.shelf.is_empty() {
+        if !scene.shelf.is_empty() && !(scene.dropping && crate::phone::running()) {
             let hot = Self::hover_of(scene, layout::Target::ClipClear);
             self.fill_round(o.at(clear.x, clear.y), (clear.w * scale, clear.h * scale), ds::R_CONTROL * scale, Self::mix3(ds::SURFACE_UP, ds::SURFACE_SEL, hot), a);
             self.text_at(&utf16("Clear"), &fonts.side_text, Self::mix3(ds::TEXT_2, ds::TEXT, hot), a, o.at(clear.x + clear.w / 2.0, clear.y + clear.h / 2.0 + 4.5), Align::Center);
         }
 
+        if scene.dropping && crate::phone::running() {
+            // A phone is connected: the drop lands on the half the pointer is over.
+            let right = crate::dragdrop::over_right_half();
+            let (top, height) = (c.y + 46.0, c.h - 58.0);
+            let half = (c.w - 32.0) / 2.0;
+            for (k, (title, line, icon)) in [("Park here", "Keep it on the Files page", icons_data::FOLDER), ("Send to phone", "It waits on the phone's page", icons_data::PHONE)].into_iter().enumerate() {
+                let panel = layout::Card { x: c.x + 12.0 + k as f32 * (half + 8.0), y: top, w: half, h: height };
+                let on = (k == 1) == right;
+                self.fill_round(o.at(panel.x, panel.y), (panel.w * scale, panel.h * scale), ds::R_ROW * scale, if on { ds::SURFACE_SEL } else { ds::SURFACE_UP }, a);
+                if on {
+                    self.card_outline(&panel, o, accent, a);
+                }
+                let middle = panel.x + panel.w / 2.0;
+                let ink = if on { ds::TEXT } else { ds::TEXT_2 };
+                self.glyph(icon, o.at(middle, panel.y + 40.0), 24.0 * scale, Ink::new(ink, a));
+                self.text_at(&utf16(title), &fonts.date, ink, a, o.at(middle, panel.y + 78.0), Align::Center);
+                self.text_at(&utf16(line), &fonts.label, ds::TEXT_3, a, o.at(middle, panel.y + 98.0), Align::Center);
+            }
+            self.clear_pose();
+            return;
+        }
         if scene.dropping {
             self.card_outline(&c, o, accent, a);
         }

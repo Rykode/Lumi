@@ -2367,6 +2367,9 @@ mod preview {
         shots.push(("live_summary", render_live(Style::Notch, 3.0, &crate::live::Kind::Summary { count: 12 })));
         shots.push(("files", render_files(2.0, true, false)));
         shots.push(("files_empty", render_files(2.0, false, true)));
+        crate::phone::RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
+        shots.push(("files_zones", render_files(2.0, true, true)));
+        crate::phone::RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
         shots.push(("note_empty", render_note(2.0, "", false)));
         shots.push(("note", render_note(2.0, "Renew the car insurance before Friday", false)));
         shots.push(("note_typing", render_note(2.0, "Call the bank about the card", true)));

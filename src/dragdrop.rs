@@ -22,8 +22,23 @@ thread_local! {
     static SELF_DROP: Cell<bool> = const { Cell::new(false) };
     /// The island window something is being dragged over (0 for none), so that island stays open on the Files page.
     static OVER_AT: Cell<isize> = const { Cell::new(0) };
+    static OVER_RIGHT: Cell<bool> = const { Cell::new(false) };
     /// New items were parked: the main loop reads the shelf again.
     pub static PARKED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the pointer of a drag over the island is on its right half, where the Files page offers sending to the phone.
+pub fn over_right_half() -> bool {
+    OVER_RIGHT.get()
+}
+
+fn note_side(window: isize, pt: &POINTL) {
+    let mut r = RECT::default();
+    unsafe {
+        if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(HWND(window as *mut _), &mut r).is_ok() {
+            OVER_RIGHT.set(pt.x >= (r.left + r.right) / 2);
+        }
+    }
 }
 
 /// The island window a drag is over now, as a handle value; 0 when nothing is.
@@ -93,10 +108,12 @@ impl IDropTarget_Impl for Target_Impl {
         let files = data.as_ref().is_some_and(|d| carries_files(d) || (crate::phone::running() && crate::window::phone_page_open_on(self.window) && carries_text(d)));
         unsafe { *effect = if files { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
         OVER_AT.set(if files { self.window } else { 0 });
+        note_side(self.window, _pt);
         Ok(())
     }
 
     fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        note_side(self.window, _pt);
         unsafe { *effect = if OVER_AT.get() != 0 { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
         Ok(())
     }
@@ -107,11 +124,14 @@ impl IDropTarget_Impl for Target_Impl {
     }
 
     fn Drop(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        note_side(self.window, _pt);
         OVER_AT.set(0);
         SELF_DROP.set(true);
         let paths = data.as_ref().map(files_in).unwrap_or_default();
         // On the Phone page what is dropped is for the phone; anywhere else files are parked.
-        if crate::phone::running() && crate::window::phone_page_open_on(self.window) {
+        // The Files page offers two places while a phone is connected: parked on the left, the phone on the right.
+        let to_phone = crate::phone::running() && (crate::window::phone_page_open_on(self.window) || (crate::window::files_page_open_on(self.window) && over_right_half()));
+        if to_phone {
             if paths.is_empty() {
                 if let Some(text) = data.as_ref().and_then(text_in).filter(|t| !t.trim().is_empty()) {
                     crate::phone::send_text(&text);

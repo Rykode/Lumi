@@ -51,7 +51,7 @@ struct Shared {
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
-static RUNNING: AtomicBool = AtomicBool::new(false);
+pub(crate) static RUNNING: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 static PORT: AtomicU64 = AtomicU64::new(0);
 static LAST_SEEN: AtomicU64 = AtomicU64::new(0);
