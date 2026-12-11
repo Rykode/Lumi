@@ -2,7 +2,7 @@ use super::super::design::ds;
 use super::super::icons_data;
 use super::*;
 use crate::chats;
-use crate::dashboard::{CHAT_LINES, CHAT_LINE_H, RowTool, Target};
+use crate::dashboard::{CHAT_LINE_H, RowTool, Target};
 
 /// Red for what went wrong.
 const ERROR_INK: (f32, f32, f32) = (1.0, 0.45, 0.5);
@@ -14,7 +14,7 @@ impl Gfx {
         if a <= 0.0 {
             return;
         }
-        let c = layout::clip_card();
+        let c = layout::chat_card();
         let m = self.begin_card(&c, o, a, pose);
         let (look, fonts) = (&self.look, &self.fonts);
         let (white, accent, muted) = (ds::TEXT, look.accent, ds::TEXT_2);
@@ -74,7 +74,8 @@ impl Gfx {
             // The lines, newest at the bottom; only as many messages are wrapped as the window can show.
             let text = layout::chat_text();
             let mut lines: Vec<(bool, bool, String)> = Vec::new();
-            let want = CHAT_LINES + state.scroll() + 1;
+            let rows = layout::chat_lines();
+            let want = rows + state.scroll() + 1;
             for msg in chat.msgs.iter().rev() {
                 let wrapped = self.wrap_lines(&msg.text, text.w - 14.0, scale);
                 let mut block: Vec<(bool, bool, String)> = wrapped.into_iter().enumerate().map(|(k, l)| (msg.user, k == 0, l)).collect();
@@ -89,7 +90,7 @@ impl Gfx {
             } else if let Some(why) = &chat.error {
                 lines.push((false, false, format!("\u{26a0} {why}")));
             }
-            let max_scroll = lines.len().saturating_sub(CHAT_LINES);
+            let max_scroll = lines.len().saturating_sub(rows);
             let at = state.scroll().min(max_scroll);
             if chat.msgs.is_empty() && !chat.waiting {
                 let middle = c.x + c.w / 2.0;
@@ -97,12 +98,13 @@ impl Gfx {
                 self.text_at(&utf16("Each chat is a Claude Code session on this PC"), &fonts.label, muted, a, o.at(middle, text.y + 58.0), Align::Center);
             }
             let end = lines.len() - at;
-            let first = end.saturating_sub(CHAT_LINES);
+            let first = end.saturating_sub(rows);
             let clip = D2D_RECT_F { left: o.at(text.x - 2.0, 0.0).0, top: o.at(0.0, text.y).1, right: o.at(text.x + text.w + 2.0, 0.0).0, bottom: o.at(0.0, text.y + text.h).1 };
             unsafe { self.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED) };
-            let blank = CHAT_LINES - (end - first);
+            let shown = end - first;
             for (k, (user, starts, line)) in lines[first..end].iter().enumerate() {
-                let y = text.y + (blank + k) as f32 * CHAT_LINE_H + CHAT_LINE_H / 2.0 + 4.5;
+                // The lines sit on the bottom of the area, so the newest is always next to the field.
+                let y = text.y + text.h - (shown - k) as f32 * CHAT_LINE_H + CHAT_LINE_H / 2.0 + 4.5;
                 let error = line.starts_with('\u{26a0}');
                 let ink = if error { ERROR_INK } else if *user { muted } else { white };
                 if *user && *starts {
@@ -126,6 +128,11 @@ impl Gfx {
             let used = format!("{} tokens \u{b7} ${:.4}", chats::tokens_text(chat.tokens), chat.cost);
             self.text_at(&utf16(&used), &fonts.side_num, ds::TEXT_3, a, o.at(status.x + status.w, status.y + 13.0), Align::Right);
             self.chat_input_field(scene, o, a, chat.waiting);
+            // The strip that is dragged to change the height.
+            let grip = layout::chat_grip();
+            let lit = if crate::window::resizing() { 1.0 } else { Self::hover_of(scene, Target::AgentCard) };
+            self.fill_round(o.at(c.x + c.w / 2.0 - 18.0, c.y + c.h - 7.0), (36.0 * scale, 3.5 * scale), 1.75 * scale, Self::mix3(ds::SURFACE_SEL, ds::TEXT_2, lit), a);
+            let _ = grip;
             state.clamp_scroll(max_scroll);
         });
         self.clear_pose();

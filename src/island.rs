@@ -311,7 +311,8 @@ impl Island {
     /// How much shorter the body is on a page than on the dashboard: pages are one card, with no
     /// room needed below it.
     fn trim(&self) -> f32 {
-        if self.page == Page::Dashboard { 0.0 } else { expanded().1 - (dashboard::clip_card().y + dashboard::clip_card().h + dashboard::EDGE) }
+        let card = if self.page == Page::Chats { dashboard::chat_card() } else { dashboard::clip_card() };
+        if self.page == Page::Dashboard { 0.0 } else { expanded().1 - (card.y + card.h + dashboard::EDGE) }
     }
 
     pub fn collapsed_height(&self) -> f32 {

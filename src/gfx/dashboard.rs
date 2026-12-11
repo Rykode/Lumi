@@ -99,7 +99,7 @@ impl Gfx {
         let alerts = Origin { mid: mid + (5.0 - page) * layout::slide(), ..home };
         self.alerts_page(scene, alerts, if near(5.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
         let chats = Origin { mid: mid + (6.0 - page) * layout::slide(), ..home };
-        self.chats_page(scene, chats, if near(6.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
+        self.chats_page(scene, chats, if near(6.0) { visible(&layout::chat_card()) } else { 0.0 }, pop(1.0, 1.0));
         let calendar = Origin { mid: mid + (3.0 - page) * layout::slide(), ..home };
         self.calendar_page(scene, calendar, if near(3.0) { visible(&layout::clip_card()) } else { 0.0 }, pop(1.0, 1.0));
         if masked {

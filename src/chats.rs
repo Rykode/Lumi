@@ -88,6 +88,33 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 pub fn set_window(hwnd: HWND) {
     WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+    load_height();
+}
+
+fn height_file() -> Option<PathBuf> {
+    root().and_then(|r| r.parent().map(|p| p.join("chat_height.txt")))
+}
+
+/// Reads how tall the Chats page was left.
+fn load_height() {
+    if cfg!(test) {
+        return;
+    }
+    if let Some(text) = height_file().and_then(|f| std::fs::read_to_string(f).ok())
+        && let Ok(extra) = text.trim_start_matches('\u{feff}').trim().parse::<f32>()
+    {
+        crate::dashboard::set_chat_extra(extra);
+    }
+}
+
+/// Keeps how tall the Chats page has been dragged.
+pub fn save_height() {
+    if cfg!(test) {
+        return;
+    }
+    if let Some(file) = height_file() {
+        let _ = std::fs::write(file, crate::dashboard::chat_extra().round().to_string());
+    }
 }
 
 pub fn now_secs() -> u64 {
@@ -399,7 +426,20 @@ pub fn parse_reply(stdout: &str) -> Result<Answer, String> {
     Ok(Answer { text, tokens, cost })
 }
 
+/// One try at a message, then one more the other way when Claude says the session is not there (a first message
+/// that failed before it made one, or a new chat folder) or already is.
 fn ask(id: &str, first: bool, text: &str) -> Result<Answer, String> {
+    match run(id, first, text) {
+        Err(why) if !first && why.to_lowercase().contains("no conversation found") => run(id, true, text),
+        Err(why) if first && why.to_lowercase().contains("already in use") => run(id, false, text),
+        other => other,
+    }
+}
+
+/// How long one answer may take before it is given up.
+const PATIENCE: Duration = Duration::from_secs(240);
+
+fn run(id: &str, first: bool, text: &str) -> Result<Answer, String> {
     use std::io::Write;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -419,12 +459,28 @@ fn ask(id: &str, first: bool, text: &str) -> Result<Answer, String> {
         // The text goes in through stdin, so a message starting with a dash is not read as an option.
         let _ = stdin.write_all(text.as_bytes());
     }
-    let out = child.wait_with_output().map_err(|e| format!("Claude did not run: {e}"))?;
+    // Waited for on another thread so a hung process can be given up on and ended.
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let out = match rx.recv_timeout(PATIENCE) {
+        Ok(out) => out.map_err(|e| format!("Claude did not run: {e}"))?,
+        Err(_) => {
+            let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).output();
+            return Err("Claude took too long and was stopped".to_string());
+        }
+    };
     let stdout = String::from_utf8_lossy(&out.stdout);
     match parse_reply(&stdout) {
         Ok(answer) => Ok(answer),
-        Err(why) if out.status.success() => Err(why),
-        Err(_) => Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("Claude stopped with an error").trim().to_string()),
+        // Claude's own words about what went wrong come in the JSON, whatever the exit code was.
+        Err(why) if stdout.trim_start().starts_with('{') || out.status.success() => Err(why),
+        Err(_) => {
+            let said = String::from_utf8_lossy(&out.stderr);
+            Err(said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Claude stopped with an error").to_string())
+        }
     }
 }
 
@@ -440,8 +496,10 @@ pub fn send(text: &str) -> bool {
         if chat.waiting {
             return false;
         }
-        let first = chat.msgs.is_empty();
-        if first {
+        // The session exists once Claude has answered in it; until then the next message starts it.
+        let first = !chat.msgs.iter().any(|m| !m.user);
+        let titled = chat.msgs.is_empty();
+        if titled {
             chat.title = text.chars().take(22).collect::<String>().trim().to_string();
         }
         chat.msgs.push(Msg { user: true, text: text.clone() });

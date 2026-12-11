@@ -170,6 +170,11 @@ enum Field {
     Chat,
 }
 
+/// Whether the Chats page's height is being dragged.
+pub fn resizing() -> bool {
+    DRAG.get() == Some(Hit::ChatGrip)
+}
+
 /// Whether the keyboard is typing into the Chats page's message field.
 pub fn chatting() -> bool {
     typing() && FIELD.get() == Field::Chat
@@ -836,6 +841,13 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     LIVE_HOLD.set(true);
                 }
                 POINTER.set(Some((lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32)));
+                // The grip at the bottom of the Chats page: the card's bottom edge follows the pointer.
+                if DRAG.get() == Some(Hit::ChatGrip) && wparam.0 & 1 != 0 {
+                    let card = dashboard::clip_card();
+                    dashboard::set_chat_extra(py as f32 / SCALE.get() - 2.0 - (card.y + card.h));
+                    with_island(|i| i.retarget());
+                    return LRESULT(0);
+                }
                 // Only while the button is still down, so a lost release cannot keep changing the volume.
                 if let Some(drag @ (Hit::Volume | Hit::Source(_))) = DRAG.get()
                     && wparam.0 & 1 != 0 /* MK_LBUTTON */
@@ -864,6 +876,11 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                     _ => None,
                 });
                 PRESSED.set(live_hit(x, y).map(Target::from_hit));
+                if live_hit(x, y) == Some(Hit::ChatGrip) {
+                    DRAG.set(Some(Hit::ChatGrip));
+                    SetCapture(hwnd);
+                    return LRESULT(0);
+                }
                 if let Some(hit @ (Hit::Seek | Hit::Volume | Hit::Source(_))) = live_hit(x, y) {
                     DRAG.set(Some(hit));
                     SetCapture(hwnd);
@@ -892,6 +909,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                                     media::send(Command::SeekMs((dashboard::seek().value_at(point(x)) * length as f32) as u64));
                                 }
                             }
+                            Hit::ChatGrip => crate::chats::save_height(),
                             other => set_volume_from(other, x),
                         }
                         // If the drag ended outside the notch, let it close now.
@@ -1948,9 +1966,32 @@ mod tests {
             crate::chats::new_chat();
         }
         assert_eq!(crate::chats::count(), crate::chats::MAX);
-        let more = dashboard::chat_slot(crate::chats::MAX);
-        click(hwnd, more.x + more.w / 2.0, more.y + 10.0);
-        assert_eq!(crate::chats::count(), crate::chats::MAX, "there is no plus once there are five");
+        let last = dashboard::chat_slot(crate::chats::MAX - 1);
+        click(hwnd, last.x + 5.0, last.y + 5.0);
+        assert_eq!(crate::chats::with(|s| s.selected_index()), crate::chats::MAX - 1, "the fifth chip picks the fifth chat");
+        // The grip drags the page taller and shorter, within limits.
+        let card = dashboard::clip_card();
+        let grip = dashboard::chat_grip();
+        let y = (grip.y + 4.0) as i32;
+        unsafe {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(LPARAM(((y as isize) << 16) | 300)));
+            assert!(resizing(), "pressing the grip starts the drag");
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(LPARAM((((card.y + card.h + 90.0) as isize) << 16) | 300)));
+        }
+        assert!((dashboard::chat_extra() - 88.0).abs() < 1.0, "{}", dashboard::chat_extra());
+        assert!(dashboard::chat_lines() > 5);
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(LPARAM(((5000isize) << 16) | 300)));
+        }
+        assert_eq!(dashboard::chat_extra(), dashboard::CHAT_EXTRA_MAX, "it stops at the most");
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(LPARAM(0x0001_0000 | 300)));
+        }
+        assert_eq!(dashboard::chat_extra(), 0.0, "and at the usual height");
+        unsafe {
+            SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        assert!(!resizing());
         unsafe {
             let _ = DestroyWindow(hwnd);
         }

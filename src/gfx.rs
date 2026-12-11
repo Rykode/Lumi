@@ -2331,6 +2331,9 @@ mod preview {
         shots.push(("chats", render_chats(2.0, false, false)));
         shots.push(("chats_typing", render_chats(2.0, false, true)));
         shots.push(("chats_empty", render_chats(2.0, true, false)));
+        crate::dashboard::set_chat_extra(120.0);
+        shots.push(("chats_tall", render_chats(2.0, false, true)));
+        crate::dashboard::set_chat_extra(0.0);
         shots.push(("alerts_snoozed", render_alerts(2.0, 3, true)));
         shots.push(("alerts_empty", render_alerts(2.0, 0, false)));
         shots.push(("live_summary", render_live(Style::Notch, 3.0, &crate::live::Kind::Summary { count: 12 })));

@@ -268,6 +268,8 @@ pub enum Hit {
     ChatPin,
     ChatDelete,
     ChatInput,
+    /// The strip at the bottom of the Chats page that is dragged to make it taller or shorter.
+    ChatGrip,
 }
 
 /// A part of the open notch that answers the pointer, with a small size change or a quiet highlight.
@@ -461,6 +463,7 @@ impl Target {
             Hit::ChatPin => Target::RowTool(RowTool::Pin, 0),
             Hit::ChatDelete => Target::RowTool(RowTool::Delete, 0),
             Hit::ChatInput => Target::AlertSearch,
+            Hit::ChatGrip => Target::AgentCard,
         }
     }
 }
@@ -597,8 +600,38 @@ pub fn alert_search() -> Card {
 
 /// The Chats page: the title, a chip per chat (and a plus while there is room for another), Pin and Delete in the
 /// header, the last lines of the chat, a status line and the field a message is typed in.
-pub const CHAT_LINES: usize = 5;
 pub const CHAT_LINE_H: f32 = 20.0;
+/// The room the lines have before the page is stretched, and how far it may be stretched, in DIPs.
+const CHAT_TEXT_H: f32 = 100.0;
+pub const CHAT_EXTRA_MAX: f32 = 220.0;
+
+static CHAT_EXTRA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// How much taller than usual the Chats page has been dragged out to be.
+pub fn chat_extra() -> f32 {
+    f32::from_bits(CHAT_EXTRA.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub fn set_chat_extra(extra: f32) {
+    CHAT_EXTRA.store(extra.clamp(0.0, CHAT_EXTRA_MAX).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The Chats page's card: the clipboard page's, taller by what was dragged out.
+pub fn chat_card() -> Card {
+    let c = clip_card();
+    Card { h: c.h + chat_extra(), ..c }
+}
+
+/// How many lines of the chat fit.
+pub fn chat_lines() -> usize {
+    (chat_text().h / CHAT_LINE_H) as usize
+}
+
+/// The strip along the bottom edge of the card that is dragged to change the height.
+pub fn chat_grip() -> Card {
+    let c = chat_card();
+    Card { x: -half(), y: c.y + c.h - 8.0, w: 2.0 * half(), h: EDGE + 12.0 }
+}
 pub fn chat_slot(i: usize) -> Card {
     let (left, right) = (-half() + 76.0, half() - 110.0);
     let w = (right - left - 4.0 * 6.0) / 5.0;
@@ -612,13 +645,14 @@ pub fn chat_delete() -> Card {
 }
 /// Where the lines of the chat are drawn: left, top, width.
 pub fn chat_text() -> Card {
-    Card { x: -half() + 16.0, y: 14.0 + BAR + 46.0, w: 2.0 * half() - 40.0, h: CHAT_LINES as f32 * CHAT_LINE_H }
+    Card { x: -half() + 16.0, y: 14.0 + BAR + 46.0, w: 2.0 * half() - 40.0, h: CHAT_TEXT_H + chat_extra() }
 }
 pub fn chat_status() -> Card {
-    Card { x: -half() + 16.0, y: 14.0 + BAR + 46.0 + CHAT_LINES as f32 * CHAT_LINE_H + 4.0, w: 2.0 * half() - 32.0, h: 18.0 }
+    let t = chat_text();
+    Card { x: -half() + 16.0, y: t.y + t.h + 4.0, w: 2.0 * half() - 32.0, h: 18.0 }
 }
 pub fn chat_input() -> Card {
-    Card { x: -half() + 12.0, y: 14.0 + BAR + 172.0, w: 2.0 * half() - 24.0, h: 32.0 }
+    Card { x: -half() + 12.0, y: 14.0 + BAR + 172.0 + chat_extra(), w: 2.0 * half() - 24.0, h: 32.0 }
 }
 
 /// The calendar page: month arrows beside the title, Today and Refresh at the right, and the grid.
@@ -771,8 +805,9 @@ pub fn hit(dx: f32, dy: f32, shown: Shown) -> Option<Hit> {
         return clip_card().contains(dx, dy).then_some(Hit::AgentNext);
     }
     if shown.page == Page::Chats {
-        for (card, hit) in [(chat_pin(), Hit::ChatPin), (chat_delete(), Hit::ChatDelete), (chat_input(), Hit::ChatInput)] {
-            if card.contains(dx, dy) {
+        // Pin, Delete and the field are only drawn while there is a chat.
+        for (card, hit) in [(chat_grip(), Hit::ChatGrip), (chat_pin(), Hit::ChatPin), (chat_delete(), Hit::ChatDelete), (chat_input(), Hit::ChatInput)] {
+            if card.contains(dx, dy) && (hit == Hit::ChatGrip || shown.chats > 0) {
                 return Some(hit);
             }
         }
@@ -1067,6 +1102,27 @@ mod tests {
         assert!(arrow().0 - arrow().2 > volume().x1 + 8.0);
         assert!(sources_height(MAX_SOURCES) > sources_height(1));
         assert_eq!(sources_height(0), sources_height(1));
+    }
+
+    #[test]
+    fn the_chats_page_hits_its_parts_only_where_they_are_drawn() {
+        let none = Shown { page: Page::Chats, chats: 0, ..BOTH };
+        let some = Shown { chats: 2, ..none };
+        let at = |c: Card| (c.x + 4.0, c.y + 4.0);
+        let (x, y) = at(chat_input());
+        assert_eq!(hit(x, y, none), None, "no field without a chat");
+        assert_eq!(hit(x, y, some), Some(Hit::ChatInput));
+        let (x, y) = at(chat_pin());
+        assert_eq!((hit(x, y, none), hit(x, y, some)), (None, Some(Hit::ChatPin)));
+        let (x, y) = at(chat_slot(0));
+        assert_eq!((hit(x, y, none), hit(x, y, some)), (Some(Hit::ChatNew), Some(Hit::ChatChip(0))), "the first slot is the plus until there is a chat");
+        let (x, y) = at(chat_slot(2));
+        assert_eq!(hit(x, y, some), Some(Hit::ChatNew));
+        let full = Shown { chats: 5, ..none };
+        let (x, y) = at(chat_slot(4));
+        assert_eq!(hit(x, y, full), Some(Hit::ChatChip(4)));
+        let (x, y) = at(chat_grip());
+        assert_eq!(hit(x, y, none), Some(Hit::ChatGrip), "the grip works with or without chats");
     }
 
     #[test]
