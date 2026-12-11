@@ -196,7 +196,8 @@ fn date_rows(text: &str, today: i64) -> Vec<Entry> {
         }
     }
     // "in 90 days", "3 weeks ago", "2 weeks from tomorrow"
-    let amount_unit = |a: &str, u: &str| Some((a.parse::<i64>().ok()?, u.to_string()));
+    // An amount past a few thousand years is not a date, and would overflow the sums.
+    let amount_unit = |a: &str, u: &str| Some((a.parse::<i64>().ok().filter(|n| n.abs() <= 100_000)?, u.to_string()));
     if words.len() == 3 && words[0] == "in" && let Some((n, u)) = amount_unit(words[1], words[2]) && let Some(day) = shift(today, n, &u) {
         return copy(show_date(day), &show_date(day), format!("{} from today", plural(n, u.trim_end_matches('s'))));
     }
@@ -578,44 +579,49 @@ fn web_rows(text: &str) -> Vec<Entry> {
 // ---- Text tools -------------------------------------------------------------------------------
 
 /// Fills `buf` from the system's random source.
-pub fn random_bytes(buf: &mut [u8]) {
+pub fn random_bytes(buf: &mut [u8]) -> bool {
     use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
-    unsafe {
-        let _ = BCryptGenRandom(None, buf, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-    }
+    unsafe { BCryptGenRandom(None, buf, BCRYPT_USE_SYSTEM_PREFERRED_RNG).is_ok() }
 }
 
-fn uuid() -> String {
+fn uuid() -> Option<String> {
     let mut b = [0u8; 16];
-    random_bytes(&mut b);
+    if !random_bytes(&mut b) {
+        return None;
+    }
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+    Some(format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
 }
 
-fn password(len: usize) -> String {
+fn password(len: usize) -> Option<String> {
     const SETS: [&str; 4] = ["abcdefghijkmnopqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789", "!@#$%^&*-_+="];
     let all: Vec<char> = SETS.iter().flat_map(|s| s.chars()).collect();
     // One of each kind first, then the rest from everything, then shuffled; the draws avoid modulo bias.
-    let pick = |n: usize| -> usize {
+    let pick = |n: usize| -> Option<usize> {
         loop {
             let mut b = [0u8; 4];
-            random_bytes(&mut b);
+            if !random_bytes(&mut b) {
+                return None;
+            }
             let v = u32::from_le_bytes(b) as usize;
             if v < (u32::MAX as usize / n) * n {
-                return v % n;
+                return Some(v % n);
             }
         }
     };
-    let mut chars: Vec<char> = SETS.iter().take(len.min(4)).map(|s| s.chars().nth(pick(s.len())).unwrap_or('a')).collect();
+    let mut chars: Vec<char> = Vec::new();
+    for s in SETS.iter().take(len.min(4)) {
+        chars.push(s.chars().nth(pick(s.len())?).unwrap_or('a'));
+    }
     while chars.len() < len {
-        chars.push(all[pick(all.len())]);
+        chars.push(all[pick(all.len())?]);
     }
     for i in (1..chars.len()).rev() {
-        chars.swap(i, pick(i + 1));
+        chars.swap(i, pick(i + 1)?);
     }
-    chars.into_iter().collect()
+    Some(chars.into_iter().collect())
 }
 
 pub fn md5_hex(data: &[u8]) -> String {
@@ -719,12 +725,12 @@ fn tool_rows(text: &str) -> Vec<Entry> {
     let copy = |title: String, payload: &str, detail: &str| vec![row("calc", first_line(&title), payload, &format!("{detail} \u{b7} Enter copies"))];
     match lower.as_str() {
         "uuid" | "guid" if rest.is_empty() => {
-            let id = uuid();
+            let Some(id) = uuid() else { return Vec::new() };
             copy(id.clone(), &id, "New UUID")
         }
         "password" | "pass" | "pw" => {
             let len = if rest.is_empty() { 16 } else { match rest.parse::<usize>() { Ok(n) if (4..=128).contains(&n) => n, _ => return Vec::new() } };
-            let p = password(len);
+            let Some(p) = password(len) else { return Vec::new() };
             vec![row("secret", p.clone(), &p, &format!("New {len}-character password \u{b7} Enter copies"))]
         }
         "base64" | "b64" if !rest.is_empty() => copy(base64_encode(rest.as_bytes()), &base64_encode(rest.as_bytes()), "Base64"),
@@ -877,9 +883,9 @@ mod tests {
         assert_eq!(titles(tool_rows("title hello big world")), ["Hello Big World"]);
         assert_eq!(titles(tool_rows("slug Hello, World!")), ["hello-world"]);
         assert_eq!(titles(tool_rows("count one two")), ["2 words, 7 characters, 1 lines"]);
-        let id = uuid();
+        let id = uuid().unwrap();
         assert_eq!((id.len(), id.matches('-').count(), &id[14..15]), (36, 4, "4"));
-        let p = password(20);
+        let p = password(20).unwrap();
         assert_eq!(p.chars().count(), 20);
         assert!(p.chars().any(|c| c.is_ascii_digit()) && p.chars().any(|c| c.is_ascii_uppercase()) && p.chars().any(|c| c.is_ascii_lowercase()));
         assert_ne!(password(20), password(20));

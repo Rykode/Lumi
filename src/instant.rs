@@ -799,6 +799,27 @@ thread_local! {
     static CHIPS: std::cell::RefCell<Vec<crate::live::Kind>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Something another thread has to say or copy: the interface's thread does it at its next look.
+enum Later {
+    Say(String, String),
+    Copy(String, String, String),
+}
+
+static LATER: Mutex<Vec<Later>> = Mutex::new(Vec::new());
+
+pub fn say_later(title: &str, detail: &str) {
+    if let Ok(mut l) = LATER.lock() {
+        l.push(Later::Say(title.to_string(), detail.to_string()));
+    }
+}
+
+/// Puts `text` on the clipboard from the interface's thread, then says `title` and `detail`.
+pub fn copy_later(text: &str, title: &str, detail: &str) {
+    if let Ok(mut l) = LATER.lock() {
+        l.push(Later::Copy(text.to_string(), title.to_string(), detail.to_string()));
+    }
+}
+
 pub fn say(title: &str, detail: &str, long: bool) {
     CHIPS.with(|c| c.borrow_mut().push(crate::live::Kind::Message { title: title.to_string(), detail: detail.to_string(), long }));
 }
@@ -829,7 +850,7 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
             if let Ok(secs) = secs.parse() {
                 start_timer(secs, label, at);
                 if label == "Focus" {
-                    crate::window::SNOOZE.set(Some(crate::quiet::Snooze::Minutes(secs.div_ceil(60) as u32)));
+                    crate::window::SNOOZE.set(Some(crate::quiet::Snooze::Focus(secs.div_ceil(60) as u32)));
                     say("Focus on", &format!("{} without interruptions", length_words(secs)), false);
                 } else {
                     say("Timer set", &length_words(secs), false);
@@ -839,8 +860,11 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
         "remind" => {
             let (at, what) = payload.split_once('\u{2}').unwrap_or((payload, ""));
             if let Ok(at) = at.parse::<u64>() {
-                crate::schedule::add(at, what);
-                say("Reminder set", &when_text(at), false);
+                if crate::schedule::add(at, what) {
+                    say("Reminder set", &when_text(at), false);
+                } else {
+                    say("Too many reminders", "Remove some with: reminders", false);
+                }
             }
         }
         "unremind" => {
@@ -852,7 +876,7 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
         "cancel" => {
             if let Ok(id) = payload.parse() {
                 if TIMERS.with(|t| t.borrow().iter().any(|x| x.id == id && x.label == "Focus")) {
-                    crate::window::SNOOZE.set(Some(crate::quiet::Snooze::Stop));
+                    crate::window::SNOOZE.set(Some(crate::quiet::Snooze::EndFocus));
                 }
                 cancel_timer(id);
                 say("Timer cancelled", "", false);
@@ -871,6 +895,8 @@ pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWN
         }
         "snippet" => {
             if crate::clipboard::put_text(hwnd, payload) {
+                // The keyboard goes back to the window the user was in first, or the paste would land in Lumi's field.
+                crate::window::release_keyboard();
                 crate::clipboard::paste_soon();
             }
         }
@@ -911,9 +937,19 @@ fn when_text(at: u64) -> String {
 }
 
 /// The timers that have run out: each is said on the island, and a sound plays.
-pub fn finish_timers(at: Instant) {
-    for (title, detail) in crate::grab::take_sayings() {
-        say(&title, &detail, true);
+pub fn finish_timers(at: Instant, hwnd: windows::Win32::Foundation::HWND) {
+    let later = LATER.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
+    for item in later {
+        match item {
+            Later::Say(title, detail) => say(&title, &detail, true),
+            Later::Copy(text, title, detail) => {
+                if crate::clipboard::put_text(hwnd, &text) {
+                    say(&title, &detail, true);
+                } else {
+                    say("Could not copy", "The clipboard was busy", true);
+                }
+            }
+        }
     }
     for task in crate::tasks::due_now(crate::schedule::now()) {
         say("Task due", &task.text, true);
@@ -1009,6 +1045,14 @@ mod tests {
             who.push("timer");
         }
         who
+    }
+
+    /// Words that start an app's name get at most two rows under the apps, so the apps are still there.
+    #[test]
+    fn a_trigger_word_alone_leaves_room_for_the_apps() {
+        for word in ["win", "window", "move", "snap", "ip", "kill", "temp", "empty", "vol", "volume", "wifi", "bt", "bluetooth", "ocr", "grab", "scan", "read", "end", "quit", "g", "yt", "gh", "w", "so", "upper", "lower", "title", "trim", "reverse", "uuid", "password", "pw", "lorem", "md5", "base64", "count", "words", "remind", "reminders", "focus", "timer"] {
+            assert!(command_rows(word).len() <= 2, "{word} would crowd the apps out: {} rows", command_rows(word).len());
+        }
     }
 
     #[test]

@@ -25,7 +25,7 @@ pub const LAUNCH_ROWS: usize = 6;
 
 /// The width of the open body, which the user can change, and what is laid out inside it.
 pub const DEFAULT_OPEN_W: f32 = 600.0;
-pub const OPEN_W_RANGE: (f32, f32) = (520.0, 650.0);
+pub const OPEN_W_RANGE: (f32, f32) = (560.0, 650.0);
 // Per thread: everything that lays the island out runs on the interface thread, and tests stay apart.
 thread_local! {
     static OPEN_W: std::cell::Cell<f32> = const { std::cell::Cell::new(DEFAULT_OPEN_W) };

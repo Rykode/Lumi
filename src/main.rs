@@ -427,7 +427,7 @@ fn main() -> Result<()> {
                     redraw = true;
                 }
                 clipboard::clear_private_copy(hwnd, settings::get().clear_private, Instant::now());
-                instant::finish_timers(Instant::now());
+                instant::finish_timers(Instant::now(), hwnd);
                 let changed = chats::apply_replies() | chats::expire(chats::now_secs());
                 redraw |= changed || with_island(|i| i.expanded() && i.page == dashboard::Page::Chats);
             }

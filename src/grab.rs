@@ -3,21 +3,11 @@
 //! on the clipboard and a chip says so. It all happens on a thread of its own, so the island is never held up; what
 //! it has to say is left for the main loop to pick up.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
-static SAYINGS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-
 fn say(title: &str, detail: &str) {
-    if let Ok(mut s) = SAYINGS.lock() {
-        s.push((title.to_string(), detail.to_string()));
-    }
-}
-
-/// What the grab has to say since last asked: a title and a detail each.
-pub fn take_sayings() -> Vec<(String, String)> {
-    SAYINGS.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default()
+    crate::instant::say_later(title, detail);
 }
 
 /// A rectangle of pixels cut out of a 32-bit top-down capture, with the alpha made opaque (a screen has none, and
@@ -76,8 +66,7 @@ pub fn start() {
         match outcome {
             Ok(Some((bgra, w, h))) => match recognise(&bgra, w, h) {
                 Ok(text) if !text.trim().is_empty() => {
-                    crate::clipboard::put_text(windows::Win32::Foundation::HWND::default(), &text);
-                    say("Text copied", &text.lines().next().unwrap_or("").chars().take(40).collect::<String>());
+                    crate::instant::copy_later(&text, "Text copied", &text.lines().next().unwrap_or("").chars().take(40).collect::<String>());
                 }
                 Ok(_) => say("No text found", "Try a box around bigger or clearer text"),
                 Err(e) => say("Could not read it", &e),
@@ -113,6 +102,25 @@ mod overlay {
         static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
     }
 
+    /// The device contexts and bitmaps of a grab, given back when it is over.
+    struct Gdi {
+        screen: HDC,
+        mem: HDC,
+        bitmaps: Vec<HBITMAP>,
+    }
+
+    impl Drop for Gdi {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = DeleteDC(self.mem);
+                ReleaseDC(None, self.screen);
+                for b in &self.bitmaps {
+                    let _ = DeleteObject((*b).into());
+                }
+            }
+        }
+    }
+
     fn rect_of(a: (i32, i32), b: (i32, i32)) -> (i32, i32, i32, i32) {
         (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
     }
@@ -127,6 +135,8 @@ mod overlay {
             }
             let screen = GetDC(None);
             let mem = CreateCompatibleDC(Some(screen));
+            // Whatever is made is given back however this ends.
+            let mut gdi = Gdi { screen, mem, bitmaps: Vec::new() };
             let make = |dark: bool, pixels: Option<&[u8]>| -> Option<(HBITMAP, Vec<u8>)> {
                 let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: 0, ..Default::default() }, ..Default::default() };
                 let mut bits = std::ptr::null_mut();
@@ -147,22 +157,25 @@ mod overlay {
                 }
                 Some((bmp, slice.to_vec()))
             };
-            let Some((_first, pixels)) = make(false, None) else {
-                let _ = DeleteDC(mem);
-                ReleaseDC(None, screen);
-                return None;
-            };
+            let (first, pixels) = make(false, None)?;
+            gdi.bitmaps.push(first);
             let (light, _) = make(false, Some(&pixels))?;
+            gdi.bitmaps.push(light);
             let (dim, _) = make(true, Some(&pixels))?;
-            let _ = DeleteDC(mem);
-            ReleaseDC(None, screen);
+            gdi.bitmaps.push(dim);
 
             STATE.with(|s| *s.borrow_mut() = Some(State { size: (w, h), pixels, dim, light, start: None, now: (0, 0), done: None }));
             let class = w!("LumiGrabOverlay");
-            let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).ok()?;
+            let Ok(instance) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) else {
+                STATE.with(|s| *s.borrow_mut() = None);
+                return None;
+            };
             let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: instance.into(), lpszClassName: class, hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(), ..Default::default() };
             RegisterClassW(&wc);
-            let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class, w!("Lumi grab"), WS_POPUP | WS_VISIBLE, ox, oy, w, h, None, None, Some(instance.into()), None).ok()?;
+            let Ok(hwnd) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class, w!("Lumi grab"), WS_POPUP | WS_VISIBLE, ox, oy, w, h, None, None, Some(instance.into()), None) else {
+                STATE.with(|s| *s.borrow_mut() = None);
+                return None;
+            };
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
             let mut msg = MSG::default();
@@ -172,8 +185,6 @@ mod overlay {
             }
             let _ = UnregisterClassW(class, Some(instance.into()));
             let state = STATE.with(|s| s.borrow_mut().take())?;
-            let _ = DeleteObject(state.dim.into());
-            let _ = DeleteObject(state.light.into());
             let (x, y, rw, rh) = state.done?;
             let (bytes, cw, ch) = super::crop(&state.pixels, w as usize, (x, y, rw, rh));
             Some((bytes, cw, ch))

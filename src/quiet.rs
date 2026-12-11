@@ -9,6 +9,8 @@ pub struct Hush {
     /// The hours of the quiet span (from, until); the same two hours means no span.
     quiet: Option<(u8, u8)>,
     snoozed: Option<SystemTime>,
+    /// The end of the snooze a focus timer set, so that ending the focus lifts only that one.
+    focus: Option<SystemTime>,
     missed: usize,
     was_hushed: bool,
 }
@@ -32,6 +34,20 @@ impl Hush {
             Snooze::Minutes(m) => self.snooze_until(now + Duration::from_secs(u64::from(m) * 60)),
             Snooze::Tomorrow => self.snooze_until(morning),
             Snooze::Stop => self.stop_snooze(),
+            // A focus never shortens a snooze the user set: it only adds to it.
+            Snooze::Focus(m) => {
+                let until = now + Duration::from_secs(u64::from(m) * 60);
+                if self.snoozed.is_none_or(|t| t < until) {
+                    self.snoozed = Some(until);
+                    self.focus = Some(until);
+                }
+            }
+            Snooze::EndFocus => {
+                if self.focus.is_some() && self.focus == self.snoozed {
+                    self.snoozed = None;
+                }
+                self.focus = None;
+            }
         }
     }
 
@@ -92,6 +108,9 @@ pub enum Snooze {
     Minutes(u32),
     Tomorrow,
     Stop,
+    /// A focus of this many minutes begins, and ends.
+    Focus(u32),
+    EndFocus,
 }
 
 /// The rows of that list; the way out only while a snooze is on.
@@ -142,6 +161,24 @@ mod tests {
 
     fn at(secs: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn a_focus_adds_to_a_snooze_and_ending_it_lifts_only_itself() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let at = |m: u64| now + Duration::from_secs(m * 60);
+        // Alone: the focus snoozes, and ending it stops that.
+        let mut h = Hush::default();
+        h.apply(Snooze::Focus(25), at(0), now);
+        assert_eq!(h.snoozed_until(), Some(at(25)));
+        h.apply(Snooze::EndFocus, at(0), now);
+        assert_eq!(h.snoozed_until(), None);
+        // Under a longer snooze of the user's: it changes nothing, and ending it leaves theirs.
+        h.apply(Snooze::Minutes(120), at(0), now);
+        h.apply(Snooze::Focus(25), at(0), now);
+        assert_eq!(h.snoozed_until(), Some(at(120)));
+        h.apply(Snooze::EndFocus, at(0), now);
+        assert_eq!(h.snoozed_until(), Some(at(120)));
     }
 
     #[test]

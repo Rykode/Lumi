@@ -236,27 +236,43 @@ fn end_program(name: &str) -> usize {
 
 // ---- The temp folder --------------------------------------------------------------------------
 
-/// Removes what is in `dir` and has not been touched for `older_than`, except the names in `keep`, for as long as
-/// `budget` allows. Gives the number of items removed and the bytes they held.
+/// The newest change to anything in `path`, looking through its folders, or None when the look ran past
+/// `deadline` or could not be made (then it is left alone).
+fn newest_touch(path: &Path, deadline: Instant) -> Option<std::time::SystemTime> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    let mut newest = meta.modified().ok()?;
+    if meta.is_dir() && !meta.file_type().is_symlink() {
+        for item in std::fs::read_dir(path).ok()?.flatten() {
+            if Instant::now() > deadline {
+                return None;
+            }
+            newest = newest.max(newest_touch(&item.path(), deadline)?);
+        }
+    }
+    Some(newest)
+}
+
+/// Removes what is in `dir` and has not been touched, anywhere inside it, for `older_than`, except the names in
+/// `keep`, for as long as `budget` allows. Gives the number of items removed and the bytes they held.
 fn empty_dir(dir: &Path, older_than: Duration, keep: &[&str], budget: Duration) -> (usize, u64) {
-    let start = Instant::now();
+    let deadline = Instant::now() + budget;
     let (mut count, mut bytes) = (0, 0);
     let Ok(read) = std::fs::read_dir(dir) else { return (0, 0) };
     for item in read.flatten() {
-        if start.elapsed() > budget {
+        if Instant::now() > deadline {
             break;
         }
         let name = item.file_name().to_string_lossy().to_lowercase();
         if keep.iter().any(|k| name.starts_with(k)) {
             continue;
         }
-        let Ok(meta) = item.metadata() else { continue };
-        if meta.modified().ok().and_then(|m| m.elapsed().ok()).is_none_or(|age| age < older_than) {
+        let path = item.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if newest_touch(&path, deadline).and_then(|t| t.elapsed().ok()).is_none_or(|age| age < older_than) {
             continue;
         }
-        let path = item.path();
         let size = if meta.is_dir() { folder_size(&path) } else { meta.len() };
-        let gone = if meta.is_dir() { std::fs::remove_dir_all(&path).is_ok() } else { std::fs::remove_file(&path).is_ok() };
+        let gone = if meta.is_dir() && !meta.file_type().is_symlink() { std::fs::remove_dir_all(&path).is_ok() } else { std::fs::remove_file(&path).is_ok() };
         if gone {
             count += 1;
             bytes += size;
@@ -269,10 +285,13 @@ fn folder_size(dir: &Path) -> u64 {
     std::fs::read_dir(dir).map_or(0, |r| r.flatten().map(|e| e.metadata().map_or(0, |m| if m.is_dir() { folder_size(&e.path()) } else { m.len() })).sum())
 }
 
-fn empty_temp() -> String {
-    // What Lumi keeps there (the phone's files) stays, and so does anything touched in the last day.
-    let (count, bytes) = empty_dir(&std::env::temp_dir(), Duration::from_secs(24 * 3600), &["lumi"], Duration::from_secs(4));
-    format!("{count} items, {} freed", crate::downloads::bytes_text(bytes))
+/// Empties the temp folder on a thread of its own, and says how it went when it is done. What Lumi keeps there (the
+/// phone's files) stays, and so does anything with a change in the last day.
+fn empty_temp() {
+    std::thread::spawn(|| {
+        let (count, bytes) = empty_dir(&std::env::temp_dir(), Duration::from_secs(24 * 3600), &["lumi"], Duration::from_secs(60));
+        crate::instant::say_later("Temp folder", &format!("{count} items, {} freed", crate::downloads::bytes_text(bytes)));
+    });
 }
 
 // ---- The rows, and what Enter does ------------------------------------------------------------
@@ -281,7 +300,8 @@ pub fn rows(text: &str) -> Vec<Entry> {
     let lower = text.trim().to_lowercase();
     let (word, rest) = lower.split_once(char::is_whitespace).map_or((lower.as_str(), ""), |(w, r)| (w, r.trim()));
     match word {
-        "snap" | "move" | "window" | "win" => layout_rows(rest),
+        // Without a word after them these are the start of an app's name (win, window, move): no rows yet.
+        "snap" | "move" | "window" | "win" if !rest.is_empty() || text.ends_with(' ') => layout_rows(rest),
         "ocr" | "grab" | "scan" | "read" if rest.is_empty() || rest == "text" || rest == "screen" => vec![row("grab", "Read text from the screen".to_string(), "", "Drag a box over it \u{b7} Enter starts")],
         "vol" | "volume" => volume_rows(rest),
         "ip" => address_rows(),
@@ -357,7 +377,8 @@ pub fn run(tag: &str, payload: &str, at: Instant) -> bool {
                 say("Sure?", "Press Enter again", false);
                 return false;
             }
-            say("Temp folder", &empty_temp(), true);
+            empty_temp();
+            say("Temp folder", "Emptying it", false);
         }
         _ => {}
     }
@@ -386,7 +407,8 @@ mod tests {
         let titles = |t: &str| rows(t).into_iter().map(|r| r.name).collect::<Vec<_>>();
         assert_eq!(titles("snap left")[0], "Snap the window to the left half");
         assert_eq!(titles("snap tl"), ["Snap the window to the top left"]);
-        assert!(titles("snap").len() >= 6);
+        assert!(titles("snap ").len() >= 6, "a space after it asks for the list");
+        assert!(titles("snap").is_empty() && titles("win").is_empty());
         assert_eq!(titles("vol 30"), ["Set the volume to 30%"]);
         assert!(titles("vol 300").is_empty() && titles("vol x").is_empty());
         assert_eq!(titles("wifi off"), ["Turn Wi-Fi off"]);
@@ -419,6 +441,23 @@ mod tests {
         let (count, bytes) = empty_dir(&dir, Duration::ZERO, &["lumi"], Duration::from_secs(5));
         assert_eq!((count, bytes), (2, 15));
         assert!(dir.join("Lumi").join("phone.txt").exists() && !dir.join("old.txt").exists() && !dir.join("old_folder").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_is_as_new_as_the_newest_thing_in_it() {
+        let dir = std::env::temp_dir().join(format!("lumi_newest_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a").join("b")).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(3 * 86_400);
+        let deep = dir.join("a").join("b").join("log.txt");
+        std::fs::write(&deep, b"x").unwrap();
+        std::fs::File::options().write(true).open(&deep).unwrap().set_modified(old).unwrap();
+        // The folders were just made, so they count as new; the file alone is old.
+        assert!(newest_touch(&dir, Instant::now() + Duration::from_secs(5)).unwrap().elapsed().unwrap() < Duration::from_secs(3600));
+        assert!(newest_touch(&deep, Instant::now() + Duration::from_secs(5)).unwrap().elapsed().unwrap() > Duration::from_secs(86_400));
+        assert!(newest_touch(&dir, Instant::now() - Duration::from_secs(1)).is_none(), "out of time means leave it");
+        assert_eq!(empty_dir(&dir, Duration::from_secs(86_400), &[], Duration::from_secs(5)), (0, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

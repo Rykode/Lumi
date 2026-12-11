@@ -273,6 +273,13 @@ pub fn chatting() -> bool {
     typing() && FIELD.get() == Field::Chat
 }
 
+/// Gives the keyboard back to the window that had it before the island took it, if the island has it.
+pub fn release_keyboard() {
+    if typing() {
+        end_typing(HWND(TYPING_HWND.get() as *mut _));
+    }
+}
+
 /// Whether the keyboard is typing into the Tasks page's field.
 pub fn tasking() -> bool {
     typing() && FIELD.get() == Field::Tasks

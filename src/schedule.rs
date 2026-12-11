@@ -53,14 +53,18 @@ fn save(list: &[Reminder]) {
     }
 }
 
-pub fn add(at: u64, text: &str) {
+/// Adds a reminder. False when there are as many as are kept already.
+pub fn add(at: u64, text: &str) -> bool {
     with(|list| {
+        if list.len() >= 200 {
+            return false;
+        }
         let id = list.iter().map(|r| r.id).max().unwrap_or(0) + 1;
         list.push(Reminder { id, at, text: text.trim().to_string() });
         list.sort_by_key(|r| r.at);
-        list.truncate(200);
         save(list);
-    });
+        true
+    })
 }
 
 pub fn cancel(id: u64) {
@@ -142,7 +146,12 @@ fn resolve(w: &[&str], now: u64, off: i32) -> Option<(u64, String)> {
         _ => words,
     };
     if !tomorrow && words.first() == Some(&"in") {
-        let secs = crate::instant::parse_length(&words[1..].join(""))?;
+        let length = words[1..].join("");
+        // "in 3" alone is not a length of time: a unit has to say which.
+        if !length.chars().any(|c| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        let secs = crate::instant::parse_length(&length)?;
         return Some((now + secs, format!("in {}", crate::instant::length_words(secs))));
     }
     if !tomorrow && w.first().is_some_and(|f| f.to_lowercase() != "at") && let Some(secs) = crate::instant::parse_length(&words.join("")).filter(|_| words.iter().any(|x| x.chars().any(|c| c.is_ascii_alphabetic()))) {

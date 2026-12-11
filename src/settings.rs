@@ -23,7 +23,7 @@ pub const HOTKEYS: [&str; 4] = ["Ctrl+Alt+Space", "Ctrl+Shift+Space", "Ctrl+Alt+
 pub mod range {
     pub const NOTCH_W: (u16, u16) = (140, 360);
     pub const NOTCH_H: (u16, u16) = (24, 80);
-    pub const OPEN_W: (u16, u16) = (520, 650);
+    pub const OPEN_W: (u16, u16) = (560, 650);
     pub const MONITOR: (u16, u16) = (0, 8);
     pub const HOTKEY: (u16, u16) = (0, 3);
     pub const PILL_W: (u16, u16) = (110, 360);
@@ -209,6 +209,7 @@ impl Settings {
         // The look the file was written for: files from before the minimal look keep their colours and sizes,
         // but not the bounce and the wavy bar, which belonged to the old one.
         let mut look = 0u16;
+        let mut raw_open_w: Option<u16> = None;
         for line in text.lines() {
             let Some((key, value)) = line.trim().trim_start_matches('\u{feff}').split_once('=') else {
                 continue;
@@ -254,7 +255,10 @@ impl Settings {
                 "autohide" => s.autohide = on(value),
                 "notch_w" => s.notch_w = number(range::NOTCH_W, s.notch_w),
                 "notch_h" => s.notch_h = number(range::NOTCH_H, s.notch_h),
-                "open_w" => s.open_w = number(range::OPEN_W, s.open_w),
+                "open_w" => {
+                    raw_open_w = value.trim().parse().ok();
+                    s.open_w = number(range::OPEN_W, s.open_w);
+                }
                 "pill_w" => s.pill_w = number(range::PILL_W, s.pill_w),
                 "pill_h" => s.pill_h = number(range::PILL_H, s.pill_h),
                 "pill_margin" => s.pill_margin = number(range::MARGIN, s.pill_margin),
@@ -283,7 +287,7 @@ impl Settings {
             s.wavy_download = false;
         }
         // The old default width gives way to the new one; a width picked by hand stays.
-        if look < 3 && s.open_w == 520 {
+        if look < 3 && raw_open_w == Some(520) {
             s.open_w = 600;
         }
         s
@@ -477,6 +481,14 @@ pub fn wind(kmh: u32) -> (u32, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_default_width_moves_up_and_a_chosen_one_stays_inside_the_range() {
+        assert_eq!(Settings::parse("look=2\nopen_w=520").open_w, 600);
+        assert_eq!(Settings::parse("look=3\nopen_w=560").open_w, 560);
+        assert_eq!(Settings::parse("look=2\nopen_w=500").open_w, 560, "a narrow choice is held to the new least, not made wide");
+        assert_eq!(Settings::parse("look=3\nopen_w=900").open_w, 650);
+    }
 
     #[test]
     fn a_file_from_the_old_look_loses_its_bounce_and_wavy_bar_once() {

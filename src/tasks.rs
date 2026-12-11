@@ -97,6 +97,10 @@ pub fn toggle(id: u64) {
     with(|list| {
         if let Some(t) = list.iter_mut().find(|t| t.id == id) {
             t.done = !t.done;
+            // One that is ticked off and then reopened tells again when its time comes.
+            if !t.done {
+                t.told = false;
+            }
         }
         save(list);
     });
