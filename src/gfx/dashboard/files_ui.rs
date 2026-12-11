@@ -23,17 +23,14 @@ impl Gfx {
             "Drop to park".to_string()
         } else if copied {
             "Path copied".to_string()
-        } else if scene.shelf.is_empty() {
-            String::new()
         } else {
-            format!("{} parked", scene.shelf.len())
+            String::new()
         };
         let clear = layout::clip_clear();
         self.text_at(&utf16(&hint), &fonts.label, if scene.dropping || copied { ds::TEXT } else { ds::TEXT_3 }, a, o.at(clear.x - 8.0, c.y + 26.5), Align::Right);
         if !scene.shelf.is_empty() && !(scene.dropping && crate::phone::running()) {
             let hot = Self::hover_of(scene, layout::Target::ClipClear);
-            self.fill_round(o.at(clear.x, clear.y), (clear.w * scale, clear.h * scale), ds::R_CONTROL * scale, Self::mix3(ds::SURFACE_UP, ds::SURFACE_SEL, hot), a);
-            self.text_at(&utf16("Clear"), &fonts.side_text, Self::mix3(ds::TEXT_2, ds::TEXT, hot), a, o.at(clear.x + clear.w / 2.0, clear.y + clear.h / 2.0 + 4.5), Align::Center);
+            self.ghost_button(o, &clear, "Clear", hot, a);
         }
 
         if scene.dropping && crate::phone::running() {
@@ -88,6 +85,7 @@ impl Gfx {
             let icon = if path.is_dir() { icons_data::FOLDER } else { icons_data::FILE };
             self.glyph(icon, o.at(row.x + 24.0, centre), 16.0 * scale, Ink::new(ds::TEXT_2, a));
             let (name, parent) = crate::shelf::names(path);
+            let parent = std::path::Path::new(&parent).file_name().map_or(parent.clone(), |n| n.to_string_lossy().into_owned());
             let ink_y = centre + 4.5;
             let fitted = self.fit_text(&name, &fonts.label, 170.0, scale);
             self.text_at(&fitted, &fonts.label, ds::TEXT, a, o.at(row.x + 44.0, ink_y), Align::Left);
@@ -96,8 +94,9 @@ impl Gfx {
             // Show in folder, copy the path, and take off the shelf.
             let rest = Self::mix3(ds::TEXT_3, ds::TEXT_2, hover);
             let (reveal, copy) = (layout::Target::RowTool(RowTool::Reveal, i), layout::Target::RowTool(RowTool::Copy, i));
-            self.tool_glyph(scene, reveal, icons_data::FOLDER_OPEN, o.at(row.x + row.w - 82.0, centre), 16.0 * scale, rest, a, IconMove::Still);
-            self.tool_glyph(scene, copy, icons_data::COPY, o.at(row.x + row.w - 52.0, centre), 16.0 * scale, rest, a, IconMove::Still);
+            // The two tools show while the row is under the pointer; the cross stays, quietly.
+            self.tool_glyph(scene, reveal, icons_data::FOLDER_OPEN, o.at(row.x + row.w - 82.0, centre), 16.0 * scale, rest, a * hover, IconMove::Still);
+            self.tool_glyph(scene, copy, icons_data::COPY, o.at(row.x + row.w - 52.0, centre), 16.0 * scale, rest, a * hover, IconMove::Still);
             // The cross turns a quarter as the pointer comes on it.
             let cross = layout::Target::RowTool(RowTool::Delete, i);
             let (level, grow) = (Self::hover_of(scene, cross), scene.motion.bubbles.scale(cross));

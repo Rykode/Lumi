@@ -46,8 +46,7 @@ impl Gfx {
         if done > 0 {
             let clear = layout::clip_clear();
             let hot = Self::hover_of(scene, layout::Target::ClipClear);
-            self.fill_round(o.at(clear.x, clear.y), (clear.w * scale, clear.h * scale), ds::R_CONTROL * scale, Self::mix3(ds::SURFACE_UP, ds::SURFACE_SEL, hot), a);
-            self.text_at(&utf16("Clear"), &fonts.side_text, Self::mix3(ds::TEXT_2, ds::TEXT, hot), a, o.at(clear.x + clear.w / 2.0, clear.y + clear.h / 2.0 + 4.5), Align::Center);
+            self.ghost_button(o, &clear, "Clear", hot, a);
         }
         if list.is_empty() {
             let middle = c.x + c.w / 2.0;

@@ -54,8 +54,6 @@ impl Gfx {
             "Drop to send".to_string()
         } else if copied {
             "Copied".to_string()
-        } else if total > 0 {
-            format!("{total} {}", if view == 0 { "received" } else { "waiting" })
         } else {
             String::new()
         };
@@ -64,8 +62,7 @@ impl Gfx {
         self.text_at(&utf16(&hint), &fonts.label, if scene.dropping || copied { ds::TEXT } else { ds::TEXT_3 }, a, o.at(right, c.y + 26.5), Align::Right);
         if view == 0 && total > 0 {
             let hot = Self::hover_of(scene, layout::Target::RowTool(RowTool::Pin, 4));
-            self.fill_round(o.at(clear.x, clear.y), (clear.w * scale, clear.h * scale), ds::R_CONTROL * scale, Self::mix3(ds::SURFACE_UP, ds::SURFACE_SEL, hot), a);
-            self.text_at(&utf16("Clear"), &fonts.side_text, Self::mix3(ds::TEXT_2, ds::TEXT, hot), a, o.at(clear.x + clear.w / 2.0, clear.y + clear.h / 2.0 + 4.5), Align::Center);
+            self.ghost_button(o, &clear, "Clear", hot, a);
         }
         if scene.dropping && crate::phone::running() {
             self.card_outline(&c, o, accent, a);
@@ -128,10 +125,10 @@ impl Gfx {
             if view == 0 {
                 if is_file {
                     let reveal = layout::Target::RowTool(RowTool::Reveal, i);
-                    self.tool_glyph(scene, reveal, icons_data::FOLDER_OPEN, o.at(row.x + row.w - 82.0, centre), 16.0 * scale, rest, a, IconMove::Still);
+                    self.tool_glyph(scene, reveal, icons_data::FOLDER_OPEN, o.at(row.x + row.w - 82.0, centre), 16.0 * scale, rest, a * hover, IconMove::Still);
                 }
                 let copy = layout::Target::RowTool(RowTool::Copy, i);
-                self.tool_glyph(scene, copy, icons_data::COPY, o.at(row.x + row.w - 52.0, centre), 16.0 * scale, rest, a, IconMove::Still);
+                self.tool_glyph(scene, copy, icons_data::COPY, o.at(row.x + row.w - 52.0, centre), 16.0 * scale, rest, a * hover, IconMove::Still);
             }
             let cross = layout::Target::RowTool(RowTool::Delete, i);
             let (level, grow) = (Self::hover_of(scene, cross), scene.motion.bubbles.scale(cross));

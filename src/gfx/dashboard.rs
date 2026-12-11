@@ -361,15 +361,16 @@ impl Gfx {
                 self.text_at(&range, &fonts.side_num, ds::TEXT_3, a, o.at(left, c.y + 131.0), Align::Left);
             }
             other => {
-                let (first, second) = match other {
-                    Report::NoCity => ("No city set", "Set a city"),
-                    Report::UnknownCity => ("City not found", "Change the city"),
-                    Report::Offline => ("Weather offline", ""),
-                    _ => ("Loading\u{2026}", ""),
+                let (icon, first, second) = match other {
+                    Report::NoCity => (icons_data::LOCATION, "Set your city", "Click to choose one"),
+                    Report::UnknownCity => (icons_data::LOCATION, "Could not find it", "Click to try another"),
+                    Report::Offline => (icons_data::CLOUD, "Weather is offline", "It will try again"),
+                    _ => (icons_data::CLOUD, "Loading", ""),
                 };
                 let middle = c.x + c.w / 2.0;
-                self.text_at(&utf16(first), &fonts.date, ds::TEXT, a, o.at(middle, c.y + 70.0), Align::Center);
-                self.text_at(&utf16(second), &fonts.label, ds::TEXT_2, a, o.at(middle, c.y + 90.0), Align::Center);
+                self.glyph(icon, o.at(middle, c.y + 48.0), 22.0 * o.scale, Ink::new(ds::TEXT_3, a));
+                self.text_at(&utf16(first), &fonts.date, ds::TEXT, a, o.at(middle, c.y + 84.0), Align::Center);
+                self.text_at(&utf16(second), &fonts.label, ds::TEXT_3, a, o.at(middle, c.y + 104.0), Align::Center);
             }
         }
         self.clear_pose();

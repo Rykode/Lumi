@@ -7,6 +7,15 @@ impl Gfx {
         self.outline_with(c, o, rgb, alpha, self.r_card());
     }
 
+    /// A text button with no surface until the pointer is on it, for what is rarely wanted (Clear).
+    pub(super) fn ghost_button(&self, o: Origin, c: &Card, label: &str, hot: f32, a: f32) {
+        let scale = o.scale;
+        if hot > 0.0 {
+            self.fill_round(o.at(c.x, c.y), (c.w * scale, c.h * scale), ds::R_CONTROL * scale, ds::SURFACE_SEL, a * hot);
+        }
+        self.text_at(&utf16(label), &self.fonts.side_text, Self::mix3(ds::TEXT_3, ds::TEXT, hot), a, o.at(c.x + c.w / 2.0, c.y + c.h / 2.0 + 4.5), Align::Center);
+    }
+
     /// The same outline with a corner radius of `radius` DIPs, to sit on a smaller shape.
     pub(super) fn outline_with(&self, c: &Card, o: Origin, rgb: (f32, f32, f32), alpha: f32, radius: f32) {
         let scale = o.scale;
