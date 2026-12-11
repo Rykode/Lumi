@@ -16,6 +16,7 @@ mod calendar_feed;
 mod claude_usage;
 mod clip_image;
 mod clipboard;
+mod codes;
 mod clock;
 mod dashboard;
 mod dragdrop;
@@ -154,6 +155,7 @@ fn main() -> Result<()> {
     let mut live = live::Live::default();
     let mut notices = stack::Stack::default();
     let mut hush = quiet::Hush::default();
+    let mut code_copied: Option<Instant> = None;
     // The download the user scrolled to; otherwise the first going.
     let mut flow = download_flow::Flow::new(Instant::now());
     let mut alerts = alerts::Alerts::default();
@@ -525,6 +527,11 @@ fn main() -> Result<()> {
             {
                 window::arm_live_timer(hwnd, left.as_millis() as u32 + 30);
             }
+            if code_copied.is_some_and(|until| now >= until) {
+                code_copied = None;
+                redraw = true;
+            }
+            with_island(|i| i.code_copied = code_copied.is_some());
             // The arrows of the live chip: a click moves to the next activity, resting on one keeps them all going.
             let nav = window::LIVE_NAV.take();
             match nav {
@@ -538,6 +545,17 @@ fn main() -> Result<()> {
                 5 => {
                     if let Some(live::Kind::Download { path, .. }) = live.kind() {
                         reveal(path);
+                    }
+                }
+                // Copy the code in the notification on show; the tick on the button says it is done.
+                6 => {
+                    if let Some(live::Kind::Notice(n)) = live.kind()
+                        && let Some(code) = codes::find(&format!("{} {}", n.title, n.body))
+                        && clipboard::put_text(hwnd, &code)
+                    {
+                        code_copied = Some(now + std::time::Duration::from_millis(1600));
+                        window::arm_live_timer(hwnd, 1650);
+                        redraw = true;
                     }
                 }
                 // Close the notification on show, in Windows' list too.
@@ -863,6 +881,7 @@ fn sync_island(i: &mut Island, live: &live::Live, media: &media::Media, sensors:
     i.live_count = if showing { live.count(now) } else { 0 };
     i.live_click = showing && matches!(live.kind(), Some(live::Kind::Downloaded { .. } | live::Kind::Event { .. } | live::Kind::Limit { .. } | live::Kind::Rain { .. } | live::Kind::Notice(_) | live::Kind::Summary { .. }));
     i.live_notice = showing && matches!(live.kind(), Some(live::Kind::Notice(_)));
+    i.notice_code = showing && matches!(live.kind(), Some(live::Kind::Notice(n)) if codes::find(&format!("{} {}", n.title, n.body)).is_some());
     i.notice_front = match live.kind() {
         Some(live::Kind::Notice(n)) if showing => n.id,
         _ => 0,

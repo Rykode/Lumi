@@ -141,6 +141,10 @@ pub struct Island {
     pub live_click: bool,
     /// The chip on show is a notification: it has a close button beside it.
     pub live_notice: bool,
+    /// That notification has a one-time code in it, which a button beside the chip copies; it shows a tick for a
+    /// moment once copied.
+    pub notice_code: bool,
+    pub code_copied: bool,
     /// The older notifications under the chip, and how far their list has opened (0 shut, 1 open).
     pub notice_rows: Vec<crate::stack::Row>,
     pub notice_list: f32,
@@ -222,6 +226,8 @@ impl Island {
             live_downloads: 0,
             live_click: false,
             live_notice: false,
+            notice_code: false,
+            code_copied: false,
             notice_rows: Vec::new(),
             notice_list: 0.0,
             notice_front: 0,
@@ -341,6 +347,18 @@ impl Island {
         Some(((-x, h / 2.0), r))
     }
 
+    /// The round button that copies the code in the notification on show: left of the chip, past the left arrow
+    /// when there are some.
+    pub fn code_spot(&self) -> Option<((f32, f32), f32)> {
+        let (w, h) = self.live?;
+        if self.expanded() || !self.live_notice || !self.notice_code {
+            return None;
+        }
+        let r = (h / 2.0 + 1.0).clamp(14.0, 18.0);
+        let x = if self.live_count >= 2 { w / 2.0 + 8.0 + 2.0 + 2.0 * r + 4.0 + r } else { w / 2.0 + 8.0 + 2.0 + r };
+        Some(((-x, h / 2.0), r))
+    }
+
     /// The round button that closes the notification on show: right of the chip, past the arrows when there are some.
     pub fn notice_spot(&self) -> Option<((f32, f32), f32)> {
         let (w, h) = self.live?;
@@ -427,7 +445,7 @@ impl Island {
     }
 
     /// Every round button beside the notch now: its id (-1 previous, 1 next, 2 put away, 3 bring back, 4 close a notification,
-    /// 5 show a download in its folder), centre and radius.
+    /// 5 show a download in its folder, 6 copy a code), centre and radius.
     pub fn side_buttons(&self) -> Vec<(i8, (f32, f32), f32)> {
         let mut out = Vec::new();
         if let Some((spots, r)) = self.live_arrow_spots() {
@@ -445,6 +463,9 @@ impl Island {
         }
         if let Some((spot, r)) = self.notice_spot() {
             out.push((4, spot, r));
+        }
+        if let Some((spot, r)) = self.code_spot() {
+            out.push((6, spot, r));
         }
         if let (Some((w, _)), true) = (self.live, self.notice_list_open()) {
             let r = 15.0;

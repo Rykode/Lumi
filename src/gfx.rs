@@ -860,6 +860,8 @@ impl Gfx {
                     2 => (icons_data::CARET_UP, 17.0, if hot { self.look.hour } else { self.look.suffix }),
                     4 | 10..=14 => (icons_data::CLOSE, 14.0, if hot { self.look.hour } else { self.look.suffix }),
                     5 => (icons_data::FOLDER, 16.0, if hot { self.look.hour } else { self.look.suffix }),
+                    6 if island.code_copied => (icons_data::CHECK_CIRCLE, 16.0, self.look.accent),
+                    6 => (icons_data::COPY, 16.0, if hot { self.look.hour } else { self.look.suffix }),
                     _ => (icons_data::DOWNLOAD, 16.0, ds::TEXT_2),
                 };
                 let (centre, radius) = (((mid + dx) * scale, (top + dy) * scale), r * scale);
@@ -1954,6 +1956,26 @@ mod preview {
         shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(kind), sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
     }
 
+    /// A notification with a one-time code in it: the copy button beside the chip, `copied` once it has been used.
+    pub fn render_code(scale: f32, copied: bool, hot: i8) -> (u32, u32, Vec<u8>) {
+        let notice = crate::notifications::Notice { app: "Google".into(), title: "Verification code".into(), body: "482913 is your code".into(), id: 1, aumid: String::new() };
+        let kind = crate::live::Kind::Notice(notice);
+        let mut island = island(Style::Notch, false);
+        island.live = Some(kind.size(island.closed_size()));
+        (island.live_notice, island.notice_code, island.code_copied, island.arrow_hot) = (true, true, copied, hot);
+        island.live_count = 1;
+        island.retarget();
+        island.w.snap();
+        island.h.snap();
+        let clock = Clock::fixed("12:44");
+        let mut motion = settled(false, "12:44");
+        motion.set_live(true);
+        for _ in 0..600 {
+            motion.step(1.0 / 120.0);
+        }
+        shoot(scale, &Scene { island: &island, clock: &clock, report: &weather(), stats: &stats(), media: &media(true), motion: &motion, clips: &[], live: Some(&kind), sensors: &[], agents: None, calendar: None, notes: &[], shelf: &[], dropping: false, typing: None, time: 0.3 })
+    }
+
     /// The collapsed notch while music plays.
     pub fn render_music(style: Style, scale: f32, report: &Report) -> (u32, u32, Vec<u8>) {
         let island = island(style, false);
@@ -2124,6 +2146,9 @@ mod preview {
             }
             shots.push(("live_sensor", render_live(Style::Notch, 3.0, &Kind::Sensor { sensor: crate::privacy::Sensor::Microphone, app: "chrome".into() })));
             shots.push(("live_notice", render_live(Style::Notch, 3.0, &Kind::Notice(crate::notifications::Notice { app: "Messages".into(), title: "Sana".into(), body: "Are you free for a quick call at 3 this afternoon?".into(), id: 1, aumid: String::new() }))));
+            shots.push(("live_code", render_code(3.0, false, 0)));
+            shots.push(("live_code_hot", render_code(3.0, false, 6)));
+            shots.push(("live_code_copied", render_code(3.0, true, 0)));
             shots.push(("live_download", render_live(Style::Notch, 3.0, &Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 8_400_000.0, count: 1, paused: false, idle: 0, path: String::new() })));
             let paused = Kind::Download { name: "ubuntu-24.04-desktop-amd64.iso".into(), bytes: 1_240_000_000, total: Some(5_800_000_000), speed: 0.0, count: 1, paused: true, idle: 0, path: String::new() };
             let mut flat = render_live(Style::Notch, 3.0, &paused);
