@@ -177,6 +177,15 @@ pub fn set_folder(path: &Path) {
     }
 }
 
+/// Makes sure the chat on show is an empty one to type a question in: starts one unless the chat on show is empty
+/// already (or there is no room, and then the chat on show stays).
+pub fn fresh_for_asking() {
+    let empty = with(|s| s.selected().is_some_and(|c| c.msgs.is_empty() && !c.waiting));
+    if !empty {
+        new_chat();
+    }
+}
+
 /// What a copied text can be asked about: the words in the list, and the request sent with the text.
 pub const PROMPTS: [(&str, &str); 6] = [
     ("Explain this", "Explain this in plain words."),
@@ -800,6 +809,18 @@ mod tests {
         // The chat on show now has a message in it, so the next question gets a chat of its own.
         let _ = apply_replies();
         assert!(!ask_about("Summarize this.", "more") || count() == 2);
+        reset_for_tests();
+    }
+
+    #[test]
+    fn the_quick_ask_key_gives_an_empty_chat_and_does_not_pile_them_up() {
+        reset_for_tests();
+        fresh_for_asking();
+        fresh_for_asking();
+        assert_eq!(count(), 1, "an empty chat is reused");
+        assert!(send("hello"));
+        fresh_for_asking();
+        assert_eq!(count(), 2, "one that has a message is not");
         reset_for_tests();
     }
 

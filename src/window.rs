@@ -789,6 +789,8 @@ pub fn apply_region(hwnd: HWND, shapes: &[Vec<(f32, f32)>]) {
 
 const HOTKEY_TOGGLE: i32 = 1;
 const HOTKEY_ESC: i32 = 2;
+/// Ctrl+Alt+Q opens a fresh chat with the message field ready, whenever the open-or-fold hotkey is on.
+const HOTKEY_ASK: i32 = 3;
 
 /// A chosen key combination (Ctrl+Alt+Space at first) opens or folds the island from anywhere; Esc folds it, but is only claimed while the
 /// island is open so it keeps working everywhere else.
@@ -796,6 +798,10 @@ pub fn sync_hotkeys(hwnd: HWND, toggle: Option<u8>, esc: bool) {
     unsafe {
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_TOGGLE);
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ESC);
+        let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ASK);
+        if toggle.is_some() {
+            let _ = RegisterHotKey(Some(hwnd), HOTKEY_ASK, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, u32::from(b'Q'));
+        }
         if let Some(combo) = toggle {
             let (mods, key) = match combo {
                 1 => (MOD_CONTROL | MOD_SHIFT, VK_SPACE.0 as u32),
@@ -1483,6 +1489,19 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESUL
                 wake(hwnd);
                 // We position the window ourselves, so ignore the suggested rect.
                 if msg == WM_DPICHANGED { LRESULT(0) } else { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+            WM_HOTKEY if wparam.0 as i32 == HOTKEY_ASK => {
+                // A fresh chat on the Chats page, ready to type in.
+                crate::chats::fresh_for_asking();
+                with_island(|i| {
+                    i.page = dashboard::Page::Chats;
+                    i.hovered = true;
+                    i.hover_lock = false;
+                });
+                begin_typing(hwnd, Field::Chat);
+                wake(hwnd);
+                TYPING_TICK.set(true);
+                LRESULT(0)
             }
             WM_HOTKEY => {
                 // With an island on every screen, the hotkey works the one on the screen the pointer is on.
