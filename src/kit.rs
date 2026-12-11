@@ -290,7 +290,7 @@ pub fn parse_spec(text: &str, strict: bool) -> Result<Spec, Vec<String>> {
                 }
                 match (parts.as_slice(), parse_condition(parts.first().copied().unwrap_or(""))) {
                     ([_, action], Ok((value, op, rhs))) => {
-                        if let Err(why) = check_action(action) {
+                        if let Err(why) = check_action(action).and_then(|()| check_unattended(action)) {
                             errors.push(format!("line {at}: {why}"));
                         }
                         spec.rules.push(Rule { value, op, rhs, action: (*action).to_string() });
@@ -452,6 +452,17 @@ fn shape_of(key: &str) -> &'static str {
     }
 }
 
+/// What may run with nobody pressing anything (a `when`): only what cannot move the user's things or reach out.
+fn check_unattended(action: &str) -> Result<(), String> {
+    let (name, arg) = action.split_once(char::is_whitespace).map_or((action, ""), |(n, a)| (n, a.trim()));
+    match name {
+        "notify" | "focus" => Ok(()),
+        "task.add" | "remind" if !arg.contains('{') => Ok(()),
+        "task.add" | "remind" => Err(format!("{name} in a `when` takes fixed text, with no {{value}} in it")),
+        _ => Err(format!("a `when` can only notify, task.add, remind or focus, not {name}")),
+    }
+}
+
 /// Checks `action argument` against the list of actions.
 pub fn check_action(action: &str) -> Result<(), String> {
     let (name, arg) = action.split_once(char::is_whitespace).map_or((action, ""), |(n, a)| (n, a.trim()));
@@ -482,6 +493,7 @@ pub fn check_action(action: &str) -> Result<(), String> {
 thread_local! {
     static VALUE_CACHE: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
     static LIST_CACHE: RefCell<HashMap<String, Vec<String>>> = RefCell::new(HashMap::new());
+    static LAST_REFRESH: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
     static HISTORY: RefCell<HashMap<String, std::collections::VecDeque<f32>>> = RefCell::new(HashMap::new());
     static RULE_STATE: RefCell<HashMap<String, (bool, Option<std::time::Instant>)>> = RefCell::new(HashMap::new());
     static REMOVE_ARMED: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
@@ -494,6 +506,19 @@ thread_local! {
 /// Reads the values and lists again from what the app knows; once a second is enough, and drawing reads only
 /// what this has put away.
 pub fn refresh(stats: &crate::system::Stats, report: &crate::weather::Report, media: &crate::media::Media) {
+    // Called on every wake of the loop, but the values only need looking at once a second.
+    let due = LAST_REFRESH.with(|t| {
+        let due = t.get().is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(900));
+        if due {
+            t.set(Some(std::time::Instant::now()));
+        }
+        due
+    });
+    if !due {
+        return;
+    }
+    // Without plugins only what the mascot reads is worked out.
+    let heavy = SPECS.with(|s| !s.borrow().is_empty());
     let mut v: HashMap<String, String> = HashMap::new();
     let mut put = |k: &str, s: String| {
         v.insert(k.to_string(), s);
@@ -540,8 +565,10 @@ pub fn refresh(stats: &crate::system::Stats, report: &crate::weather::Report, me
     let power = power_status();
     put("battery", power.0.to_string());
     put("battery.state", power.1.to_string());
-    put("volume", crate::audio::master().and_then(|m| crate::audio::master_state(&m)).map_or("0".to_string(), |(level, _)| format!("{:.0}", level * 100.0)));
-    put("clipboard.count", crate::clipboard::visible_count().to_string());
+    if heavy {
+        put("volume", crate::audio::master().and_then(|m| crate::audio::master_state(&m)).map_or("0".to_string(), |(level, muted)| if muted { "0".to_string() } else { format!("{:.0}", level * 100.0) }));
+        put("clipboard.count", crate::clipboard::total_count().to_string());
+    }
     put("tasks.overdue", {
         let now = crate::schedule::now();
         tasks.iter().filter(|t| !t.done && t.due.is_some_and(|d| d <= now)).count().to_string()
@@ -683,6 +710,8 @@ pub fn reload() {
     let any_pages = specs.iter().any(|s| !s.pages.is_empty());
     SPECS.with(|s| *s.borrow_mut() = specs);
     PROBLEMS.with(|p| *p.borrow_mut() = problems);
+    // A rule that was edited starts afresh: one already true when it loads does not fire.
+    RULE_STATE.with(|r| r.borrow_mut().clear());
     crate::dashboard::set_plugin_tab(any_pages);
     if !any_pages {
         // The page may be open while its last plugin goes.
@@ -735,6 +764,7 @@ pub fn current() -> (usize, usize) {
 }
 
 pub fn set_page(i: usize) {
+    REMOVE_ARMED.set(None);
     PAGE.set(i.min(pages().len().saturating_sub(1)));
     SCROLL.set(0.0);
 }
@@ -934,7 +964,10 @@ pub fn tick(hwnd: windows::Win32::Foundation::HWND) {
                 entry.1 = Some(std::time::Instant::now());
                 fire.push(rule.action.clone());
             }
-            entry.0 = truth;
+            // An edge held back by the cooldown stays pending, so it fires when the cooldown ends if still true.
+            if !(truth && !entry.0 && !cooled) {
+                entry.0 = truth;
+            }
         }
     });
     for action in fire {
@@ -1004,7 +1037,8 @@ pub fn remove(file: &str) -> bool {
     }
     let path = dir.join(file);
     let target = dir.join(format!("{file}.removed"));
-    let _ = std::fs::remove_file(&target);
+    // An earlier removed copy is kept under a number rather than lost.
+    let target = (1..100).map(|n| if n == 1 { target.clone() } else { dir.join(format!("{file}.removed{n}")) }).find(|t| !t.exists()).unwrap_or(target);
     let done = std::fs::rename(&path, &target).is_ok();
     if done {
         crate::plugins::refresh();
@@ -1048,8 +1082,6 @@ pub fn reference() -> String {
     s.push_str("- `value = Label | {name}` a big figure with a label (half width). `bar = Label | {name}` a bar for a number from 0 to 100 (half width). `text = ...` a line of text. `list = Title | listname` up to four lines. `button = Label | action argument` (half width).\n");
     s.push_str("- `{name}` in any text is replaced by a live value. Titles and labels are short.\n");
     s.push_str("- `widget = Label | {value}` or `widget = Label | {value} | {number}` puts a small card on the HOME page itself (the dashboard), with a thin bar for the number (0 to 100) if one is given. When the user asks for something \"on the dashboard\" or \"on home\", or for a small glanceable card, write `widget` lines and NO `page` (a plugin with only widgets gets no page of its own). At most 2 widgets per plugin and Home has room for 3 in all. Use `page` only when the user wants a whole page.\n");
-    s.push_str("- `title = Heading` a heading over what follows. `chart = Label | {cpu}` a line of the last minute of a number value (only the number values below). \n");
-    s.push_str("- `when = {cpu} > 90 | notify CPU is high` runs an action when the condition turns true (not while it stays true, at most once a minute); at most 5. Operators: > < >= <= == != (> < >= <= only on number values). `command = Deep work | focus 50` adds a command to the search row that runs an action; at most 5. A plugin may have only `when` or `command` lines.\n");
     s.push_str("- `title = Heading` a heading over what follows. `chart = Label | {cpu}` a line of the last minute of a number value (only the number values below).\n");
     s.push_str("- `when = {cpu} > 90 | notify CPU is high` runs an action when the condition turns true (not while it stays true, at most once a minute); at most 5. Operators: > < >= <= == != (> < >= <= only on number values). `command = Deep work | focus 50` adds a command to the search row that runs an action; at most 5. A plugin may have only `when` or `command` lines.\n");
     s.push_str("- `theme.hue = 0-360` sets the accent colour, `theme.corner = 50-300` the roundness in percent, `theme.bounce = 0-100`. A plugin may have only a theme.\n\n");
@@ -1135,7 +1167,7 @@ pub fn context() -> String {
     if let Some(dir) = crate::plugins::folder() {
         for p in installed().into_iter().filter(|p| p.chat_made) {
             if let Ok(text) = std::fs::read_to_string(dir.join(&p.file)) {
-                let body: Vec<&str> = text.lines().filter(|l| !l.trim().starts_with('#') && !l.trim().to_lowercase().replace(' ', "").starts_with("made_by=")).collect();
+                let body: Vec<&str> = text.lines().filter(|l| !l.trim().starts_with('#') && !l.trim().starts_with("```") && !l.trim().to_lowercase().replace(' ', "").starts_with("made_by=")).collect();
                 if mine.len() + text.len() < 6000 {
                     mine.push_str(&format!("```lumi-plugin\n{}\n```\n", body.join("\n")));
                 }
@@ -1219,6 +1251,71 @@ mod tests {
     const GOOD: &str = "name = System glance\npage = System | gear\nvalue = CPU | {cpu}%\nvalue = Memory | {ram}%\nbar = Disk | {disk}\ntext = Up for {uptime}\nlist = Next up | tasks\nbutton = Add a task | task.add Water the plants\ntheme.hue = 200\n";
 
     #[test]
+    fn a_when_can_only_do_what_is_safe_unattended() {
+        for ok in ["notify CPU is high", "task.add Check the fans", "remind 10m stretch", "focus 25"] {
+            assert!(parse_spec(&format!("name = a\nwhen = {{cpu}} > 90 | {ok}\n"), true).is_ok(), "{ok}");
+        }
+        for bad in ["chat Summarise {alerts.latest}", "copy {alerts.latest}", "open https://example.com", "snap left", "volume 100", "media playpause", "task.add {alerts.latest}"] {
+            assert!(parse_spec(&format!("name = a\nwhen = {{cpu}} > 90 | {bad}\n"), true).is_err(), "{bad}");
+        }
+        // A button is pressed by the user, so it may do the rest.
+        assert!(parse_spec("name = a\npage = P | grid\nbutton = Go | chat hello\n", true).is_ok());
+    }
+
+    #[test]
+    fn a_rule_fires_on_the_edge_once_and_waits_out_its_cooldown() {
+        let _guard = crate::appdata_lock();
+        let spec = parse_spec("name = Hot\nwhen = {cpu} > 90 | notify hot\n", true).unwrap();
+        SPECS.with(|s| *s.borrow_mut() = vec![Spec { file: "hot.lumi".into(), ..spec }]);
+        RULE_STATE.with(|r| r.borrow_mut().clear());
+        let hwnd = windows::Win32::Foundation::HWND::default();
+        set_cache_for_tests(&[("cpu", "95")]);
+        tick(hwnd);
+        assert!(crate::instant::take_chips().is_empty(), "already true when it first looks: no fire");
+        set_cache_for_tests(&[("cpu", "10")]);
+        tick(hwnd);
+        set_cache_for_tests(&[("cpu", "95")]);
+        tick(hwnd);
+        assert_eq!(crate::instant::take_chips().len(), 1, "it turned true");
+        tick(hwnd);
+        assert!(crate::instant::take_chips().is_empty(), "and stays quiet while true");
+        set_cache_for_tests(&[("cpu", "10")]);
+        tick(hwnd);
+        set_cache_for_tests(&[("cpu", "95")]);
+        tick(hwnd);
+        assert!(crate::instant::take_chips().is_empty(), "a second edge inside the cooldown waits");
+        let still_pending = RULE_STATE.with(|r| r.borrow().values().all(|(last, _)| !*last));
+        assert!(still_pending, "and is not lost");
+        SPECS.with(|s| s.borrow_mut().clear());
+    }
+
+    #[test]
+    fn remove_asks_twice_and_a_page_switch_cancels_the_question() {
+        let _guard = crate::appdata_lock();
+        let dir = std::env::temp_dir().join(format!("lumi_kit_rr_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // SAFETY: tests that touch APPDATA hold the lock.
+        unsafe { std::env::set_var("APPDATA", &dir) };
+        std::fs::create_dir_all(crate::plugins::folder().unwrap()).unwrap();
+        install("name = One\npage = P | grid\ntext = a\n").unwrap();
+        install("name = Two\npage = Q | grid\ntext = b\n").unwrap();
+        set_page(0);
+        assert_eq!(press_remove(), None);
+        assert!(remove_armed());
+        set_page(1);
+        assert!(!remove_armed(), "moving to another plugin's page cancels it");
+        assert_eq!(press_remove(), None, "and the first press there only asks");
+        assert_eq!(press_remove().as_deref(), Some("Two"));
+        // Removing a name that was removed before keeps the first copy too.
+        install("name = Two\npage = Q | grid\ntext = b\n").unwrap();
+        assert!(remove("two.lumi"));
+        let plugins = crate::plugins::folder().unwrap();
+        assert!(plugins.join("two.lumi.removed").exists() && plugins.join("two.lumi.removed2").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        reload();
+    }
+
+    #[test]
     fn a_widget_belongs_to_home_and_gives_the_plugin_no_page() {
         let spec = parse_spec("name = Space\nwidget = Disk | {disk}% used | {disk}\nwidget = Battery | {battery}%\n", true).unwrap();
         assert!(spec.pages.is_empty() && spec.widgets.len() == 2);
@@ -1244,7 +1341,7 @@ mod tests {
         let last = crate::dashboard::widget_card(2, 3);
         assert!((first.x - -crate::dashboard::half()).abs() < 0.01 && (last.x + last.w - crate::dashboard::half()).abs() < 0.01);
         assert!(first.y >= crate::dashboard::notes().y + crate::dashboard::notes().h);
-        assert!(crate::dashboard::glance_y() >= first.y + first.h);
+        assert!((crate::dashboard::glance_y() - first.y).abs() < 0.01, "a glance opens over the widget row, which gives way to it");
         let _ = std::fs::remove_dir_all(&dir);
         reload();
     }
@@ -1326,7 +1423,7 @@ mod tests {
         assert!(plugins.join("desk.lumi.removed").exists() && !plugins.join("desk.lumi").exists());
         assert!(pages().is_empty() && installed().len() == 1);
         assert!(!remove("desk.lumi"), "already gone");
-        assert!(context.contains("None yet") || crate::kit::context().contains("None yet"));
+        assert!(self::context().contains("None yet"));
         let _ = std::fs::remove_dir_all(&dir);
         reload();
     }

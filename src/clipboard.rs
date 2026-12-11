@@ -232,6 +232,11 @@ pub fn scroll() -> usize {
     SCROLL.get().min(visible_count().saturating_sub(crate::dashboard::CLIP_ROWS))
 }
 
+/// How many entries the history holds, whatever the search says.
+pub fn total_count() -> usize {
+    with_history(|h| h.len())
+}
+
 /// How many entries match the search.
 pub fn visible_count() -> usize {
     let query = query();

@@ -81,9 +81,9 @@ pub fn media_text_w() -> f32 {
 /// How far the glances (and the bottom of the body) move up when the player row is not shown.
 pub const PLAYER_SHIFT: f32 = 64.0 + 8.0;
 /// Where a glance starts: under the player row.
-/// Where a glance opens: under the cards, and under the row of plugin widgets when there is one.
+/// Where a glance opens: under the cards. The row of plugin widgets gives way to it while one is open.
 pub fn glance_y() -> f32 {
-    298.0 + BAR + SEARCH_SHIFT + widget_row_h()
+    298.0 + BAR + SEARCH_SHIFT
 }
 
 /// How much taller the dashboard is while plugins have widgets for it: one row of small cards.
