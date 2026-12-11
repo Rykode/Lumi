@@ -148,9 +148,7 @@ fn resolve(w: &[&str], now: u64, off: i32) -> Option<(u64, String)> {
     }
     let local = (now as i64 + i64::from(off) * 60).rem_euclid(86_400);
     let mut target = now as i64 + i64::from(minutes) * 60 - local;
-    if tomorrow {
-        target += 86_400;
-    } else if target <= now as i64 {
+    if tomorrow || target <= now as i64 {
         target += 86_400;
     }
     let day = if tomorrow || target - now as i64 > 20 * 3600 && i64::from(minutes) * 60 <= local { "tomorrow at " } else { "at " };
