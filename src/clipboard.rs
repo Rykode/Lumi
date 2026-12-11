@@ -19,6 +19,8 @@ const TEXT: u32 = 13;
 /// The longest text kept per entry; a pasted file or log is cut here.
 const MAX_CHARS: usize = 20_000;
 const CAPACITY: usize = 50;
+/// Most that can be pinned: the rest of the room is for what is copied, so copying never stops.
+const MAX_PINS: usize = CAPACITY - 10;
 /// Pictures are big, so only this many are held at once.
 const MAX_IMAGES: usize = 6;
 const COPIED_FOR: Duration = Duration::from_millis(1500);
@@ -108,6 +110,10 @@ impl History {
     /// Pins entry `i` (it moves above the unpinned ones) or lets it go again.
     pub fn toggle_pin(&mut self, i: usize) {
         if i < self.clips.len() {
+            // Pinning stops at the limit; letting one go always works.
+            if !self.clips[i].pinned && self.pinned_count() >= MAX_PINS {
+                return;
+            }
             let mut clip = self.clips.remove(i);
             clip.pinned = !clip.pinned;
             self.insert_top(clip);
@@ -116,7 +122,7 @@ impl History {
 
     /// Texts that were pinned in an earlier run, kept above everything else.
     pub fn load_pins(&mut self, texts: &[String]) {
-        for text in texts.iter().rev() {
+        for text in texts.iter().take(MAX_PINS).rev() {
             if !text.trim().is_empty() && !self.clips.iter().any(|c| c.text == *text) {
                 self.insert_top(Clip { text: text.chars().take(MAX_CHARS).collect(), at: Instant::now(), pinned: true, image: None });
             }
@@ -272,8 +278,12 @@ pub fn add_snippet(text: &str) -> bool {
     if text.is_empty() {
         return false;
     }
+    // With the history off nothing is kept, pins included.
+    if !crate::settings::get().clipboard {
+        return false;
+    }
     with_history(|h| {
-        if h.clips.iter().any(|c| c.pinned && c.text == text) {
+        if h.clips.iter().any(|c| c.pinned && c.text == text) || h.pinned_count() >= MAX_PINS {
             return false;
         }
         h.insert_top(Clip { text, at: Instant::now(), pinned: true, image: None });
@@ -904,5 +914,20 @@ mod tests {
             *h = History::default();
         });
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pinning_stops_short_of_the_whole_history_so_copying_goes_on() {
+        let mut h = History::default();
+        for n in 0..MAX_PINS + 5 {
+            h.push(&format!("pin {n}"), at());
+            let newest = h.pinned_count();
+            h.toggle_pin(newest);
+        }
+        assert_eq!(h.pinned_count(), MAX_PINS, "the limit holds");
+        h.push("fresh copy", at());
+        assert!(h.clips.iter().any(|c| c.text == "fresh copy" && !c.pinned), "a new copy still lands");
+        h.toggle_pin(0);
+        assert_eq!(h.pinned_count(), MAX_PINS - 1, "letting one go always works");
     }
 }

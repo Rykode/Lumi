@@ -74,7 +74,10 @@ impl Alerts {
             let level = LEVELS.iter().filter(|&&l| used >= l).count();
             if level > self.limits[i] {
                 self.limits[i] = level;
-                chip = Some(Kind::Limit { name, percent: used.round() as u32 });
+                // Two crossing together say the fuller one: both are marked as told.
+                if !matches!(chip, Some(Kind::Limit { percent, .. }) if percent >= used.round() as u32) {
+                    chip = Some(Kind::Limit { name, percent: used.round() as u32 });
+                }
             }
         }
         chip

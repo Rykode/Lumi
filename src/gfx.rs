@@ -237,6 +237,10 @@ impl Gfx {
     /// A top-aligned layout with its width and the distance from its top to the baseline.
     /// `weight` overrides the font's weight axis, for the swell on a changing digit.
     fn layout(&self, text: &[u16], font: &Font, weight: Option<f32>) -> Option<(IDWriteTextLayout, f32, f32)> {
+        // One line only: a break in the text (a media title, an error message) would give several lines, and the
+        // measuring below reads one.
+        let flat: Vec<u16> = text.iter().map(|&c| if c == 10 || c == 13 { 32 } else { c }).collect();
+        let text = &flat[..];
         unsafe {
             let layout = self.dwrite.CreateTextLayout(text, &font.format, 4000.0, 400.0).ok()?;
             // Figures are tabular: every digit is as wide as the others, so numbers do not shift as they change.

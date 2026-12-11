@@ -313,8 +313,9 @@ impl Tracker {
             false
         });
         active.extend(ghosts);
-        // What was sent away stays away until it has moved.
-        self.dismissed.retain(|key, at| active.iter().any(|i| &i.key == key && i.bytes == *at));
+        // What was sent away stays away until it has moved or the file is gone (it can drop out of the list for a
+        // while, and must not come back as new).
+        self.dismissed.retain(|key, at| active.iter().any(|i| &i.key == key && i.bytes == *at) || scan.iter().any(|s| &s.key() == key && s.bytes == *at));
         let hidden = &self.dismissed;
         active.retain(|i| !hidden.contains_key(&i.key));
         (active, gone)
@@ -646,9 +647,18 @@ fn scan(dir: &std::path::Path, now: SystemTime) -> Vec<Seen> {
     };
     let age_ok = |meta: &std::fs::Metadata| meta.modified().ok().and_then(|t| now.duration_since(t).ok()).is_none_or(|age| age < STALE_AFTER);
     let mut found = Vec::new();
-    for entry in entries.flatten().take(3000) {
+    // Every partial file and every aria2 control file is looked at; the cap is for the ordinary files (which only
+    // matter while they grow), so a download is never missed for sorting late in a big folder.
+    let mut ordinary = 0usize;
+    for entry in entries.flatten() {
         let file = entry.file_name().to_string_lossy().into_owned();
         let lower = file.to_lowercase();
+        if final_name(&file).is_none() && !lower.ends_with(".aria2") {
+            ordinary += 1;
+            if ordinary > 3000 {
+                continue;
+            }
+        }
         // The listing's own size and time lag behind a file that is open for writing, so ask the file.
         let seen = if let Some(name) = final_name(&file) {
             std::fs::metadata(entry.path()).ok().filter(|m| m.is_file()).map(|meta| Seen { name, bytes: meta.len(), fresh: age_ok(&meta), manager: manager_of(&file), path: entry.path(), generic: false, browsers: browsers_of(&file) })
@@ -679,6 +689,7 @@ pub fn start(hwnd: HWND) {
     std::thread::spawn(move || {
         let mut tracker = new_tracker();
         let mut was_active = false;
+        let mut recent: Vec<(String, Instant)> = Vec::new();
         let mut round = 0u32;
         loop {
             if round.is_multiple_of(60) {
@@ -703,16 +714,28 @@ pub fn start(hwnd: HWND) {
                     tracker.dismiss(&key);
                 }
             }
-            let (mut active, gone) = tracker.update(Instant::now(), &seen, &written_by, &|seen: &Seen| written_fraction(&seen.path, seen.bytes));
+            // A program's counter is read once a scan however many files ask for it (each look is a walk of the
+            // process list).
+            let counters: std::cell::RefCell<HashMap<String, Option<u64>>> = std::cell::RefCell::new(HashMap::new());
+            let written = |name: &str| *counters.borrow_mut().entry(name.to_string()).or_insert_with(|| written_by(name));
+            let (mut active, gone) = tracker.update(Instant::now(), &seen, &written, &|seen: &Seen| written_fraction(&seen.path, seen.bytes));
             // The ones going come first, the biggest first, then the paused.
             active.sort_by_key(|i| (i.paused, std::cmp::Reverse(i.bytes)));
             let mut news = !active.is_empty() || was_active;
+            // What was finished a moment ago is not announced twice (Firefox puts an empty file of the final name
+            // beside its partial one, and that file is seen growing when the partial one is renamed over it).
+            recent.retain(|(_, at)| at.elapsed() < Duration::from_secs(90));
             for name in gone {
+                // Still listed as unfinished (a stalled download let go of after a long wait): not finished.
+                if seen.iter().any(|s| !s.generic && s.name == name) || recent.iter().any(|(n, _)| *n == name) {
+                    continue;
+                }
                 // It finished if the real file is there now; otherwise it was cancelled.
                 let done = dirs.iter().find_map(|d| std::fs::metadata(d.join(&name)).ok().filter(|m| m.is_file()).map(|m| (d.join(&name), m)));
                 if let Some((path, meta)) = done
                     && let Ok(mut f) = FINISHED.lock()
                 {
+                    recent.push((name.clone(), Instant::now()));
                     f.push(Finished { name, bytes: meta.len(), path });
                     news = true;
                 }

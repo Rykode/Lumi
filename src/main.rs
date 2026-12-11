@@ -411,7 +411,12 @@ fn main() -> Result<()> {
                             instant::say("File from phone", &name, false);
                         }
                         phone::Received::Text(text) => {
-                            clipboard::add_received_text(&text);
+                            // With the history off there is nowhere to keep it but the clipboard itself.
+                            if settings::get().clipboard {
+                                clipboard::add_received_text(&text);
+                            } else {
+                                clipboard::put_text(hwnd, &text);
+                            }
                             CLIP_TICK.set(true);
                             instant::say("Text from phone", &text.chars().take(40).collect::<String>(), false);
                         }
