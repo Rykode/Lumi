@@ -39,6 +39,7 @@ mod history;
 mod instant;
 mod notes;
 mod qr;
+mod quick;
 mod quiet;
 mod rules;
 mod phone;

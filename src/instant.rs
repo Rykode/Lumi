@@ -11,7 +11,7 @@ use crate::launcher::catalog::{Entry, Kind};
 /// The row's payload is kept in `Entry::target` as `tag SEP payload SEP detail`.
 const SEP: char = '\u{1}';
 
-fn row(tag: &str, title: String, payload: &str, detail: &str) -> Entry {
+pub(crate) fn row(tag: &str, title: String, payload: &str, detail: &str) -> Entry {
     Entry { name: title, target: format!("{tag}{SEP}{payload}{SEP}{detail}"), kind: Kind::Instant }
 }
 
@@ -334,7 +334,7 @@ const ZONES: &[(&[&str], i32, Dst)] = &[
 ];
 
 /// Days since 1970-01-01 to (year, month, day).
-fn civil(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -346,7 +346,7 @@ fn civil(days: i64) -> (i64, u32, u32) {
     ((yoe + era * 400) + i64::from(month <= 2), month, day)
 }
 
-fn days_from(year: i64, month: u32, day: u32) -> i64 {
+pub(crate) fn days_from(year: i64, month: u32, day: u32) -> i64 {
     let y = year - i64::from(month <= 2);
     let era = y.div_euclid(400);
     let yoe = y.rem_euclid(400);
@@ -357,7 +357,7 @@ fn days_from(year: i64, month: u32, day: u32) -> i64 {
 }
 
 /// The day of the week, 0 for Sunday.
-fn weekday(days: i64) -> i64 {
+pub(crate) fn weekday(days: i64) -> i64 {
     (days + 4).rem_euclid(7)
 }
 
@@ -727,7 +727,9 @@ fn commands_for(text: &str) -> Vec<(Command, &'static str)> {
 /// The rows for commands. They go under the apps and files, so a command is never what Enter picks when an app
 /// has the name that was typed.
 pub fn command_rows(text: &str) -> Vec<Entry> {
-    commands_for(text).into_iter().map(|(command, about)| row("command", about.to_string(), command.key(), if command.asks_first() { "Press Enter twice" } else { "Enter runs it" })).collect()
+    let mut rows = crate::quick::tail(text);
+    rows.extend(commands_for(text).into_iter().map(|(command, about)| row("command", about.to_string(), command.key(), if command.asks_first() { "Press Enter twice" } else { "Enter runs it" })));
+    rows
 }
 
 fn toggle_dark() {
@@ -805,11 +807,18 @@ pub fn take_chips() -> Vec<crate::live::Kind> {
 pub fn dispatch(target: &str, at: Instant, hwnd: windows::Win32::Foundation::HWND) -> bool {
     let Some((tag, payload, _)) = parts(target) else { return true };
     match tag {
-        "calc" => {
-            if crate::clipboard::put_text(hwnd, payload) {
-                say("Copied", payload, false);
+        "calc" | "emoji" | "swatch" => {
+            let text = payload.split('\u{2}').next().unwrap_or(payload);
+            if crate::clipboard::put_text(hwnd, text) {
+                say("Copied", text, false);
             }
         }
+        "secret" => {
+            if crate::clipboard::put_text(hwnd, payload) {
+                say("Copied", "The password is on the clipboard", false);
+            }
+        }
+        "url" => crate::launcher::launch::open(payload),
         "timer" => {
             let (secs, label) = payload.split_once('\u{2}').unwrap_or((payload, ""));
             if let Ok(secs) = secs.parse() {
@@ -863,7 +872,11 @@ pub fn answers(text: &str, at: Instant) -> Vec<Entry> {
     if let Some(v) = calculate(text) {
         let shown = show_number(v);
         out.push(row("calc", shown.clone(), &shown, &format!("{text} \u{b7} Enter copies")));
-    } else if let Some((answer, was)) = convert_units(text).or_else(|| convert_money(text)).or_else(|| convert_time(text)) {
+    } else if let Some((answer, was)) = convert_units(text).or_else(|| convert_time(text)) {
+        out.push(row("calc", answer.clone(), &answer, &format!("{was} \u{b7} Enter copies")));
+    } else if let Some(quick) = Some(crate::quick::answers(text)).filter(|q| !q.is_empty()) {
+        out.extend(quick);
+    } else if let Some((answer, was)) = convert_money(text) {
         out.push(row("calc", answer.clone(), &answer, &format!("{was} \u{b7} Enter copies")));
     }
     match parse_timer(text) {
@@ -890,6 +903,44 @@ pub fn answers(text: &str, at: Instant) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every parser that reads a shape of text, so two of them never answer the same line.
+    fn claims(text: &str) -> Vec<&'static str> {
+        let mut who = Vec::new();
+        if calculate(text).is_some() {
+            who.push("calc");
+        }
+        if convert_units(text).is_some() {
+            who.push("units");
+        }
+        if convert_time(text).is_some() {
+            who.push("time");
+        }
+        if !crate::quick::answers(text).is_empty() {
+            who.push("quick");
+        }
+        if parse_timer(text).is_some() {
+            who.push("timer");
+        }
+        who
+    }
+
+    #[test]
+    fn no_two_answers_claim_the_same_text() {
+        let corpus = [
+            "84", "12*(3+4)", "2^10", "sqrt(144)", "50%*200", "5 km to mi", "100 f to c", "255 in hex", "0xff in dec", "20% of 85",
+            "tip 18% 64", "split 120 by 4", "11 am pst in pkt", "11am pst", "14:30 est to utc", "days until dec 25", "today + 90 days",
+            "what day is 2027-03-14", "#ff8800", "rgb(1,2,3)", ":fire", "timer 10m", "pomodoro", "25m", "1h30m", "12 in to cm",
+            "git", "snap", "focus", "word", "chrome", "notepad", "settings", "5", "10", "20%", "uuid", "password", "g cats", "upper",
+        ];
+        for text in corpus {
+            let who = claims(text);
+            assert!(who.len() <= 1, "{text:?} is claimed by {who:?}");
+        }
+        for app in ["git", "snap", "word", "chrome", "notepad", "settings", "uuid", "password", "upper", "slug", "count"] {
+            assert!(claims(app).is_empty(), "{app} is an app's name");
+        }
+    }
 
     #[test]
     fn a_time_in_one_zone_is_told_in_another_or_in_yours() {

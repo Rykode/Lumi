@@ -94,10 +94,20 @@ impl Gfx {
     /// The small picture in front of an answer, a timer or a command: a tile in the accent with a mark on it.
     fn instant_icon(&self, target: &str, o: Origin, (x, y): (f32, f32), a: f32) {
         let scale = o.scale;
-        let tag = crate::instant::parts(target).map_or("", |p| p.0);
-        self.fill_round(o.at(x, y), (22.0 * scale, 22.0 * scale), 6.0 * scale, ds::SURFACE_SEL, a);
+        let (tag, payload) = crate::instant::parts(target).map_or(("", ""), |p| (p.0, p.1));
         let centre = o.at(x + 11.0, y + 11.0);
+        if tag == "swatch" {
+            let hex = payload.split('\u{2}').nth(1).and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or(0);
+            let rgb = (((hex >> 16) & 255) as f32 / 255.0, ((hex >> 8) & 255) as f32 / 255.0, (hex & 255) as f32 / 255.0);
+            self.fill_round(o.at(x, y), (22.0 * scale, 22.0 * scale), 6.0 * scale, ds::TEXT_3, a);
+            self.fill_round(o.at(x + 1.0, y + 1.0), (20.0 * scale, 20.0 * scale), 5.0 * scale, rgb, a);
+            return;
+        }
+        self.fill_round(o.at(x, y), (22.0 * scale, 22.0 * scale), 6.0 * scale, ds::SURFACE_SEL, a);
         match tag {
+            "emoji" => self.colour_text_at(&utf16(payload), &self.fonts.date, a, (centre.0, centre.1 + 5.0 * scale), Align::Center),
+            "url" => self.glyph(icons_data::SEARCH, centre, 14.0 * scale, Ink::new(self.look.accent, a)),
+            "secret" => self.glyph(icons_data::EYE, centre, 14.0 * scale, Ink::new(self.look.accent, a)),
             "calc" => self.text_at(&utf16("="), &self.fonts.date, self.look.accent, a, (centre.0, centre.1 + 5.0 * scale), Align::Center),
             "timer" | "cancel" | "none" => self.glyph(icons_data::CLOCK, centre, 14.0 * scale, Ink::new(self.look.accent, a)),
             _ => self.glyph(icons_data::GEAR, centre, 14.0 * scale, Ink::new(self.look.accent, a)),

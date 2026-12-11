@@ -297,6 +297,25 @@ impl Gfx {
         }
     }
 
+    /// Like `text_at`, with colour glyphs (emoji) drawn in their own colours.
+    fn colour_text_at(&self, text: &[u16], font: &Font, alpha: f32, at: (f32, f32), align: Align) {
+        if alpha <= 0.0 {
+            return;
+        }
+        let Some((layout, width, baseline)) = self.layout(text, font, None) else {
+            return;
+        };
+        let x = match align {
+            Align::Left => at.0,
+            Align::Center => at.0 - width / 2.0,
+            Align::Right => at.0 - width,
+        };
+        self.color((1.0, 1.0, 1.0), alpha);
+        unsafe {
+            self.ctx.DrawTextLayout(Vector2 { x, y: at.1 - baseline }, &layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        }
+    }
+
     /// Width of the time as `time` draws it, each part in its own font.
     fn time_width(&self, text: &[u16], fonts: &TimeFonts) -> f32 {
         if !plain_text(text) {

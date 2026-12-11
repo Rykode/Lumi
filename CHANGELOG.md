@@ -6,6 +6,7 @@ GitHub release says.
 ## [Unreleased]
 
 ### Added
+- More answers in the search row: dates (`days until dec 25`, `today + 90 days`, `what day is 2027-03-14`, `days between a and b`), percentages, tips and splits (`20% of 85`, `tip 18% 64`, `split 120 by 4`, `20% off 85`), number bases (`255 in hex`), colours (`#ff8800`, `rgb(...)`, `hsl(...)` with a swatch), emoji (`:fire`), web shortcuts (`g`, `yt`, `gh`, `w`, `maps`, `so`, `ddg`, `amazon` then what to look up), and small tools under the apps (`uuid`, `password 20`, `base64`, `md5`, `sha256`, `upper`, `lower`, `title`, `slug`, `count`, `lorem`; with no text they work on what you copied)
 - Time zones in the search row: `11 am pst in pkt` gives the time there and the day it falls on, and `11 am pst` alone gives your own time. Pacific, Mountain, Central, Eastern, UK and Central European time follow summer time
 
 ### Changed
